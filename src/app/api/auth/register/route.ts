@@ -1,0 +1,94 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { ExamTrack, UserRole } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { attachSessionCookie, createSession, hashPassword } from "@/lib/auth";
+import { writeAuditLog } from "@/lib/audit";
+import { getDashboardPathForRole } from "@/lib/utils";
+
+const registerSchema = z.object({
+  fullName: z.string().min(2).max(100),
+  email: z.string().email(),
+  password: z.string().min(6).max(100),
+  phone: z.string().optional(),
+  state: z.string().optional(),
+  role: z.enum(["STUDENT", "PARENT"]).default("STUDENT"),
+  targetExam: z.nativeEnum(ExamTrack).optional(),
+  batchId: z.string().optional(),
+});
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const parsed = registerSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message || "Invalid input" }, { status: 400 });
+    }
+
+    const email = parsed.data.email.trim().toLowerCase();
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
+    }
+
+    const defaultInstitute = await prisma.institute.findFirst({ where: { isActive: true } });
+    if (!defaultInstitute) {
+      return NextResponse.json({ error: "No active institute configured." }, { status: 500 });
+    }
+
+    const passwordHash = await hashPassword(parsed.data.password);
+    const user = await prisma.user.create({
+      data: {
+        instituteId: defaultInstitute.id,
+        email,
+        passwordHash,
+        fullName: parsed.data.fullName.trim(),
+        phone: parsed.data.phone,
+        state: parsed.data.state || "Rajasthan",
+        role: parsed.data.role as UserRole,
+      },
+    });
+
+    if (parsed.data.role === "STUDENT") {
+      const roll = `VC27-${Math.floor(2000 + Math.random() * 7999)}`;
+      const student = await prisma.student.create({
+        data: {
+          userId: user.id,
+          rollNumber: roll,
+          targetExam: parsed.data.targetExam ?? ExamTrack.JEE_MAIN,
+          state: parsed.data.state || "Rajasthan",
+        },
+      });
+      const batch = parsed.data.batchId
+        ? await prisma.batch.findUnique({ where: { id: parsed.data.batchId } })
+        : await prisma.batch.findFirst({ where: { instituteId: defaultInstitute.id, isActive: true } });
+      if (batch) {
+        await prisma.batchEnrollment.create({
+          data: { batchId: batch.id, studentId: student.id },
+        });
+      }
+    } else {
+      await prisma.parent.create({ data: { userId: user.id } });
+    }
+
+    const { token, expiresAt } = await createSession(user.id, user.role);
+    await writeAuditLog({
+      instituteId: defaultInstitute.id,
+      userId: user.id,
+      action: "USER_REGISTERED",
+      entityType: "User",
+      entityId: user.id,
+      details: { role: user.role },
+    });
+
+    const res = NextResponse.json({
+      user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role },
+      redirectTo: getDashboardPathForRole(user.role),
+    });
+    attachSessionCookie(res, token, expiresAt);
+    return res;
+  } catch (err) {
+    console.error("Register error:", err);
+    return NextResponse.json({ error: "Registration failed" }, { status: 500 });
+  }
+}

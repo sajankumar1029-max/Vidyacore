@@ -1,0 +1,386 @@
+"use client";
+
+import React, { useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  GraduationCap,
+  ShieldCheck,
+  BookOpen,
+  Users,
+  UserCheck,
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
+} from "lucide-react";
+import { Button, Input } from "@/components/ui";
+
+const DEMO_ROLES = [
+  {
+    label: "Student",
+    name: "Aarav Sharma",
+    email: "aarav@vidyacore.in",
+    desc: "JEE-2027 Alpha · Tests, CBT, AI Plan",
+    icon: BookOpen,
+    color: "hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-950/30",
+  },
+  {
+    label: "Teacher",
+    name: "Dr. Rajesh Verma",
+    email: "physics@vidyacore.in",
+    desc: "Physics Faculty · Grading & Tests",
+    icon: UserCheck,
+    color: "hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-teal-950/30",
+  },
+  {
+    label: "Admin",
+    name: "Sunita Deshmukh",
+    email: "admin@vidyacore.in",
+    desc: "Institute Control · AIR & Reports",
+    icon: ShieldCheck,
+    color: "hover:border-amber-500 hover:bg-amber-50/50 dark:hover:bg-amber-950/30",
+  },
+  {
+    label: "Parent",
+    name: "Manoj Sharma",
+    email: "parent.sharma@vidyacore.in",
+    desc: "Linked to Aarav & Diya Sharma",
+    icon: Users,
+    color: "hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30",
+  },
+];
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [role, setRole] = useState<"STUDENT" | "PARENT">("STUDENT");
+  const [targetExam, setTargetExam] = useState("JEE_MAIN");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [info, setInfo] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const performLogin = async (loginEmail: string, loginPass: string) => {
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: loginEmail, password: loginPass }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Sign in failed");
+        return;
+      }
+      router.push(data.redirectTo || "/student");
+      router.refresh();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode === "login") {
+      await performLogin(email, password);
+    } else if (mode === "register") {
+      setError(null);
+      setLoading(true);
+      try {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fullName, email, password, role, targetExam }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error || "Registration failed");
+          return;
+        }
+        router.push(data.redirectTo);
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      setError(null);
+      setLoading(true);
+      try {
+        if (!resetToken) {
+          const res = await fetch("/api/auth/forgot-password", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email }),
+          });
+          const data = await res.json();
+          if (data.devResetToken) {
+            setResetToken(data.devResetToken);
+            setInfo(`Reset code generated: ${data.devResetToken}. Enter a new password below.`);
+          } else {
+            setInfo(data.message);
+          }
+        } else {
+          const res = await fetch("/api/auth/reset-password", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, resetToken, newPassword }),
+          });
+          const data = await res.json();
+          if (!res.ok) setError(data.error);
+          else {
+            setInfo(data.message);
+            setMode("login");
+            setResetToken("");
+            setNewPassword("");
+          }
+        }
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
+
+  return (
+    <div className="grid min-h-screen bg-[var(--bg)] lg:grid-cols-12">
+      {/* Left Hero Visual */}
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-[#0F2354] p-10 text-white lg:col-span-6 lg:flex">
+        <img
+          src="/images/hero-campus.jpg"
+          alt="Modern Indian digital learning campus"
+          className="absolute inset-0 h-full w-full object-cover opacity-35"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0A1638] via-[#0F2354]/70 to-[#0F2354]/50" />
+
+        <div className="relative z-10 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 backdrop-blur-sm">
+            <GraduationCap className="h-6 w-6 text-white" />
+          </div>
+          <div>
+            <p className="font-display text-xl font-bold tracking-tight">VidyaCore</p>
+            <p className="text-[11px] uppercase tracking-widest text-blue-200">
+              Unified Academic Operating System
+            </p>
+          </div>
+        </div>
+
+        <div className="relative z-10 max-w-lg">
+          <h1 className="font-display text-4xl font-bold leading-tight tracking-tight">
+            One platform for teaching, CBT testing, digital grading &amp; rank mastery.
+          </h1>
+          <p className="mt-4 text-sm leading-relaxed text-blue-100/90">
+            Built for coaching institutes preparing students for JEE Main, JEE Advanced,
+            NEET UG, and CBSE Classes 6–12. Real-time sync across Student, Teacher, Admin,
+            and Parent portals.
+          </p>
+          <div className="mt-8 grid grid-cols-2 gap-3 text-xs text-blue-100">
+            {[
+              "7 Exam Question Formats",
+              "All India Ranking Engine",
+              "Handwritten Sheet Grader",
+              "AI Weak-Chapter Plans",
+            ].map((item) => (
+              <div key={item} className="flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2.5 backdrop-blur-xs">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
+                <span>{item}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <p className="relative z-10 text-xs text-blue-200/70">
+          PostgreSQL + Prisma ORM · Role-Based Access Control · Session 2026–27
+        </p>
+      </div>
+
+      {/* Right Auth Column */}
+      <div className="flex flex-col justify-center px-6 py-10 sm:px-12 lg:col-span-6 lg:px-16">
+        <div className="mx-auto w-full max-w-md">
+          <div className="mb-6 flex items-center gap-2.5 lg:hidden">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1E3A8A] text-white">
+              <GraduationCap className="h-5 w-5" />
+            </div>
+            <span className="font-display text-xl font-bold text-[var(--fg)]">VidyaCore</span>
+          </div>
+
+          <div className="mb-6">
+            <h2 className="font-display text-2xl font-bold tracking-tight text-[var(--fg)]">
+              {mode === "login" ? "Sign in to your portal" : mode === "register" ? "Create an account" : "Reset password"}
+            </h2>
+            <p className="mt-1 text-sm text-[var(--fg-muted)]">
+              {mode === "login"
+                ? "Enter your institute credentials or select a demo role below."
+                : mode === "register"
+                ? "Enroll as a student or register as a parent."
+                : "Generate a one-time reset code to update your password."}
+            </p>
+          </div>
+
+          {/* Mode tabs */}
+          <div className="mb-5 flex rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-semibold">
+            {(["login", "register", "forgot"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => {
+                  setMode(m);
+                  setError(null);
+                  setInfo(null);
+                }}
+                className={`flex-1 cursor-pointer rounded-lg py-2 capitalize transition-colors ${
+                  mode === m
+                    ? "bg-[var(--surface)] text-[var(--fg)] shadow-xs"
+                    : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                }`}
+              >
+                {m === "forgot" ? "Reset" : m === "register" ? "Register" : "Sign In"}
+              </button>
+            ))}
+          </div>
+
+          {error && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+              {error}
+            </div>
+          )}
+          {info && (
+            <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
+              {info}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === "register" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Full Name</label>
+                  <Input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Priya Verma" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Role</label>
+                    <select
+                      value={role}
+                      onChange={(e) => setRole(e.target.value as "STUDENT" | "PARENT")}
+                      className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
+                    >
+                      <option value="STUDENT">Student</option>
+                      <option value="PARENT">Parent</option>
+                    </select>
+                  </div>
+                  {role === "STUDENT" && (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Target Exam</label>
+                      <select
+                        value={targetExam}
+                        onChange={(e) => setTargetExam(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
+                      >
+                        <option value="JEE_MAIN">JEE Main</option>
+                        <option value="JEE_ADVANCED">JEE Advanced</option>
+                        <option value="NEET">NEET UG</option>
+                        <option value="CBSE">CBSE 6–12</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Email Address</label>
+              <Input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@vidyacore.in"
+              />
+            </div>
+
+            {mode !== "forgot" && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Password</label>
+                <Input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                />
+              </div>
+            )}
+
+            {mode === "forgot" && resetToken && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Reset Code</label>
+                  <Input value={resetToken} onChange={(e) => setResetToken(e.target.value)} />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">New Password</label>
+                  <Input type="password" required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Minimum 6 characters" />
+                </div>
+              </>
+            )}
+
+            <Button type="submit" loading={loading} size="lg" className="w-full">
+              {mode === "login" ? (
+                <>Sign In <ArrowRight className="h-4 w-4" /></>
+              ) : mode === "register" ? (
+                "Create Account"
+              ) : resetToken ? (
+                <><KeyRound className="h-4 w-4" /> Update Password</>
+              ) : (
+                "Generate Reset Code"
+              )}
+            </Button>
+          </form>
+
+          {mode === "login" && (
+            <div className="mt-8 border-t border-[var(--border)] pt-6">
+              <div className="mb-3 flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
+                  Quick Access · Seeded Accounts
+                </p>
+                <span className="font-mono text-[10px] text-[var(--fg-muted)]">Password@123</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {DEMO_ROLES.map((d) => {
+                  const Icon = d.icon;
+                  return (
+                    <button
+                      key={d.email}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setEmail(d.email);
+                        setPassword("Password@123");
+                        performLogin(d.email, "Password@123");
+                      }}
+                      className={`group flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-left transition-all ${d.color}`}
+                    >
+                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-muted)] text-[var(--fg)]">
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[var(--fg)]">{d.label}</p>
+                        <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">{d.name}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

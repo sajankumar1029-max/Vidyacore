@@ -1,0 +1,143 @@
+import { NextResponse } from "next/server";
+import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+
+export async function GET() {
+  const { user, error } = await requireApiUser(ADMIN_ROLES);
+  if (error) return error;
+
+  const instFilter = user.role === "SUPER_ADMIN" ? {} : { instituteId: user.instituteId };
+
+  const [
+    activeStudents,
+    totalTeachers,
+    totalParents,
+    totalBatches,
+    totalTests,
+    pendingTests,
+    totalQuestions,
+    totalHomeworks,
+    pendingCorrections,
+    liveClasses,
+    allResults,
+    batches,
+    attendance,
+    subscriptions,
+    payments,
+    auditLogs,
+    institutes,
+  ] = await Promise.all([
+    prisma.user.count({ where: { ...instFilter, role: "STUDENT", isActive: true } }),
+    prisma.user.count({ where: { ...instFilter, role: "TEACHER", isActive: true } }),
+    prisma.user.count({ where: { ...instFilter, role: "PARENT", isActive: true } }),
+    prisma.batch.count({ where: { ...instFilter, isActive: true } }),
+    prisma.test.count({ where: instFilter }),
+    prisma.test.findMany({
+      where: { ...instFilter, approvalStatus: "PENDING_APPROVAL" },
+      include: { createdBy: { include: { user: { select: { fullName: true } } } } },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.question.count(),
+    prisma.homework.count(),
+    prisma.homeworkSubmission.count({ where: { status: { in: ["SUBMITTED", "LATE"] } } }),
+    prisma.liveClass.count({ where: { status: { in: ["LIVE", "SCHEDULED"] } } }),
+    prisma.testResult.findMany({
+      include: {
+        student: {
+          include: {
+            user: { select: { fullName: true, instituteId: true } },
+            enrollments: { include: { batch: { select: { name: true } } } },
+          },
+        },
+        test: { select: { title: true } },
+      },
+      orderBy: { totalMarks: "desc" },
+    }),
+    prisma.batch.findMany({
+      where: instFilter,
+      include: {
+        course: { select: { name: true, examTrack: true } },
+        _count: { select: { enrollments: true, teacherAssignments: true } },
+      },
+    }),
+    prisma.attendance.findMany({ take: 200 }),
+    prisma.subscription.findMany({ include: { plan: true, institute: { select: { name: true } } } }),
+    prisma.payment.findMany({ orderBy: { createdAt: "desc" }, take: 10 }),
+    prisma.auditLog.findMany({
+      include: { user: { select: { fullName: true, role: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 15,
+    }),
+    prisma.institute.findMany({ select: { id: true, name: true, code: true, storageUsedMb: true, storageLimitMb: true, maxStudents: true } }),
+  ]);
+
+  const avgMarks =
+    allResults.length > 0 ? Math.round((allResults.reduce((s, r) => s + r.percentage, 0) / allResults.length) * 10) / 10 : 0;
+  const avgAccuracy =
+    allResults.length > 0 ? Math.round((allResults.reduce((s, r) => s + r.accuracy, 0) / allResults.length) * 10) / 10 : 0;
+  const attPresent = attendance.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
+  const attPct = attendance.length > 0 ? Math.round((attPresent / attendance.length) * 100) : 100;
+
+  // Batch performance breakdown
+  const batchPerfMap = new Map<string, { batch: string; sumPct: number; sumAcc: number; count: number }>();
+  for (const r of allResults) {
+    const bName = r.student.enrollments[0]?.batch.name ?? "General";
+    const cur = batchPerfMap.get(bName) ?? { batch: bName, sumPct: 0, sumAcc: 0, count: 0 };
+    cur.sumPct += r.percentage;
+    cur.sumAcc += r.accuracy;
+    cur.count++;
+    batchPerfMap.set(bName, cur);
+  }
+  const batchPerformance = [...batchPerfMap.values()].map((b) => ({
+    batch: b.batch,
+    avgPercent: Math.round((b.sumPct / b.count) * 10) / 10,
+    avgAccuracy: Math.round((b.sumAcc / b.count) * 10) / 10,
+    attempts: b.count,
+  }));
+
+  const revenueTotal = payments.filter((p) => p.status === "COMPLETED").reduce((s, p) => s + p.amount, 0);
+
+  return NextResponse.json({
+    kpis: {
+      activeStudents,
+      totalTeachers,
+      totalParents,
+      totalBatches,
+      totalTests,
+      pendingApprovals: pendingTests.length,
+      totalQuestions,
+      totalHomeworks,
+      pendingCorrections,
+      liveClasses,
+      averagePercent: avgMarks,
+      averageAccuracy: avgAccuracy,
+      attendancePercentage: attPct,
+      totalRevenueInr: revenueTotal,
+    },
+    pendingTests,
+    batchPerformance,
+    batches,
+    topPerformers: allResults.slice(0, 5).map((r) => ({
+      studentName: r.student.user.fullName,
+      batchName: r.student.enrollments[0]?.batch.name ?? "—",
+      testTitle: r.test.title,
+      score: r.totalMarks,
+      maxMarks: r.maxMarks,
+      percentage: r.percentage,
+      airRank: r.airRank,
+    })),
+    atRiskStudents: allResults
+      .filter((r) => r.percentage < 55)
+      .slice(0, 5)
+      .map((r) => ({
+        studentName: r.student.user.fullName,
+        batchName: r.student.enrollments[0]?.batch.name ?? "—",
+        percentage: r.percentage,
+        accuracy: r.accuracy,
+      })),
+    subscriptions,
+    payments,
+    institutes,
+    auditLogs,
+  });
+}

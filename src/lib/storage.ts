@@ -1,0 +1,88 @@
+import { promises as fs } from "fs";
+import path from "path";
+import { randomUUID } from "crypto";
+
+const STORAGE_ROOT = path.resolve(
+  process.cwd(),
+  process.env.LOCAL_STORAGE_DIR || "./storage/uploads"
+);
+
+const ALLOWED_EXTENSIONS = new Set([
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".csv",
+  ".xlsx",
+  ".xls",
+  ".txt",
+  ".doc",
+  ".docx",
+  ".ppt",
+  ".pptx",
+]);
+
+const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+export async function saveUploadedFile(
+  file: File,
+  folder = "general"
+): Promise<{ fileUrl: string; storedName: string; sizeKb: number }> {
+  const ext = path.extname(file.name).toLowerCase() || ".bin";
+  if (!ALLOWED_EXTENSIONS.has(ext)) {
+    throw new Error(`Unsupported file type: ${ext}`);
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error("File exceeds 15 MB limit");
+  }
+
+  const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, "");
+  const dir = path.join(STORAGE_ROOT, safeFolder);
+  await fs.mkdir(dir, { recursive: true });
+
+  const storedName = `${randomUUID()}${ext}`;
+  const fullPath = path.join(dir, storedName);
+  const buffer = Buffer.from(await file.arrayBuffer());
+  await fs.writeFile(fullPath, buffer);
+
+  return {
+    fileUrl: `/api/files/${safeFolder}/${storedName}`,
+    storedName,
+    sizeKb: Math.max(1, Math.round(buffer.length / 1024)),
+  };
+}
+
+export async function readStoredFile(
+  folder: string,
+  filename: string
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  const safeFolder = path.basename(folder);
+  const safeFile = path.basename(filename);
+  const fullPath = path.join(STORAGE_ROOT, safeFolder, safeFile);
+
+  if (!fullPath.startsWith(STORAGE_ROOT)) return null;
+
+  try {
+    const buffer = await fs.readFile(fullPath);
+    const ext = path.extname(safeFile).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      ".pdf": "application/pdf",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".webp": "image/webp",
+      ".txt": "text/plain; charset=utf-8",
+      ".csv": "text/csv; charset=utf-8",
+      ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      ".xls": "application/vnd.ms-excel",
+      ".doc": "application/msword",
+      ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ".ppt": "application/vnd.ms-powerpoint",
+      ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    };
+    return { buffer, mimeType: mimeMap[ext] ?? "application/octet-stream" };
+  } catch {
+    return null;
+  }
+}
