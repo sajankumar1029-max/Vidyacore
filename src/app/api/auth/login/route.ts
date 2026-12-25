@@ -84,13 +84,19 @@ export async function POST(req: NextRequest) {
       e?.code === "P1002"
     ) {
       return NextResponse.json(
-        { error: "Database connection failed. Ensure PostgreSQL is running and DATABASE_URL is configured." },
+        {
+          error:
+            "Database connection failed. On Vercel + Supabase, use the Transaction Pooler DATABASE_URL (port 6543 with ?pgbouncer=true) and check /api/health for exact diagnostics.",
+        },
         { status: 503 }
       );
     }
     if (e?.code === "P2021" || e?.code === "P2022") {
       return NextResponse.json(
-        { error: "Database schema is not initialized. Run `npm run db:setup` to push migrations and seed demo accounts." },
+        {
+          error:
+            "Database tables are not initialized yet. Run supabase/schema.sql in Supabase SQL Editor (or npx prisma db push && npx tsx prisma/seed.ts).",
+        },
         { status: 503 }
       );
     }

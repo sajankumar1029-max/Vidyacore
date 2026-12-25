@@ -3,7 +3,7 @@ import path from "path";
 import { randomUUID } from "crypto";
 
 const STORAGE_ROOT = path.resolve(
-  process.cwd(),
+  /*turbopackIgnore: true*/ process.cwd(),
   process.env.LOCAL_STORAGE_DIR || "./storage/uploads"
 );
 
@@ -95,9 +95,9 @@ export async function saveUploadedFile(
     };
   }
 
-  const dir = path.join(STORAGE_ROOT, safeFolder);
+  const dir = path.join(/*turbopackIgnore: true*/ STORAGE_ROOT, safeFolder);
   await fs.mkdir(dir, { recursive: true });
-  const fullPath = path.join(dir, storedName);
+  const fullPath = path.join(/*turbopackIgnore: true*/ dir, storedName);
   await fs.writeFile(fullPath, buffer);
 
   return {
@@ -136,7 +136,7 @@ export async function readStoredFile(
     }
   }
 
-  const fullPath = path.join(STORAGE_ROOT, safeFolder, safeFile);
+  const fullPath = path.join(/*turbopackIgnore: true*/ STORAGE_ROOT, safeFolder, safeFile);
   if (!fullPath.startsWith(STORAGE_ROOT)) return null;
 
   try {
