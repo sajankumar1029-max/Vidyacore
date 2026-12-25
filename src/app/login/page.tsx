@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   GraduationCap,
   ShieldCheck,
@@ -50,7 +49,6 @@ const DEMO_ROLES = [
 ];
 
 export default function LoginPage() {
-  const router = useRouter();
   const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -63,6 +61,19 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const readJsonSafe = async (res: Response): Promise<Record<string, unknown>> => {
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      return (await res.json()) as Record<string, unknown>;
+    }
+    const text = await res.text().catch(() => "");
+    return {
+      error: text
+        ? `Server returned an unexpected error (${res.status}). Check server logs and DATABASE_URL configuration.`
+        : `Request failed with status ${res.status}.`,
+    };
+  };
+
   const performLogin = async (loginEmail: string, loginPass: string) => {
     setError(null);
     setInfo(null);
@@ -71,17 +82,17 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: loginEmail, password: loginPass }),
+        credentials: "same-origin",
+        body: JSON.stringify({ email: loginEmail.trim(), password: loginPass }),
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res);
       if (!res.ok) {
-        setError(data.error || "Sign in failed");
+        setError(String(data.error || "Sign in failed"));
         return;
       }
-      router.push(data.redirectTo || "/student");
-      router.refresh();
+      window.location.assign(String(data.redirectTo || "/student"));
     } catch {
-      setError("Network error. Please try again.");
+      setError("Network error while signing in. Please check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -93,54 +104,63 @@ export default function LoginPage() {
       await performLogin(email, password);
     } else if (mode === "register") {
       setError(null);
+      setInfo(null);
       setLoading(true);
       try {
         const res = await fetch("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fullName, email, password, role, targetExam }),
+          credentials: "same-origin",
+          body: JSON.stringify({ fullName: fullName.trim(), email: email.trim(), password, role, targetExam }),
         });
-        const data = await res.json();
+        const data = await readJsonSafe(res);
         if (!res.ok) {
-          setError(data.error || "Registration failed");
+          setError(String(data.error || "Registration failed"));
           return;
         }
-        router.push(data.redirectTo);
+        window.location.assign(String(data.redirectTo || "/student"));
+      } catch {
+        setError("Network error while creating account. Please try again.");
       } finally {
         setLoading(false);
       }
     } else {
       setError(null);
+      setInfo(null);
       setLoading(true);
       try {
         if (!resetToken) {
           const res = await fetch("/api/auth/forgot-password", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email }),
+            body: JSON.stringify({ email: email.trim() }),
           });
-          const data = await res.json();
-          if (data.devResetToken) {
-            setResetToken(data.devResetToken);
+          const data = await readJsonSafe(res);
+          if (!res.ok) {
+            setError(String(data.error || "Could not generate reset code."));
+          } else if (data.devResetToken) {
+            setResetToken(String(data.devResetToken));
             setInfo(`Reset code generated: ${data.devResetToken}. Enter a new password below.`);
           } else {
-            setInfo(data.message);
+            setInfo(String(data.message || "If an account exists, a reset code was queued."));
           }
         } else {
           const res = await fetch("/api/auth/reset-password", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email, resetToken, newPassword }),
+            body: JSON.stringify({ email: email.trim(), resetToken, newPassword }),
           });
-          const data = await res.json();
-          if (!res.ok) setError(data.error);
+          const data = await readJsonSafe(res);
+          if (!res.ok) setError(String(data.error || "Failed to reset password."));
           else {
-            setInfo(data.message);
+            setInfo(String(data.message || "Password updated."));
             setMode("login");
             setResetToken("");
             setNewPassword("");
           }
         }
+      } catch {
+        setError("Network error while resetting password. Please try again.");
       } finally {
         setLoading(false);
       }
@@ -298,6 +318,10 @@ export default function LoginPage() {
               <Input
                 type="email"
                 required
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@vidyacore.in"

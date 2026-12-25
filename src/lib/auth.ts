@@ -70,24 +70,53 @@ export async function createSession(
   return { token, expiresAt };
 }
 
+function shouldUseSecureCookie(req?: Request & { nextUrl?: { protocol: string } }): boolean {
+  if (process.env.ALLOW_INSECURE_COOKIE === "true" || process.env.COOKIE_SECURE === "false") {
+    return false;
+  }
+  if (process.env.COOKIE_SECURE === "true") {
+    return true;
+  }
+  if (req) {
+    const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    if (forwardedProto) {
+      return forwardedProto === "https";
+    }
+    if (req.nextUrl?.protocol) {
+      return req.nextUrl.protocol === "https:";
+    }
+    try {
+      return new URL(req.url).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  return process.env.NODE_ENV === "production";
+}
+
 export function attachSessionCookie(
   res: NextResponse,
   token: string,
-  expiresAt: Date
+  expiresAt: Date,
+  req?: Request & { nextUrl?: { protocol: string } }
 ) {
   res.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production" && process.env.ALLOW_INSECURE_COOKIE !== "true",
+    secure: shouldUseSecureCookie(req),
     path: "/",
     expires: expiresAt,
   });
 }
 
-export function clearSessionCookie(res: NextResponse) {
+export function clearSessionCookie(
+  res: NextResponse,
+  req?: Request & { nextUrl?: { protocol: string } }
+) {
   res.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",
+    secure: shouldUseSecureCookie(req),
     path: "/",
     maxAge: 0,
   });

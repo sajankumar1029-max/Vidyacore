@@ -1,9 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { clearSessionCookie, getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 
-export async function POST() {
+export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (user) {
     await prisma.session.deleteMany({ where: { tokenId: user.sessionTokenId } });
@@ -16,6 +16,6 @@ export async function POST() {
     });
   }
   const res = NextResponse.json({ ok: true });
-  clearSessionCookie(res);
+  clearSessionCookie(res, req);
   return res;
 }

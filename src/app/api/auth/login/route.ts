@@ -72,10 +72,28 @@ export async function POST(req: NextRequest) {
       redirectTo: getDashboardPathForRole(user.role),
     });
 
-    attachSessionCookie(res, token, expiresAt);
+    attachSessionCookie(res, token, expiresAt, req);
     return res;
-  } catch (err) {
+  } catch (err: unknown) {
     console.error("Login error:", err);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    const e = err as { code?: string; name?: string };
+    if (
+      e?.name === "PrismaClientInitializationError" ||
+      e?.code === "P1000" ||
+      e?.code === "P1001" ||
+      e?.code === "P1002"
+    ) {
+      return NextResponse.json(
+        { error: "Database connection failed. Ensure PostgreSQL is running and DATABASE_URL is configured." },
+        { status: 503 }
+      );
+    }
+    if (e?.code === "P2021" || e?.code === "P2022") {
+      return NextResponse.json(
+        { error: "Database schema is not initialized. Run `npm run db:setup` to push migrations and seed demo accounts." },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json({ error: "Unable to sign in right now. Please try again." }, { status: 500 });
   }
 }

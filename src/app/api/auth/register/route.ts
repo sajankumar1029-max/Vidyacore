@@ -85,10 +85,27 @@ export async function POST(req: NextRequest) {
       user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role },
       redirectTo: getDashboardPathForRole(user.role),
     });
-    attachSessionCookie(res, token, expiresAt);
+    attachSessionCookie(res, token, expiresAt, req);
     return res;
-  } catch (err) {
+  } catch (err: unknown) {
     console.error("Register error:", err);
-    return NextResponse.json({ error: "Registration failed" }, { status: 500 });
+    const e = err as { code?: string; name?: string };
+    if (
+      e?.name === "PrismaClientInitializationError" ||
+      e?.code === "P1000" ||
+      e?.code === "P1001"
+    ) {
+      return NextResponse.json(
+        { error: "Database connection failed. Ensure PostgreSQL is running and DATABASE_URL is configured." },
+        { status: 503 }
+      );
+    }
+    if (e?.code === "P2021" || e?.code === "P2022") {
+      return NextResponse.json(
+        { error: "Database schema is not initialized. Run `npm run db:setup` first." },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json({ error: "Registration failed. Please try again." }, { status: 500 });
   }
 }
