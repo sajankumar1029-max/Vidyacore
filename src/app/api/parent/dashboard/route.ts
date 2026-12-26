@@ -67,55 +67,52 @@ export async function GET(req: NextRequest) {
   });
   const batchIds = studentRec?.enrollments.map((e) => e.batchId) ?? [];
 
-  const [results, attendance, homeworks, remarks, aiRecs, liveClasses, teachers, announcements] =
-    await Promise.all([
-      prisma.testResult.findMany({
+  const results = await prisma.testResult.findMany({
+    where: { studentId: selectedChild.id },
+    include: { test: { select: { title: true, examTrack: true, totalMarks: true } } },
+    orderBy: { evaluatedAt: "asc" },
+  });
+  const attendance = await prisma.attendance.findMany({
+    where: { studentId: selectedChild.id },
+    orderBy: { date: "desc" },
+    take: 20,
+  });
+  const homeworks = await prisma.homework.findMany({
+    where: { batchId: { in: batchIds } },
+    include: {
+      subject: { select: { name: true, color: true } },
+      submissions: {
         where: { studentId: selectedChild.id },
-        include: { test: { select: { title: true, examTrack: true, totalMarks: true } } },
-        orderBy: { evaluatedAt: "asc" },
-      }),
-      prisma.attendance.findMany({
-        where: { studentId: selectedChild.id },
-        orderBy: { date: "desc" },
-        take: 20,
-      }),
-      prisma.homework.findMany({
-        where: { batchId: { in: batchIds } },
-        include: {
-          subject: { select: { name: true, color: true } },
-          submissions: {
-            where: { studentId: selectedChild.id },
-            include: { corrections: { orderBy: { correctedAt: "desc" }, take: 1 } },
-          },
-        },
-        orderBy: { dueDate: "desc" },
-      }),
-      prisma.teacherRemark.findMany({
-        where: { studentId: selectedChild.id, visibleToParent: true },
-        include: { author: { select: { fullName: true } } },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.aIRecommendation.findMany({
-        where: { studentId: selectedChild.id, status: "ACTIVE" },
-        orderBy: { createdAt: "desc" },
-        take: 4,
-      }),
-      prisma.liveClass.findMany({
-        where: { batchId: { in: batchIds } },
-        include: { subject: { select: { name: true } }, teacher: { include: { user: { select: { fullName: true } } } } },
-        orderBy: { scheduledAt: "asc" },
-        take: 4,
-      }),
-      prisma.teacher.findMany({
-        where: { assignments: { some: { batchId: { in: batchIds } } } },
-        include: { user: { select: { id: true, fullName: true, email: true } }, assignments: { include: { subject: { select: { name: true } } } } },
-      }),
-      prisma.announcement.findMany({
-        where: { OR: [{ batchId: null }, { batchId: { in: batchIds } }] },
-        orderBy: { createdAt: "desc" },
-        take: 4,
-      }),
-    ]);
+        include: { corrections: { orderBy: { correctedAt: "desc" }, take: 1 } },
+      },
+    },
+    orderBy: { dueDate: "desc" },
+  });
+  const remarks = await prisma.teacherRemark.findMany({
+    where: { studentId: selectedChild.id, visibleToParent: true },
+    include: { author: { select: { fullName: true } } },
+    orderBy: { createdAt: "desc" },
+  });
+  const aiRecs = await prisma.aIRecommendation.findMany({
+    where: { studentId: selectedChild.id, status: "ACTIVE" },
+    orderBy: { createdAt: "desc" },
+    take: 4,
+  });
+  const liveClasses = await prisma.liveClass.findMany({
+    where: { batchId: { in: batchIds } },
+    include: { subject: { select: { name: true } }, teacher: { include: { user: { select: { fullName: true } } } } },
+    orderBy: { scheduledAt: "asc" },
+    take: 4,
+  });
+  const teachers = await prisma.teacher.findMany({
+    where: { assignments: { some: { batchId: { in: batchIds } } } },
+    include: { user: { select: { id: true, fullName: true, email: true } }, assignments: { include: { subject: { select: { name: true } } } } },
+  });
+  const announcements = await prisma.announcement.findMany({
+    where: { OR: [{ batchId: null }, { batchId: { in: batchIds } }] },
+    orderBy: { createdAt: "desc" },
+    take: 4,
+  });
 
   const totalTests = results.length;
   const avgPct = totalTests > 0 ? Math.round((results.reduce((s, r) => s + r.percentage, 0) / totalTests) * 10) / 10 : 0;

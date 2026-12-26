@@ -38,63 +38,60 @@ export async function GET() {
   const batchIds = [...new Set(teacher.assignments.map((a) => a.batchId))];
   const subjectIds = [...new Set(teacher.assignments.map((a) => a.subjectId))];
 
-  const [students, pendingSubmissions, liveClasses, tests, homeworks, attendanceToday] =
-    await Promise.all([
-      prisma.student.findMany({
-        where: { enrollments: { some: { batchId: { in: batchIds }, isActive: true } } },
-        include: {
-          user: { select: { fullName: true, email: true } },
-          enrollments: { include: { batch: { select: { name: true } } } },
-          testResults: { orderBy: { evaluatedAt: "desc" }, take: 3 },
-          homeworkSubmissions: true,
-          attendance: { take: 15, orderBy: { date: "desc" } },
-        },
-      }),
-      prisma.homeworkSubmission.findMany({
-        where: {
-          homework: { teacherId: teacher.id },
-          status: { in: ["SUBMITTED", "LATE"] },
-        },
-        include: {
-          homework: { include: { subject: { select: { name: true } }, batch: { select: { name: true } } } },
-          student: { include: { user: { select: { fullName: true } } } },
-        },
-        orderBy: { submittedAt: "asc" },
-      }),
-      prisma.liveClass.findMany({
-        where: { teacherId: teacher.id },
-        include: {
-          batch: { select: { name: true } },
-          subject: { select: { name: true, color: true } },
-        },
-        orderBy: { scheduledAt: "asc" },
-        take: 6,
-      }),
-      prisma.test.findMany({
-        where: { OR: [{ createdById: teacher.id }, { batchLinks: { some: { batchId: { in: batchIds } } } }] },
-        include: {
-          _count: { select: { attempts: true, sections: true } },
-          results: { select: { percentage: true, accuracy: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 8,
-      }),
-      prisma.homework.findMany({
-        where: { teacherId: teacher.id },
-        include: {
-          subject: { select: { name: true } },
-          batch: { select: { name: true } },
-          _count: { select: { submissions: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 6,
-      }),
-      prisma.attendance.findMany({
-        where: { batchId: { in: batchIds } },
-        take: 100,
-        orderBy: { date: "desc" },
-      }),
-    ]);
+  const students = await prisma.student.findMany({
+    where: { enrollments: { some: { batchId: { in: batchIds }, isActive: true } } },
+    include: {
+      user: { select: { fullName: true, email: true } },
+      enrollments: { include: { batch: { select: { name: true } } } },
+      testResults: { orderBy: { evaluatedAt: "desc" }, take: 3 },
+      homeworkSubmissions: true,
+      attendance: { take: 15, orderBy: { date: "desc" } },
+    },
+  });
+  const pendingSubmissions = await prisma.homeworkSubmission.findMany({
+    where: {
+      homework: { teacherId: teacher.id },
+      status: { in: ["SUBMITTED", "LATE"] },
+    },
+    include: {
+      homework: { include: { subject: { select: { name: true } }, batch: { select: { name: true } } } },
+      student: { include: { user: { select: { fullName: true } } } },
+    },
+    orderBy: { submittedAt: "asc" },
+  });
+  const liveClasses = await prisma.liveClass.findMany({
+    where: { teacherId: teacher.id },
+    include: {
+      batch: { select: { name: true } },
+      subject: { select: { name: true, color: true } },
+    },
+    orderBy: { scheduledAt: "asc" },
+    take: 6,
+  });
+  const tests = await prisma.test.findMany({
+    where: { OR: [{ createdById: teacher.id }, { batchLinks: { some: { batchId: { in: batchIds } } } }] },
+    include: {
+      _count: { select: { attempts: true, sections: true } },
+      results: { select: { percentage: true, accuracy: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 8,
+  });
+  const homeworks = await prisma.homework.findMany({
+    where: { teacherId: teacher.id },
+    include: {
+      subject: { select: { name: true } },
+      batch: { select: { name: true } },
+      _count: { select: { submissions: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 6,
+  });
+  const attendanceToday = await prisma.attendance.findMany({
+    where: { batchId: { in: batchIds } },
+    take: 100,
+    orderBy: { date: "desc" },
+  });
 
   const present = attendanceToday.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
   const attRate = attendanceToday.length > 0 ? Math.round((present / attendanceToday.length) * 100) : 100;

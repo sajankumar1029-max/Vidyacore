@@ -8,68 +8,48 @@ export async function GET() {
 
   const instFilter = user.role === "SUPER_ADMIN" ? {} : { instituteId: user.instituteId };
 
-  const [
-    activeStudents,
-    totalTeachers,
-    totalParents,
-    totalBatches,
-    totalTests,
-    pendingTests,
-    totalQuestions,
-    totalHomeworks,
-    pendingCorrections,
-    liveClasses,
-    allResults,
-    batches,
-    attendance,
-    subscriptions,
-    payments,
-    auditLogs,
-    institutes,
-  ] = await Promise.all([
-    prisma.user.count({ where: { ...instFilter, role: "STUDENT", isActive: true } }),
-    prisma.user.count({ where: { ...instFilter, role: "TEACHER", isActive: true } }),
-    prisma.user.count({ where: { ...instFilter, role: "PARENT", isActive: true } }),
-    prisma.batch.count({ where: { ...instFilter, isActive: true } }),
-    prisma.test.count({ where: instFilter }),
-    prisma.test.findMany({
-      where: { ...instFilter, approvalStatus: "PENDING_APPROVAL" },
-      include: { createdBy: { include: { user: { select: { fullName: true } } } } },
-      orderBy: { createdAt: "desc" },
-    }),
-    prisma.question.count(),
-    prisma.homework.count(),
-    prisma.homeworkSubmission.count({ where: { status: { in: ["SUBMITTED", "LATE"] } } }),
-    prisma.liveClass.count({ where: { status: { in: ["LIVE", "SCHEDULED"] } } }),
-    prisma.testResult.findMany({
-      include: {
-        student: {
-          include: {
-            user: { select: { fullName: true, instituteId: true } },
-            enrollments: { include: { batch: { select: { name: true } } } },
-          },
+  const activeStudents = await prisma.user.count({ where: { ...instFilter, role: "STUDENT", isActive: true } });
+  const totalTeachers = await prisma.user.count({ where: { ...instFilter, role: "TEACHER", isActive: true } });
+  const totalParents = await prisma.user.count({ where: { ...instFilter, role: "PARENT", isActive: true } });
+  const totalBatches = await prisma.batch.count({ where: { ...instFilter, isActive: true } });
+  const totalTests = await prisma.test.count({ where: instFilter });
+  const pendingTests = await prisma.test.findMany({
+    where: { ...instFilter, approvalStatus: "PENDING_APPROVAL" },
+    include: { createdBy: { include: { user: { select: { fullName: true } } } } },
+    orderBy: { createdAt: "desc" },
+  });
+  const totalQuestions = await prisma.question.count();
+  const totalHomeworks = await prisma.homework.count();
+  const pendingCorrections = await prisma.homeworkSubmission.count({ where: { status: { in: ["SUBMITTED", "LATE"] } } });
+  const liveClasses = await prisma.liveClass.count({ where: { status: { in: ["LIVE", "SCHEDULED"] } } });
+  const allResults = await prisma.testResult.findMany({
+    include: {
+      student: {
+        include: {
+          user: { select: { fullName: true, instituteId: true } },
+          enrollments: { include: { batch: { select: { name: true } } } },
         },
-        test: { select: { title: true } },
       },
-      orderBy: { totalMarks: "desc" },
-    }),
-    prisma.batch.findMany({
-      where: instFilter,
-      include: {
-        course: { select: { name: true, examTrack: true } },
-        _count: { select: { enrollments: true, teacherAssignments: true } },
-      },
-    }),
-    prisma.attendance.findMany({ take: 200 }),
-    prisma.subscription.findMany({ include: { plan: true, institute: { select: { name: true } } } }),
-    prisma.payment.findMany({ orderBy: { createdAt: "desc" }, take: 10 }),
-    prisma.auditLog.findMany({
-      include: { user: { select: { fullName: true, role: true } } },
-      orderBy: { createdAt: "desc" },
-      take: 15,
-    }),
-    prisma.institute.findMany({ select: { id: true, name: true, code: true, storageUsedMb: true, storageLimitMb: true, maxStudents: true } }),
-  ]);
+      test: { select: { title: true } },
+    },
+    orderBy: { totalMarks: "desc" },
+  });
+  const batches = await prisma.batch.findMany({
+    where: instFilter,
+    include: {
+      course: { select: { name: true, examTrack: true } },
+      _count: { select: { enrollments: true, teacherAssignments: true } },
+    },
+  });
+  const attendance = await prisma.attendance.findMany({ take: 200 });
+  const subscriptions = await prisma.subscription.findMany({ include: { plan: true, institute: { select: { name: true } } } });
+  const payments = await prisma.payment.findMany({ orderBy: { createdAt: "desc" }, take: 10 });
+  const auditLogs = await prisma.auditLog.findMany({
+    include: { user: { select: { fullName: true, role: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 15,
+  });
+  const institutes = await prisma.institute.findMany({ select: { id: true, name: true, code: true, storageUsedMb: true, storageLimitMb: true, maxStudents: true } });
 
   const avgMarks =
     allResults.length > 0 ? Math.round((allResults.reduce((s, r) => s + r.percentage, 0) / allResults.length) * 10) / 10 : 0;

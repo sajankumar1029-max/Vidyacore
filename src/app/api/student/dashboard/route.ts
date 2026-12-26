@@ -33,65 +33,62 @@ export async function GET() {
 
   const batchIds = student.enrollments.map((e) => e.batchId);
 
-  const [results, attendance, homeworks, submissions, upcomingTests, liveClasses, announcements, aiRecs, remarks] =
-    await Promise.all([
-      prisma.testResult.findMany({
-        where: { studentId: student.id },
-        include: { test: { select: { title: true, examTrack: true, category: true, isAllIndia: true, totalMarks: true } } },
-        orderBy: { evaluatedAt: "asc" },
-      }),
-      prisma.attendance.findMany({ where: { studentId: student.id }, orderBy: { date: "desc" }, take: 30 }),
-      prisma.homework.findMany({
-        where: { OR: [{ batchId: { in: batchIds } }, { targets: { some: { studentId: student.id } } }] },
-        include: {
-          subject: { select: { name: true, color: true } },
-          chapter: { select: { name: true } },
-          submissions: { where: { studentId: student.id } },
-        },
-        orderBy: { dueDate: "asc" },
-      }),
-      prisma.homeworkSubmission.findMany({ where: { studentId: student.id } }),
-      prisma.test.findMany({
-        where: {
-          approvalStatus: "PUBLISHED",
-          OR: [{ isAllIndia: true }, { batchLinks: { some: { batchId: { in: batchIds } } } }],
-        },
-        include: {
-          attempts: { where: { studentId: student.id }, select: { id: true, status: true } },
-          _count: { select: { sections: true } },
-        },
-        orderBy: { scheduledStartAt: "desc" },
-        take: 8,
-      }),
-      prisma.liveClass.findMany({
-        where: { batchId: { in: batchIds } },
-        include: {
-          subject: { select: { name: true, color: true } },
-          teacher: { include: { user: { select: { fullName: true } } } },
-        },
-        orderBy: { scheduledAt: "asc" },
-        take: 4,
-      }),
-      prisma.announcement.findMany({
-        where: {
-          instituteId: student.enrollments[0]?.batch.instituteId ?? user.instituteId,
-          OR: [{ batchId: null }, { batchId: { in: batchIds } }],
-        },
-        orderBy: { createdAt: "desc" },
-        take: 5,
-      }),
-      prisma.aIRecommendation.findMany({
-        where: { studentId: student.id, status: "ACTIVE" },
-        orderBy: { createdAt: "desc" },
-        take: 5,
-      }),
-      prisma.teacherRemark.findMany({
-        where: { studentId: student.id },
-        include: { author: { select: { fullName: true } } },
-        orderBy: { createdAt: "desc" },
-        take: 4,
-      }),
-    ]);
+  const results = await prisma.testResult.findMany({
+    where: { studentId: student.id },
+    include: { test: { select: { title: true, examTrack: true, category: true, isAllIndia: true, totalMarks: true } } },
+    orderBy: { evaluatedAt: "asc" },
+  });
+  const attendance = await prisma.attendance.findMany({ where: { studentId: student.id }, orderBy: { date: "desc" }, take: 30 });
+  const homeworks = await prisma.homework.findMany({
+    where: { OR: [{ batchId: { in: batchIds } }, { targets: { some: { studentId: student.id } } }] },
+    include: {
+      subject: { select: { name: true, color: true } },
+      chapter: { select: { name: true } },
+      submissions: { where: { studentId: student.id } },
+    },
+    orderBy: { dueDate: "asc" },
+  });
+  const submissions = await prisma.homeworkSubmission.findMany({ where: { studentId: student.id } });
+  const upcomingTests = await prisma.test.findMany({
+    where: {
+      approvalStatus: "PUBLISHED",
+      OR: [{ isAllIndia: true }, { batchLinks: { some: { batchId: { in: batchIds } } } }],
+    },
+    include: {
+      attempts: { where: { studentId: student.id }, select: { id: true, status: true } },
+      _count: { select: { sections: true } },
+    },
+    orderBy: { scheduledStartAt: "desc" },
+    take: 8,
+  });
+  const liveClasses = await prisma.liveClass.findMany({
+    where: { batchId: { in: batchIds } },
+    include: {
+      subject: { select: { name: true, color: true } },
+      teacher: { include: { user: { select: { fullName: true } } } },
+    },
+    orderBy: { scheduledAt: "asc" },
+    take: 4,
+  });
+  const announcements = await prisma.announcement.findMany({
+    where: {
+      instituteId: student.enrollments[0]?.batch.instituteId ?? user.instituteId,
+      OR: [{ batchId: null }, { batchId: { in: batchIds } }],
+    },
+    orderBy: { createdAt: "desc" },
+    take: 5,
+  });
+  const aiRecs = await prisma.aIRecommendation.findMany({
+    where: { studentId: student.id, status: "ACTIVE" },
+    orderBy: { createdAt: "desc" },
+    take: 5,
+  });
+  const remarks = await prisma.teacherRemark.findMany({
+    where: { studentId: student.id },
+    include: { author: { select: { fullName: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 4,
+  });
 
   const totalTests = results.length;
   const avgMarks = totalTests > 0 ? results.reduce((s, r) => s + r.percentage, 0) / totalTests : 0;
