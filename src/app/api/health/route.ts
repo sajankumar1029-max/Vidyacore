@@ -119,6 +119,7 @@ export async function GET() {
   let currentSchema: string | null = null;
   let tablesInPublic = 0;
   let prismaErrorCode: string | null = null;
+  let errorKind: string | null = null;
   let diagnosticHint: string | undefined = dbInfo.hint;
 
   if (dbInfo.configured && dbInfo.hostType !== "invalid-url") {
@@ -149,9 +150,33 @@ export async function GET() {
       userCount = await prisma.user.count();
       userTableExists = true;
     } catch (err: unknown) {
-      const e = err as { code?: string; name?: string };
+      const e = err as { code?: string; name?: string; message?: string };
       prismaErrorCode = e?.code || e?.name || "UNKNOWN";
-      if (e?.code === "P2021") {
+      const msg = (e?.message || "").toLowerCase();
+      if (msg.includes("maxclientsinsessionmode") || msg.includes("max clients") || msg.includes("too many connections")) {
+        errorKind = "MAX_CLIENTS_SESSION_MODE";
+        diagnosticHint =
+          "Supabase Session Pooler (port 5432) ran out of connection slots! Change :5432 to :6543 and add ?pgbouncer=true&connection_limit=1 in Vercel DATABASE_URL.";
+      } else if (msg.includes("prepared statement")) {
+        errorKind = "PREPARED_STATEMENT_CONFLICT";
+        diagnosticHint = "Add ?pgbouncer=true to your Supabase DATABASE_URL.";
+      } else if (msg.includes("timed out") || msg.includes("timeout")) {
+        errorKind = "CONNECTION_TIMEOUT";
+        diagnosticHint = "Database connection timed out. Switch to port 6543 Transaction Pooler and match Vercel Function Region to Supabase region.";
+      } else if (msg.includes("password") || msg.includes("authentication failed") || e?.code === "P1000") {
+        errorKind = "AUTH_FAILED";
+        diagnosticHint =
+          "Authentication failed against PostgreSQL. Double-check the password in DATABASE_URL (URL-encode special characters like @, #, %).";
+      } else if (msg.includes("can't reach") || e?.code === "P1001" || e?.code === "P1002") {
+        errorKind = "HOST_UNREACHABLE";
+        diagnosticHint =
+          diagnosticHint ||
+          "Could not reach PostgreSQL host. On Vercel with Supabase, use the IPv4-compatible Pooler URL (*.pooler.supabase.com), not db.<ref>.supabase.co.";
+      } else if (msg.includes("environment variable not found")) {
+        errorKind = "MISSING_ENV_VAR";
+        diagnosticHint = "A required Prisma environment variable (DATABASE_URL or DIRECT_URL) is missing on Vercel.";
+      } else if (e?.code === "P2021") {
+        errorKind = "TABLE_MISSING";
         dbReachable = true;
         userTableExists = false;
         if (publicUserCount !== null && publicUserCount > 0) {
@@ -162,13 +187,6 @@ export async function GET() {
         } else {
           diagnosticHint = `Connected to PostgreSQL (${tablesInPublic} tables in public), but "User" table is missing. Run supabase/schema.sql in the matching database.`;
         }
-      } else if (e?.code === "P1000") {
-        diagnosticHint =
-          "Authentication failed against PostgreSQL. Double-check the password in DATABASE_URL (URL-encode special characters like @, #, %).";
-      } else if (e?.code === "P1001" || e?.code === "P1002") {
-        diagnosticHint =
-          diagnosticHint ||
-          "Could not reach PostgreSQL host. On Vercel with Supabase, use the IPv4-compatible Pooler URL (*.pooler.supabase.com), not db.<ref>.supabase.co.";
       }
     }
   }
@@ -198,6 +216,7 @@ export async function GET() {
         schemaInitialized: userTableExists,
         userCount,
         prismaErrorCode,
+        errorKind,
       },
       hint: ok
         ? "Database and schema are healthy and seeded!"
