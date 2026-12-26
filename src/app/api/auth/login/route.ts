@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { attachSessionCookie, createSession, verifyPassword } from "@/lib/auth";
@@ -45,17 +45,22 @@ export async function POST(req: NextRequest) {
       ipAddress: req.headers.get("x-forwarded-for") ?? undefined,
     });
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
-
-    await writeAuditLog({
-      instituteId: user.instituteId,
-      userId: user.id,
-      action: "USER_LOGIN",
-      entityType: "User",
-      entityId: user.id,
+    after(async () => {
+      try {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { lastLoginAt: new Date() },
+        });
+        await writeAuditLog({
+          instituteId: user.instituteId,
+          userId: user.id,
+          action: "USER_LOGIN",
+          entityType: "User",
+          entityId: user.id,
+        });
+      } catch (e) {
+        console.error("Post-login background update failed:", e);
+      }
     });
 
     const res = NextResponse.json({

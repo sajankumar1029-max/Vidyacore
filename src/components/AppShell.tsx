@@ -137,17 +137,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       document.documentElement.classList.add("dark");
       setDark(true);
     }
+    try {
+      const cached = sessionStorage.getItem("vc_user_cache");
+      if (cached) {
+        const parsed = JSON.parse(cached) as SessionUser;
+        if (parsed?.id && parsed?.role) {
+          setUser(parsed);
+        }
+      }
+    } catch {
+      // ignore invalid cache
+    }
     fetch("/api/auth/me")
       .then(async (res) => {
         if (!res.ok) {
+          try { sessionStorage.removeItem("vc_user_cache"); } catch {}
           router.replace("/login");
           return;
         }
         const d = await res.json();
         setUser(d.user);
-        loadNotifs();
+        try { sessionStorage.setItem("vc_user_cache", JSON.stringify(d.user)); } catch {}
       })
-      .catch(() => router.replace("/login"));
+      .catch(() => {
+        try { sessionStorage.removeItem("vc_user_cache"); } catch {}
+        router.replace("/login");
+      });
+    loadNotifs();
   }, [router, loadNotifs]);
 
   const toggleTheme = () => {
@@ -158,6 +174,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const handleLogout = async () => {
+    try { sessionStorage.removeItem("vc_user_cache"); } catch {}
     await fetch("/api/auth/logout", { method: "POST" });
     router.replace("/login");
   };

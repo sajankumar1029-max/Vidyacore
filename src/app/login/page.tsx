@@ -90,6 +90,11 @@ export default function LoginPage() {
         setError(String(data.error || "Sign in failed"));
         return;
       }
+      try {
+        if (data.user) {
+          sessionStorage.setItem("vc_user_cache", JSON.stringify(data.user));
+        }
+      } catch {}
       window.location.assign(String(data.redirectTo || "/student"));
     } catch {
       setError("Network error while signing in. Please check your connection and try again.");
