@@ -27,6 +27,11 @@ import {
   ChevronRight,
   FolderOpen,
   MessageSquare,
+  Clock,
+  Languages,
+  CalendarClock,
+  Camera,
+  Upload,
 } from "lucide-react";
 import { cn, roleLabel, shortDateTime } from "@/lib/utils";
 
@@ -36,6 +41,7 @@ interface SessionUser {
   email: string;
   role: string;
   instituteName: string;
+  avatarUrl?: string | null;
 }
 
 interface NotificationItem {
@@ -56,6 +62,8 @@ interface NavItem {
 function getNavForRole(role: string): { primary: NavItem[]; shared: NavItem[] } {
   const shared: NavItem[] = [
     { label: "Live Classroom", href: "/classroom", icon: Video },
+    { label: "हिंदी माध्यम (10 & 12)", href: "/hindi-medium", icon: Languages },
+    { label: "PTM Meetings", href: "/meetings", icon: CalendarClock },
     { label: "All India Rankings", href: "/rankings", icon: Trophy },
     { label: "Question Bank", href: "/practice", icon: BookOpenCheck },
     { label: "Timetable & Notes", href: "/timetable", icon: CalendarDays },
@@ -87,9 +95,11 @@ function getNavForRole(role: string): { primary: NavItem[]; shared: NavItem[] } 
     return {
       primary: [
         { label: "Child Progress", href: "/parent", icon: LayoutDashboard },
+        { label: "PTM Meetings", href: "/meetings", icon: CalendarClock },
         { label: "Messages", href: "/parent?tab=messages", icon: MessageSquare },
       ],
       shared: [
+        { label: "हिंदी माध्यम (10 & 12)", href: "/hindi-medium", icon: Languages },
         { label: "All India Rankings", href: "/rankings", icon: Trophy },
         { label: "Timetable", href: "/timetable", icon: CalendarDays },
       ],
@@ -99,6 +109,7 @@ function getNavForRole(role: string): { primary: NavItem[]; shared: NavItem[] } 
   return {
     primary: [
       { label: "Control Panel", href: "/admin", icon: LayoutDashboard },
+      { label: "Teacher Attendance", href: "/admin/teacher-attendance", icon: Clock },
       { label: "Users & Batches", href: "/admin/users", icon: Users },
       { label: "Test Approvals", href: "/admin/exams", icon: ShieldCheck },
       { label: "Digital Grading", href: "/teacher/grading", icon: PenTool },
@@ -111,12 +122,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [verifiedFromServer, setVerifiedFromServer] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const loadNotifs = useCallback(async () => {
     try {
@@ -157,6 +173,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         }
         const d = await res.json();
         setUser(d.user);
+        setVerifiedFromServer(true);
         try { sessionStorage.setItem("vc_user_cache", JSON.stringify(d.user)); } catch {}
       })
       .catch(() => {
@@ -412,9 +429,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {/* User badge */}
             <div className="ml-1 flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 pl-1.5 pr-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1E3A8A] text-[11px] font-bold text-white">
-                {initials}
-              </div>
+              {user.avatarUrl ? (
+                <img
+                  src={user.avatarUrl}
+                  alt={user.fullName}
+                  className="h-7 w-7 rounded-lg object-cover border border-[var(--border)]"
+                />
+              ) : (
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1E3A8A] text-[11px] font-bold text-white">
+                  {initials}
+                </div>
+              )}
               <div className="hidden text-left md:block">
                 <p className="text-xs font-semibold leading-tight text-[var(--fg)]">{user.fullName}</p>
                 <p className="text-[10px] text-[var(--fg-muted)]">{roleLabel(user.role)}</p>
@@ -434,6 +459,109 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      {/* Mandatory Profile Picture Gate for Teachers & Students */}
+      {verifiedFromServer &&
+        (user.role === "STUDENT" || user.role === "TEACHER") &&
+        !user.avatarUrl && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#1E3A8A] dark:bg-blue-950/60 dark:text-blue-300">
+                  <Camera className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[var(--fg)]">
+                    Profile Photo Required
+                  </h2>
+                  <p className="text-xs text-[var(--fg-muted)]">
+                    Mandatory for {user.role === "TEACHER" ? "all teachers" : "all enrolled students"} · अपनी प्रोफ़ाइल फ़ोटो अपलोड करें
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-col items-center">
+                {avatarPreview ? (
+                  <img
+                    src={avatarPreview}
+                    alt="Preview"
+                    className="h-32 w-32 rounded-2xl border-2 border-[#1E3A8A] object-cover shadow-md"
+                  />
+                ) : (
+                  <div className="flex h-32 w-32 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface-muted)]/60 text-[var(--fg-muted)]">
+                    <Upload className="h-7 w-7" />
+                    <span className="mt-1.5 text-[11px] font-medium">JPG / PNG / WEBP</span>
+                  </div>
+                )}
+
+                <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2 text-xs font-semibold text-[var(--fg)] hover:bg-slate-200 dark:hover:bg-slate-700">
+                  <Camera className="h-4 w-4" />
+                  <span>{avatarFile ? "Change Photo" : "Choose or Capture Photo"}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    capture="user"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setAvatarFile(f);
+                      setAvatarError(null);
+                      if (f) {
+                        const url = URL.createObjectURL(f);
+                        setAvatarPreview(url);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+
+              {avatarError && (
+                <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                  {avatarError}
+                </p>
+              )}
+
+              <div className="mt-5 flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="h-10 cursor-pointer rounded-xl border border-[var(--border)] px-4 text-xs font-semibold text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+                >
+                  Sign Out
+                </button>
+                <button
+                  type="button"
+                  disabled={!avatarFile || avatarUploading}
+                  onClick={async () => {
+                    if (!avatarFile) return;
+                    setAvatarUploading(true);
+                    setAvatarError(null);
+                    try {
+                      const fd = new FormData();
+                      fd.append("file", avatarFile);
+                      const res = await fetch("/api/profile/avatar", { method: "POST", body: fd });
+                      const d = await res.json();
+                      if (!res.ok) {
+                        setAvatarError(d.error || "Upload failed. Please try another photo.");
+                        return;
+                      }
+                      const nextUser = { ...user, avatarUrl: d.avatarUrl };
+                      setUser(nextUser);
+                      try { sessionStorage.setItem("vc_user_cache", JSON.stringify(nextUser)); } catch {}
+                    } catch {
+                      setAvatarError("Network error while uploading photo.");
+                    } finally {
+                      setAvatarUploading(false);
+                    }
+                  }}
+                  className="h-10 flex-1 cursor-pointer rounded-xl bg-[#1E3A8A] px-4 text-sm font-semibold text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {avatarUploading ? "Uploading…" : "Save Photo & Continue"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 }

@@ -8,34 +8,32 @@ export async function GET() {
   const { error } = await requireApiUser();
   if (error) return error;
 
-  const [liveClasses, recordedClasses, materials] = await Promise.all([
-    prisma.liveClass.findMany({
-      include: {
-        batch: { select: { id: true, name: true } },
-        subject: { select: { id: true, name: true, color: true } },
-        chapter: { select: { id: true, name: true } },
-        teacher: { include: { user: { select: { fullName: true } } } },
-        _count: { select: { messages: true } },
-      },
-      orderBy: { scheduledAt: "asc" },
-    }),
-    prisma.recordedClass.findMany({
-      include: {
-        subject: { select: { id: true, name: true, color: true } },
-        chapter: { select: { id: true, name: true } },
-        teacher: { include: { user: { select: { fullName: true } } } },
-      },
-      orderBy: { recordedAt: "desc" },
-    }),
-    prisma.studyMaterial.findMany({
-      include: {
-        subject: { select: { id: true, name: true, color: true } },
-        chapter: { select: { id: true, name: true } },
-        batch: { select: { id: true, name: true } },
-      },
-      orderBy: { createdAt: "desc" },
-    }),
-  ]);
+  const liveClasses = await prisma.liveClass.findMany({
+    include: {
+      batch: { select: { id: true, name: true } },
+      subject: { select: { id: true, name: true, color: true } },
+      chapter: { select: { id: true, name: true } },
+      teacher: { include: { user: { select: { fullName: true, avatarUrl: true } } } },
+      _count: { select: { messages: true } },
+    },
+    orderBy: { scheduledAt: "asc" },
+  });
+  const recordedClasses = await prisma.recordedClass.findMany({
+    include: {
+      subject: { select: { id: true, name: true, color: true } },
+      chapter: { select: { id: true, name: true } },
+      teacher: { include: { user: { select: { fullName: true } } } },
+    },
+    orderBy: { recordedAt: "desc" },
+  });
+  const materials = await prisma.studyMaterial.findMany({
+    include: {
+      subject: { select: { id: true, name: true, color: true } },
+      chapter: { select: { id: true, name: true } },
+      batch: { select: { id: true, name: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
 
   return NextResponse.json({ liveClasses, recordedClasses, materials });
 }

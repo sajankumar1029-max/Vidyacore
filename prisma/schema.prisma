@@ -288,6 +288,7 @@ model Batch {
   classLevelId      String?
   name              String
   code              String
+  medium            String   @default("ENGLISH") // ENGLISH, HINDI, BILINGUAL
   capacity          Int      @default(60)
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
@@ -306,6 +307,7 @@ model Batch {
   recordedClasses    RecordedClass[]
   studyMaterials     StudyMaterial[]
   announcements      Announcement[]
+  ptms               ParentTeacherMeeting[]
 
   @@unique([instituteId, code])
 }
@@ -326,9 +328,12 @@ model User {
   state        String?
   isActive     Boolean   @default(true)
   lastLoginAt  DateTime?
-  resetToken   String?
-  resetExpiry  DateTime?
-  createdAt    DateTime  @default(now())
+  resetToken    String?
+  resetExpiry   DateTime?
+  phoneVerified Boolean   @default(false)
+  otpCodeHash   String?
+  otpExpiry     DateTime?
+  createdAt     DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
   institute      Institute      @relation(fields: [instituteId], references: [id], onDelete: Cascade)
@@ -392,6 +397,7 @@ model Student {
   lessonProgress      RecordedLessonProgress[]
   subscriptions       Subscription[]
   payments            Payment[]
+  ptms                ParentTeacherMeeting[]
 }
 
 model Teacher {
@@ -415,6 +421,7 @@ model Teacher {
   recordedClasses     RecordedClass[]
   studyMaterials      StudyMaterial[]
   attendanceMarked    Attendance[]
+  ptms                ParentTeacherMeeting[]
 }
 
 model Parent {
@@ -426,6 +433,7 @@ model Parent {
 
   user      User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
   relations ParentStudentRelation[]
+  ptms      ParentTeacherMeeting[]
 }
 
 model ParentStudentRelation {
@@ -481,6 +489,7 @@ model Question {
   createdById    String?
   examTrack      ExamTrack
   classLabel     String?
+  medium         String         @default("ENGLISH")
   type           QuestionType
   difficulty     Difficulty
   prompt         String
@@ -601,6 +610,7 @@ model Test {
   instructions      String?
   examTrack         ExamTrack
   category          TestCategory
+  medium            String         @default("ENGLISH")
   durationMinutes   Int
   totalMarks        Float
   isAllIndia        Boolean        @default(false)
@@ -777,6 +787,7 @@ model Homework {
   description       String
   instructions      String?
   homeworkType      HomeworkType @default(DESCRIPTIVE)
+  medium            String       @default("ENGLISH")
   maxMarks          Float        @default(20)
   dueDate           DateTime
   questionPaperUrl  String?
@@ -923,14 +934,19 @@ model LiveClass {
   description String?
   roomCode    String   @unique
   meetingUrl  String?
-  scheduledAt DateTime
-  durationMin Int      @default(60)
-  status      String   @default("SCHEDULED") // SCHEDULED, LIVE, ENDED
-  whiteboardState Json?
-  sharedNotesUrl String?
-  recordingUrl   String?
-  attendeeIds    String[]
-  createdAt   DateTime @default(now())
+  scheduledAt       DateTime
+  durationMin       Int       @default(60)
+  medium            String    @default("ENGLISH")
+  status            String    @default("SCHEDULED") // SCHEDULED, LIVE, ENDED
+  teacherJoinedAt   DateTime?
+  teacherEndedAt    DateTime?
+  actualDurationMin Int?
+  joinLog           Json?     // [{ joinedAt, leftAt, durationMin }]
+  whiteboardState   Json?
+  sharedNotesUrl    String?
+  recordingUrl      String?
+  attendeeIds       String[]
+  createdAt         DateTime  @default(now())
 
   batch    Batch             @relation(fields: [batchId], references: [id], onDelete: Cascade)
   subject  Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
@@ -963,6 +979,7 @@ model RecordedClass {
   videoUrl    String
   thumbnailUrl String?
   durationMin Int      @default(45)
+  medium      String   @default("ENGLISH")
   notesUrl    String?
   recordedAt  DateTime @default(now())
 
@@ -1001,6 +1018,7 @@ model StudyMaterial {
   fileUrl     String
   fileSizeKb  Int          @default(0)
   classLabel  String?
+  medium      String       @default("ENGLISH")
   isDownloadable Boolean   @default(true)
   createdAt   DateTime     @default(now())
 
@@ -1174,4 +1192,33 @@ model AuditLog {
 
   @@index([instituteId, createdAt])
   @@index([userId, createdAt])
+}
+
+model ParentTeacherMeeting {
+  id           String   @id @default(cuid())
+  instituteId  String
+  teacherId    String
+  parentId     String?
+  studentId    String?
+  batchId      String?
+  title        String
+  agenda       String?
+  meetingUrl   String
+  roomCode     String   @unique
+  scheduledAt  DateTime
+  durationMin  Int      @default(30)
+  status       String   @default("SCHEDULED") // SCHEDULED, LIVE, COMPLETED, CANCELLED
+  notes        String?
+  createdById  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  teacher Teacher  @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  parent  Parent?  @relation(fields: [parentId], references: [id], onDelete: SetNull)
+  student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  batch   Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+
+  @@index([instituteId, scheduledAt])
+  @@index([teacherId, scheduledAt])
+  @@index([parentId, scheduledAt])
 }

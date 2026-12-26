@@ -10,6 +10,7 @@ import {
   ArrowRight,
   CheckCircle2,
   KeyRound,
+  Smartphone,
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 
@@ -18,6 +19,7 @@ const DEMO_ROLES = [
     label: "Student",
     name: "Aarav Sharma",
     email: "aarav@vidyacore.in",
+    phone: "9829012345",
     desc: "JEE-2027 Alpha · Tests, CBT, AI Plan",
     icon: BookOpen,
     color: "hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-950/30",
@@ -26,6 +28,7 @@ const DEMO_ROLES = [
     label: "Teacher",
     name: "Dr. Rajesh Verma",
     email: "physics@vidyacore.in",
+    phone: "9829022001",
     desc: "Physics Faculty · Grading & Tests",
     icon: UserCheck,
     color: "hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-teal-950/30",
@@ -34,6 +37,7 @@ const DEMO_ROLES = [
     label: "Admin",
     name: "Sunita Deshmukh",
     email: "admin@vidyacore.in",
+    phone: "9829011002",
     desc: "Institute Control · AIR & Reports",
     icon: ShieldCheck,
     color: "hover:border-amber-500 hover:bg-amber-50/50 dark:hover:bg-amber-950/30",
@@ -42,6 +46,7 @@ const DEMO_ROLES = [
     label: "Parent",
     name: "Manoj Sharma",
     email: "parent.sharma@vidyacore.in",
+    phone: "9829033001",
     desc: "Linked to Aarav & Diya Sharma",
     icon: Users,
     color: "hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30",
@@ -52,6 +57,9 @@ export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState("");
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<"STUDENT" | "PARENT">("STUDENT");
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
@@ -69,12 +77,46 @@ export default function LoginPage() {
     const text = await res.text().catch(() => "");
     return {
       error: text
-        ? `Server returned an unexpected error (${res.status}). Check server logs and DATABASE_URL configuration.`
+        ? `Server returned an unexpected error (${res.status}). Check /api/health.`
         : `Request failed with status ${res.status}.`,
     };
   };
 
-  const performLogin = async (loginEmail: string, loginPass: string) => {
+  const requestOtp = async (loginEmail: string, loginPass: string, loginPhone: string) => {
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/send-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: loginEmail.trim(),
+          password: loginPass,
+          phone: loginPhone.trim(),
+        }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) {
+        setError(String(data.error || "Could not send OTP."));
+        return;
+      }
+      setOtpSent(true);
+      if (data.devOtp) {
+        setOtp(String(data.devOtp));
+        setInfo(`OTP sent to ${data.maskedPhone}. Demo OTP code: ${data.devOtp} (configure SMS_WEBHOOK_URL for live SMS).`);
+      } else {
+        setInfo(String(data.message || `6-digit OTP sent to ${data.maskedPhone}.`));
+      }
+    } catch {
+      setError("Network error while sending OTP. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyOtpAndLogin = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setError(null);
     setInfo(null);
     setLoading(true);
@@ -83,11 +125,16 @@ export default function LoginPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ email: loginEmail.trim(), password: loginPass }),
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          phone: phone.trim(),
+          otp: otp.trim(),
+        }),
       });
       const data = await readJsonSafe(res);
       if (!res.ok) {
-        setError(String(data.error || "Sign in failed"));
+        setError(String(data.error || "OTP verification failed."));
         return;
       }
       try {
@@ -97,7 +144,7 @@ export default function LoginPage() {
       } catch {}
       window.location.assign(String(data.redirectTo || "/student"));
     } catch {
-      setError("Network error while signing in. Please check your connection and try again.");
+      setError("Network error while verifying OTP. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -106,7 +153,11 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === "login") {
-      await performLogin(email, password);
+      if (!otpSent) {
+        await requestOtp(email, password, phone);
+      } else {
+        await verifyOtpAndLogin();
+      }
     } else if (mode === "register") {
       setError(null);
       setInfo(null);
@@ -116,7 +167,14 @@ export default function LoginPage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ fullName: fullName.trim(), email: email.trim(), password, role, targetExam }),
+          body: JSON.stringify({
+            fullName: fullName.trim(),
+            email: email.trim(),
+            password,
+            phone: phone.trim(),
+            role,
+            targetExam,
+          }),
         });
         const data = await readJsonSafe(res);
         if (!res.ok) {
@@ -141,9 +199,8 @@ export default function LoginPage() {
             body: JSON.stringify({ email: email.trim() }),
           });
           const data = await readJsonSafe(res);
-          if (!res.ok) {
-            setError(String(data.error || "Could not generate reset code."));
-          } else if (data.devResetToken) {
+          if (!res.ok) setError(String(data.error || "Could not generate reset code."));
+          else if (data.devResetToken) {
             setResetToken(String(data.devResetToken));
             setInfo(`Reset code generated: ${data.devResetToken}. Enter a new password below.`);
           } else {
@@ -201,15 +258,15 @@ export default function LoginPage() {
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-blue-100/90">
             Built for coaching institutes preparing students for JEE Main, JEE Advanced,
-            NEET UG, and CBSE Classes 6–12. Real-time sync across Student, Teacher, Admin,
-            and Parent portals.
+            NEET UG, and CBSE Classes 6–12 (English &amp; हिंदी माध्यम). Real-time sync across
+            Student, Teacher, Admin, and Parent portals.
           </p>
           <div className="mt-8 grid grid-cols-2 gap-3 text-xs text-blue-100">
             {[
-              "7 Exam Question Formats",
-              "All India Ranking Engine",
-              "Handwritten Sheet Grader",
-              "AI Weak-Chapter Plans",
+              "Mobile OTP Secured Login",
+              "English & हिंदी माध्यम (10/12)",
+              "Teacher Attendance Tracking",
+              "Parent-Teacher Meetings",
             ].map((item) => (
               <div key={item} className="flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2.5 backdrop-blur-xs">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
@@ -220,7 +277,7 @@ export default function LoginPage() {
         </div>
 
         <p className="relative z-10 text-xs text-blue-200/70">
-          PostgreSQL + Prisma ORM · Role-Based Access Control · Session 2026–27
+          Supabase PostgreSQL · Prisma ORM · Role-Based Access Control · Session 2026–27
         </p>
       </div>
 
@@ -236,11 +293,19 @@ export default function LoginPage() {
 
           <div className="mb-6">
             <h2 className="font-display text-2xl font-bold tracking-tight text-[var(--fg)]">
-              {mode === "login" ? "Sign in to your portal" : mode === "register" ? "Create an account" : "Reset password"}
+              {mode === "login"
+                ? otpSent
+                  ? "Verify Mobile OTP"
+                  : "Sign in to your portal"
+                : mode === "register"
+                ? "Create an account"
+                : "Reset password"}
             </h2>
             <p className="mt-1 text-sm text-[var(--fg-muted)]">
               {mode === "login"
-                ? "Enter your institute credentials or select a demo role below."
+                ? otpSent
+                  ? "Enter the 6-digit verification code sent to your mobile number."
+                  : "Email, password, and 10-digit mobile number (OTP verified) are required."
                 : mode === "register"
                 ? "Enroll as a student or register as a parent."
                 : "Generate a one-time reset code to update your password."}
@@ -255,6 +320,8 @@ export default function LoginPage() {
                 type="button"
                 onClick={() => {
                   setMode(m);
+                  setOtpSent(false);
+                  setOtp("");
                   setError(null);
                   setInfo(null);
                 }}
@@ -318,31 +385,91 @@ export default function LoginPage() {
               </>
             )}
 
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Email Address</label>
-              <Input
-                type="email"
-                required
-                autoComplete="email"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@vidyacore.in"
-              />
-            </div>
+            {!(mode === "login" && otpSent) && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Email Address</label>
+                  <Input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@vidyacore.in"
+                  />
+                </div>
 
-            {mode !== "forgot" && (
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Password</label>
-                <Input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                />
+                {mode !== "forgot" && (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">
+                      Mobile Number (+91) <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type="tel"
+                        required
+                        inputMode="numeric"
+                        maxLength={13}
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="9876543210 (10 digits)"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {mode !== "forgot" && (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Password</label>
+                    <Input
+                      type="password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            {mode === "login" && otpSent && (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">
+                    6-Digit OTP Verification Code <span className="text-red-500">*</span>
+                  </label>
+                  <Input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="000000"
+                    className="text-center font-mono text-xl font-bold tracking-[0.4em]"
+                  />
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <button
+                    type="button"
+                    onClick={() => { setOtpSent(false); setOtp(""); setInfo(null); }}
+                    className="cursor-pointer font-medium text-[var(--fg-muted)] hover:underline"
+                  >
+                    ← Change details
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => requestOtp(email, password, phone)}
+                    className="cursor-pointer font-semibold text-blue-600 hover:underline"
+                  >
+                    Resend OTP
+                  </button>
+                </div>
               </div>
             )}
 
@@ -361,7 +488,11 @@ export default function LoginPage() {
 
             <Button type="submit" loading={loading} size="lg" className="w-full">
               {mode === "login" ? (
-                <>Sign In <ArrowRight className="h-4 w-4" /></>
+                otpSent ? (
+                  <>Verify OTP &amp; Sign In <ArrowRight className="h-4 w-4" /></>
+                ) : (
+                  <><Smartphone className="h-4 w-4" /> Send OTP to Mobile</>
+                )
               ) : mode === "register" ? (
                 "Create Account"
               ) : resetToken ? (
@@ -372,7 +503,7 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          {mode === "login" && (
+          {mode === "login" && !otpSent && (
             <div className="mt-8 border-t border-[var(--border)] pt-6">
               <div className="mb-3 flex items-center justify-between">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
@@ -391,7 +522,8 @@ export default function LoginPage() {
                       onClick={() => {
                         setEmail(d.email);
                         setPassword("Password@123");
-                        performLogin(d.email, "Password@123");
+                        setPhone(d.phone);
+                        requestOtp(d.email, "Password@123", d.phone);
                       }}
                       className={`group flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-left transition-all ${d.color}`}
                     >

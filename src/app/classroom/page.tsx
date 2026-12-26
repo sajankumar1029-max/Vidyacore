@@ -14,7 +14,11 @@ interface LiveClassItem {
   meetingUrl: string | null;
   scheduledAt: string;
   durationMin: number;
+  medium?: string;
   status: string;
+  teacherJoinedAt?: string | null;
+  teacherEndedAt?: string | null;
+  actualDurationMin?: number | null;
   batch: { name: string };
   subject: { name: string; color: string };
   teacher: { user: { fullName: string } };
@@ -219,15 +223,67 @@ export default function ClassroomPage() {
                       <h2 className="mt-1.5 text-lg font-bold">{activeClass.title}</h2>
                       <p className="text-xs text-[var(--fg-muted)]">
                         {activeClass.teacher.user.fullName} · {shortDateTime(activeClass.scheduledAt)} ({activeClass.durationMin} min)
+                        {activeClass.teacherJoinedAt && (
+                          <span className="ml-2 font-mono text-emerald-700 dark:text-emerald-400">
+                            · Joined {shortDateTime(activeClass.teacherJoinedAt)}
+                            {activeClass.actualDurationMin !== null && activeClass.actualDurationMin !== undefined
+                              ? ` · Taught ${activeClass.actualDurationMin} min`
+                              : ""}
+                          </span>
+                        )}
                       </p>
                     </div>
-                    {activeClass.meetingUrl && (
-                      <a href={activeClass.meetingUrl} target="_blank" rel="noreferrer">
-                        <Button size="sm">
-                          <Video className="h-4 w-4" /> Join Video Room <ExternalLink className="h-3.5 w-3.5" />
-                        </Button>
-                      </a>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canTeach && activeClass.status !== "ENDED" && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              const r = await fetch(`/api/classroom/${activeClass.id}/attendance`, {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ action: "JOIN" }),
+                              });
+                              if (r.ok) {
+                                const d = await r.json();
+                                setActiveClass(d.liveClass);
+                                setLiveClasses((prev) => prev.map((c) => (c.id === d.liveClass.id ? d.liveClass : c)));
+                              }
+                            }}
+                          >
+                            Mark Joined / Start
+                          </Button>
+                          {activeClass.status === "LIVE" && (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={async () => {
+                                const r = await fetch(`/api/classroom/${activeClass.id}/attendance`, {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ action: "END" }),
+                                });
+                                if (r.ok) {
+                                  const d = await r.json();
+                                  setActiveClass(d.liveClass);
+                                  setLiveClasses((prev) => prev.map((c) => (c.id === d.liveClass.id ? d.liveClass : c)));
+                                }
+                              }}
+                            >
+                              End Class
+                            </Button>
+                          )}
+                        </>
+                      )}
+                      {activeClass.meetingUrl && (
+                        <a href={activeClass.meetingUrl} target="_blank" rel="noreferrer">
+                          <Button size="sm">
+                            <Video className="h-4 w-4" /> Join Video Room <ExternalLink className="h-3.5 w-3.5" />
+                          </Button>
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   {/* Interactive Whiteboard Toolbar */}

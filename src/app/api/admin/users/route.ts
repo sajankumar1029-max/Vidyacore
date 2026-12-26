@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
       fullName: true,
       email: true,
       phone: true,
+      avatarUrl: true,
       role: true,
       state: true,
       isActive: true,

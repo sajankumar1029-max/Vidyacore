@@ -67,6 +67,37 @@ export async function GET(req: NextRequest) {
       MaxMarks: s.homework.maxMarks,
       Late: s.isLate ? "Yes" : "No",
     }));
+  } else if (type === "teacher-attendance") {
+    const classes = await prisma.liveClass.findMany({
+      include: {
+        teacher: { include: { user: { select: { fullName: true } } } },
+        batch: { select: { name: true } },
+        subject: { select: { name: true } },
+      },
+      orderBy: { scheduledAt: "desc" },
+      take: 200,
+    });
+    rows = classes.map((c) => {
+      const joined = c.teacherJoinedAt ? new Date(c.teacherJoinedAt) : null;
+      const ended = c.teacherEndedAt ? new Date(c.teacherEndedAt) : null;
+      const lateMin = joined ? Math.round((joined.getTime() - new Date(c.scheduledAt).getTime()) / 60000) : null;
+      return {
+        ClassTitle: c.title,
+        Teacher: c.teacher.user.fullName,
+        EmployeeCode: c.teacher.employeeCode,
+        Batch: c.batch.name,
+        Subject: c.subject.name,
+        Medium: c.medium,
+        ScheduledAt: c.scheduledAt.toISOString(),
+        ScheduledMinutes: c.durationMin,
+        JoinedAt: joined ? joined.toISOString() : "Not Joined",
+        EndedAt: ended ? ended.toISOString() : "",
+        DelayMinutes: lateMin ?? "",
+        TimeTaughtMinutes: c.actualDurationMin ?? 0,
+        Status: c.status,
+      };
+    });
+    filename = "vidyacore-teacher-attendance";
   } else {
     const results = await prisma.testResult.findMany({
       include: {

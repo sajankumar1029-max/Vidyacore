@@ -244,13 +244,31 @@ function GradingWorkspaceInner() {
                 </div>
               </div>
 
-              <div className="mb-3">
+              <div className="mb-3 space-y-2">
                 <Input
                   value={pinText}
                   onChange={(e) => setPinText(e.target.value)}
                   placeholder="Annotation label to stamp when clicking on sheet…"
                   className="h-9 text-xs"
                 />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">Hindi Presets:</span>
+                  {[
+                    { t: "check" as const, label: "✓ सही हल" },
+                    { t: "cross" as const, label: "✗ सूत्र गलत" },
+                    { t: "comment" as const, label: "अच्छा प्रयास" },
+                    { t: "cross" as const, label: "पुनः हल करें" },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => { setTool(preset.t); setPinText(preset.label); }}
+                      className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-2 py-0.5 text-[11px] font-medium hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="max-h-[650px] overflow-auto rounded-xl border border-[var(--border)] bg-slate-100 p-2 dark:bg-slate-900">
