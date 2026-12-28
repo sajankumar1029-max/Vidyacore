@@ -199,16 +199,27 @@ export function SchoolStudentJoinClient({ token: tokenProp }: { token?: string }
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-teal-50/40 to-blue-50/40 px-4 py-8 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 sm:py-12">
       <div className="mx-auto max-w-xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0F5C5E] text-white shadow-md">
-            <GraduationCap className="h-6 w-6" />
+          <div className="mb-3 inline-flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#1E3A8A] text-white shadow-md">
+              <GraduationCap className="h-6 w-6" />
+            </div>
+            <span className="text-lg font-bold text-[var(--fg-muted)]">×</span>
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0F5C5E] text-white shadow-md">
+              <Building2 className="h-6 w-6" />
+            </div>
           </div>
+          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-0.5 text-[11px] font-bold text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <ShieldCheck className="h-3.5 w-3.5" /> Official Academic Partner · आधिकारिक साझेदारी
+          </span>
           <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--fg)]">
-            {invite?.schoolName || "Student Admission Link"}
+            {invite?.schoolName
+              ? `${invite.schoolName} × VidyaCore`
+              : "VidyaCore Official School Portal"}
           </h1>
           <p className="mt-1 text-xs font-medium text-[var(--fg-muted)]">
             {invite?.schoolName
-              ? `${invite.schoolCode}${invite.city ? ` · ${invite.city}` : ""} · छात्र पंजीकरण लिंक`
-              : "Direct School Student Joining Portal"}
+              ? `${invite.schoolCode}${invite.city ? ` · ${invite.city}` : ""} · Verified School & VidyaCore Student Admission Portal`
+              : "Official student admission portal powered by VidyaCore"}
           </p>
         </div>
 

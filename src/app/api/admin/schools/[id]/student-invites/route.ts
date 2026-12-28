@@ -5,12 +5,12 @@ import { ADMIN_ROLES, requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { sendNotification, writeAuditLog } from "@/lib/audit";
 import {
+  buildPartnerJoinSlug,
   buildSchoolStudentInvite,
   extractInstituteSettings,
   getInviteRequestOrigin,
   readPendingApprovals,
   readStudentInvites,
-  slugifySchoolName,
   toPublicSchoolInviteView,
 } from "@/lib/school-student-invites";
 
@@ -139,7 +139,7 @@ export async function POST(
       });
 
       const origin = getInviteRequestOrigin(req);
-      const schoolSlug = slugifySchoolName(school.name);
+      const schoolSlug = buildPartnerJoinSlug(school.name);
       const inviteUrl = `${origin}/school-join/${schoolSlug}/${rawToken}`;
 
       return NextResponse.json(

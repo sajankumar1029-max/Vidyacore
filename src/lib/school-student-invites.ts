@@ -216,7 +216,13 @@ export function slugifySchoolName(name: string): string {
     .replace(/['’]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 50)
+    .slice(0, 42)
     .replace(/-+$/g, "");
   return slug || "school";
+}
+
+export function buildPartnerJoinSlug(schoolName: string): string {
+  const s = slugifySchoolName(schoolName);
+  if (s.includes("vidyacore")) return s;
+  return `vidyacore-x-${s}`;
 }
