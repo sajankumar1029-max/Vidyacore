@@ -30,6 +30,7 @@ export default function AdminUsersPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("STUDENT");
+  const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
   const [batchId, setBatchId] = useState("");
 
   // Link parent-child
@@ -64,13 +65,14 @@ export default function AdminUsersPage() {
     const res = await fetch("/api/admin/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fullName, email, role, batchId }),
+      body: JSON.stringify({ fullName, email, role, batchId, ...(role === "STUDENT" ? { medium } : {}) }),
     });
     const d = await res.json();
     if (res.ok) {
       setMsg(`Created ${roleLabel(role)} account: ${email} (default password: Password@123)`);
       setFullName("");
       setEmail("");
+      setMedium("ENGLISH");
       load();
     } else alert(d.error);
   };
@@ -139,11 +141,17 @@ export default function AdminUsersPage() {
                 <option value="ACADEMIC_COORDINATOR">Coordinator</option>
               </Select>
               {role === "STUDENT" && (
-                <Select value={batchId} onChange={(e) => setBatchId(e.target.value)}>
-                  {batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                <Select value={medium} onChange={(e) => setMedium(e.target.value as "ENGLISH" | "HINDI")}>
+                  <option value="ENGLISH">English Medium</option>
+                  <option value="HINDI">हिंदी माध्यम (Hindi)</option>
                 </Select>
               )}
             </div>
+            {role === "STUDENT" && (
+              <Select value={batchId} onChange={(e) => setBatchId(e.target.value)}>
+                {batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </Select>
+            )}
             <Button type="submit" size="sm" className="w-full">Create Account</Button>
           </form>
         </Card>

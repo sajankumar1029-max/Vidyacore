@@ -85,8 +85,21 @@ export async function POST(req: NextRequest) {
       details: { role: user.role },
     });
 
+    const registeredMedium =
+      parsed.data.role === "STUDENT"
+        ? parsed.data.medium === "HINDI"
+          ? "HINDI"
+          : "ENGLISH"
+        : "ENGLISH";
+
     const res = NextResponse.json({
-      user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role },
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        medium: registeredMedium,
+      },
       redirectTo: getDashboardPathForRole(user.role),
     });
     attachSessionCookie(res, token, expiresAt, req);

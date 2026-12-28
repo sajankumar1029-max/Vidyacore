@@ -16,22 +16,13 @@ import { Button, Input } from "@/components/ui";
 
 const DEMO_ROLES = [
   {
-    label: "Student (EN)",
+    label: "Student",
     name: "Aarav Sharma",
     email: "aarav@vidyacore.in",
     phone: "9829012345",
-    desc: "JEE-2027 Alpha · English Medium",
+    desc: "JEE-2027 Alpha · Student Portal",
     icon: BookOpen,
     color: "hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-950/30",
-  },
-  {
-    label: "विद्यार्थी (हिंदी)",
-    name: "रोहन कुमार (कक्षा 12)",
-    email: "rohan.hindi@vidyacore.in",
-    phone: "9829012399",
-    desc: "कक्षा 12 हिंदी माध्यम · बोर्ड 2027",
-    icon: BookOpen,
-    color: "hover:border-orange-500 hover:bg-orange-50/50 dark:hover:bg-orange-950/30",
   },
   {
     label: "Teacher",
@@ -192,6 +183,11 @@ export default function LoginPage() {
           setError(String(data.error || "Registration failed"));
           return;
         }
+        try {
+          if (data.user) {
+            sessionStorage.setItem("vc_user_cache", JSON.stringify(data.user));
+          }
+        } catch {}
         window.location.assign(String(data.redirectTo || "/student"));
       } catch {
         setError("Network error while creating account. Please try again.");
