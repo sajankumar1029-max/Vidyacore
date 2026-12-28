@@ -14,10 +14,6 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
-import {
-  TeacherTrackSubjectPicker,
-  TeachingSectionsMap,
-} from "@/components/TeacherTrackSubjectPicker";
 
 const DEMO_ROLES = [
   {
@@ -66,11 +62,9 @@ export default function LoginPage() {
   const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [fullName, setFullName] = useState("");
-  const [role, setRole] = useState<"STUDENT" | "TEACHER" | "PARENT">("STUDENT");
+  const [role, setRole] = useState<"STUDENT" | "PARENT">("STUDENT");
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
-  const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
-  const [teachingMedium, setTeachingMedium] = useState<"ENGLISH" | "HINDI" | "BOTH">("ENGLISH");
   const [childRows, setChildRows] = useState<
     Array<{
       studentName: string;
@@ -239,15 +233,6 @@ export default function LoginPage() {
         await verifyOtpAndLogin();
       }
     } else if (mode === "register") {
-      if (role === "TEACHER") {
-        const hasAny = Object.values(teachingSections).some(
-          (arr) => Array.isArray(arr) && arr.length > 0
-        );
-        if (!hasAny) {
-          setError("Please select at least one class/exam section and one subject.");
-          return;
-        }
-      }
       if (role === "PARENT") {
         const filled = childRows.filter((r) => r.studentName.trim() || r.studentId.trim());
         if (filled.length === 0) {
@@ -277,7 +262,6 @@ export default function LoginPage() {
             role,
             targetExam,
             medium,
-            ...(role === "TEACHER" ? { teachingSections, teachingMedium } : {}),
             ...(role === "PARENT"
               ? {
                   children: childRows
@@ -385,7 +369,7 @@ export default function LoginPage() {
                 ? otpSent
                   ? "Enter the 6-digit verification code sent to your mobile number."
                   : "Email, password, and 10-digit mobile number (OTP verified) are required."
-                : "Enroll as a student, teacher, or parent."}
+                : "Enroll as a student or parent. Teachers join via an Admin invite link."}
             </p>
           </div>
 
@@ -436,11 +420,10 @@ export default function LoginPage() {
                     <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Role</label>
                     <select
                       value={role}
-                      onChange={(e) => setRole(e.target.value as "STUDENT" | "TEACHER" | "PARENT")}
+                      onChange={(e) => setRole(e.target.value as "STUDENT" | "PARENT")}
                       className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
                     >
                       <option value="STUDENT">Student</option>
-                      <option value="TEACHER">Teacher</option>
                       <option value="PARENT">Parent</option>
                     </select>
                   </div>
@@ -489,16 +472,6 @@ export default function LoginPage() {
                         </div>
                       </div>
                     </>
-                  )}
-                  {role === "TEACHER" && (
-                    <div className="col-span-2">
-                      <TeacherTrackSubjectPicker
-                        value={teachingSections}
-                        onChange={setTeachingSections}
-                        medium={teachingMedium}
-                        onMediumChange={setTeachingMedium}
-                      />
-                    </div>
                   )}
                   {role === "PARENT" && (
                     <div className="col-span-2 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/35 p-3">
