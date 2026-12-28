@@ -79,7 +79,12 @@ export function detectSubjectFromText(text: string): string {
   for (const entry of SUBJECT_KEYWORDS) {
     let score = 0;
     for (const w of entry.words) {
-      if (lower.includes(w)) score += 1;
+      const isAsciiShort = /^[a-z]+$/.test(w) && w.length <= 4;
+      if (isAsciiShort) {
+        if (new RegExp(`\\b${w}\\b`).test(lower)) score += 1;
+      } else if (lower.includes(w)) {
+        score += 1;
+      }
     }
     if (score > bestScore) {
       bestScore = score;
@@ -238,3 +243,126 @@ export function sortQuestionsForExam<
     return String(a.fileName || "").localeCompare(String(b.fileName || ""), undefined, { numeric: true });
   });
 }
+
+/**
+ * Splits multi-question text extracted from PDF, Word (.docx), or TXT files
+ * into individual structured questions supporting both English and Hindi numbering
+ * (e.g., "Q1.", "Q.2)", "1.", "Question 3:", "प्रश्न 1:").
+ */
+export function splitBulkQuestionText(
+  rawText: string,
+  fileName?: string
+): ParsedDraftQuestion[] {
+  const normalized = rawText.replace(/\r/g, "").replace(/\u00A0/g, " ").trim();
+  if (!normalized) return [];
+
+  // Split right before lines starting with a question marker
+  const chunks = normalized
+    .split(/\n(?=\s*(?:Q(?:uestion)?\s*\.?\s*\d+[\).:\s]+|प्रश्न\s*\.?\s*\d+[\).:\s]+|\d{1,3}[\).]\s+[^\s]))/gi)
+    .map((c) => c.trim())
+    .filter((c) => c.length >= 8);
+
+  // If no numbered markers found, fall back to double-newline paragraph blocks
+  const blocks =
+    chunks.length >= 2
+      ? chunks
+      : normalized
+          .split(/\n{2,}/)
+          .map((c) => c.trim())
+          .filter((c) => c.length >= 12);
+
+  // If a single block holds one question, parse it directly
+  const finalBlocks = blocks.length > 0 ? blocks : [normalized];
+
+  // Skip short header/title-only blocks like "Physics Mock Test 2027"
+  const meaningful = finalBlocks.filter((b) => {
+    const hasOpt = /(?:^|\n|\s)\(?[A-Da-d][\).:]\s+/.test(b);
+    const hasQMark = b.includes("?");
+    const hasPrompt = b.length >= 25;
+    return hasOpt || hasQMark || hasPrompt;
+  });
+
+  const targetBlocks = (meaningful.length > 0 ? meaningful : [normalized]).slice(0, 50);
+
+  return targetBlocks.map((block, idx) => {
+    const parsed = parseRawQuestionText(block, `Question ${idx + 1}`);
+    return {
+      ...parsed,
+      fileName: fileName ? `${fileName}#Q${idx + 1}` : `Q${idx + 1}`,
+    };
+  });
+}
+
+/**
+ * Helper to parse spreadsheet rows (from .xlsx/.xls/.csv) into ParsedDraftQuestion items.
+ */
+export function parseSpreadsheetRows(
+  rows: Array<Record<string, unknown>>,
+  fileName?: string
+): ParsedDraftQuestion[] {
+  const out: ParsedDraftQuestion[] = [];
+  for (let i = 0; i < rows.length && out.length < 100; i++) {
+    const r = rows[i];
+    const get = (...keys: string[]) => {
+      for (const k of keys) {
+        const matchKey = Object.keys(r).find((rk) => rk.trim().toLowerCase() === k.toLowerCase());
+        if (matchKey && r[matchKey] !== undefined && r[matchKey] !== null && String(r[matchKey]).trim() !== "") {
+          return String(r[matchKey]).trim();
+        }
+      }
+      return "";
+    };
+
+    const prompt = get("prompt", "question", "text", "q", "प्रश्न");
+    if (!prompt) continue;
+
+    const medium = detectMediumFromText(prompt + " " + get("optionA", "a"));
+    const subjectHint = get("subject", "विषय") || detectSubjectFromText(prompt);
+    const rawType = get("type", "qtype").toUpperCase();
+    const type: ParsedQuestionType = (
+      ["SINGLE_CHOICE", "MULTIPLE_CHOICE", "INTEGER", "NUMERICAL", "ASSERTION_REASON", "MATCH_FOLLOWING", "PARAGRAPH"].includes(rawType)
+        ? rawType
+        : detectTypeFromText(prompt)
+    ) as ParsedQuestionType;
+
+    const rawDiff = get("difficulty", "level").toUpperCase();
+    const difficulty: ParsedDifficulty = (
+      ["EASY", "MEDIUM", "HARD"].includes(rawDiff) ? rawDiff : detectDifficultyFromText(prompt)
+    ) as ParsedDifficulty;
+
+    const ans = get("correct", "answer", "ans", "उत्तर").toUpperCase();
+    const isNumeric = type === "INTEGER" || type === "NUMERICAL";
+    const numericalAnswer = isNumeric && !Number.isNaN(Number(ans)) && ans !== "" ? Number(ans) : null;
+
+    const optA = get("optionA", "option_a", "a");
+    const optB = get("optionB", "option_b", "b");
+    const optC = get("optionC", "option_c", "c");
+    const optD = get("optionD", "option_d", "d");
+
+    const options = isNumeric
+      ? []
+      : [
+          { label: "A", text: optA || (medium === "HINDI" ? "विकल्प A" : "Option A") },
+          { label: "B", text: optB || (medium === "HINDI" ? "विकल्प B" : "Option B") },
+          { label: "C", text: optC || (medium === "HINDI" ? "विकल्प C" : "Option C") },
+          { label: "D", text: optD || (medium === "HINDI" ? "विकल्प D" : "Option D") },
+        ].map((o, idx) => ({
+          ...o,
+          isCorrect: ans ? ans.split(/[,;\s]+/).includes(o.label) : idx === 0,
+        }));
+
+    out.push({
+      prompt,
+      type,
+      difficulty,
+      subjectHint,
+      medium,
+      options,
+      numericalAnswer,
+      solutionText: get("solution", "explanation", "हल"),
+      fileName: fileName ? `${fileName}#R${i + 1}` : `R${i + 1}`,
+    });
+  }
+  return out;
+}
+

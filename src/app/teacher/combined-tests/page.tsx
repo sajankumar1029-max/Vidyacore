@@ -23,6 +23,7 @@ import {
   ScreenshotDraftItem,
   ScreenshotQuestionUploader,
 } from "@/components/ScreenshotQuestionUploader";
+import { QuestionAttachment } from "@/components/QuestionAttachment";
 import {
   Badge,
   Button,
@@ -709,7 +710,7 @@ function CombinedTestsInner() {
                             {sec.status !== "READY" && (
                               <>
                                 <Button size="sm" variant="outline" onClick={() => setModalSec({ sec, mode: "photo" })}>
-                                  <ImagePlus className="h-3.5 w-3.5 text-blue-600" /> {t("Photo / Screenshot", "फ़ोटो / स्क्रीनशॉट")}
+                                  <ImagePlus className="h-3.5 w-3.5 text-blue-600" /> {t("Photo / PDF / File", "फ़ोटो / PDF / फ़ाइल")}
                                 </Button>
                                 <Button size="sm" variant="outline" onClick={() => openBankModal(sec, activeTest)}>
                                   <BookOpen className="h-3.5 w-3.5" /> {t("Add from Bank", "बैंक से जोड़ें")}
@@ -775,11 +776,9 @@ function CombinedTestsInner() {
                                 </div>
                                 <p className="mt-1 text-xs text-[var(--fg)]">{tq.question.prompt}</p>
                                 {tq.question.imageUrl && (
-                                  <img
-                                    src={tq.question.imageUrl}
-                                    alt={`Q${qIdx + 1}`}
-                                    className="mt-2 max-h-36 rounded-lg border border-[var(--border)] bg-slate-50 object-contain"
-                                  />
+                                  <div className="mt-2 max-w-sm">
+                                    <QuestionAttachment url={tq.question.imageUrl} alt={`Q${qIdx + 1}`} compact />
+                                  </div>
                                 )}
                               </div>
                               {editable && sec.status !== "READY" && (
@@ -812,7 +811,7 @@ function CombinedTestsInner() {
               <div>
                 <h3 className="text-base font-bold text-[var(--fg)]">
                   {modalSec.mode === "photo"
-                    ? t(`Upload Question Photos / Screenshots — ${modalSec.sec.name}`, `फ़ोटो / स्क्रीनशॉट से प्रश्न जोड़ें — ${modalSec.sec.name}`)
+                    ? t(`Upload Photo, PDF, Word or File — ${modalSec.sec.name}`, `फ़ोटो / PDF / Word / फ़ाइल से प्रश्न जोड़ें — ${modalSec.sec.name}`)
                     : modalSec.mode === "bank"
                     ? t(`Add Questions to ${modalSec.sec.name}`, `${modalSec.sec.name} में प्रश्न जोड़ें`)
                     : t(`Write New Question — ${modalSec.sec.name}`, `नया प्रश्न लिखें — ${modalSec.sec.name}`)}

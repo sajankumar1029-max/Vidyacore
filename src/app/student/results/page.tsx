@@ -15,6 +15,7 @@ import {
 import { Trophy, CheckCircle2, XCircle, MinusCircle, Download, Clock } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useLang } from "@/components/LanguageContext";
+import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { Badge, Button, Card, EmptyState, LoadingState, PageHeader, StatCard } from "@/components/ui";
 import { formatDuration, formatPercent } from "@/lib/utils";
 
@@ -209,13 +210,9 @@ function ResultsInner() {
                 </div>
                 <p className="mt-2 whitespace-pre-line text-sm font-medium text-[var(--fg)]">{q.prompt}</p>
                 {q.imageUrl && (
-                  <a href={q.imageUrl} target="_blank" rel="noreferrer" className="mt-2 block">
-                    <img
-                      src={q.imageUrl}
-                      alt="Question image"
-                      className="max-h-72 rounded-xl border border-[var(--border)] bg-white object-contain p-1 dark:bg-slate-900"
-                    />
-                  </a>
+                  <div className="mt-2">
+                    <QuestionAttachment url={q.imageUrl} alt="Question attachment" />
+                  </div>
                 )}
                 {q.type === "INTEGER" || q.type === "NUMERICAL" ? (
                   <p className="mt-2 text-xs">

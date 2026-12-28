@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Bookmark, Sparkles, Upload, CheckCircle2, XCircle, BookOpenCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useLang } from "@/components/LanguageContext";
+import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select } from "@/components/ui";
 import { localizeDifficulty, localizeQuestionType, localizeTrack } from "@/lib/i18n";
 
@@ -259,13 +260,9 @@ function PracticeInner() {
 
                     <p className="mt-3 whitespace-pre-line text-sm font-medium leading-relaxed text-[var(--fg)]">{q.prompt}</p>
                     {q.imageUrl && (
-                      <a href={q.imageUrl} target="_blank" rel="noreferrer" className="mt-3 block">
-                        <img
-                          src={q.imageUrl}
-                          alt="Question diagram"
-                          className="max-h-72 rounded-xl border border-[var(--border)] bg-white object-contain p-1 dark:bg-slate-900"
-                        />
-                      </a>
+                      <div className="mt-3">
+                        <QuestionAttachment url={q.imageUrl} alt="Question attachment" />
+                      </div>
                     )}
 
                     <div className="mt-4">

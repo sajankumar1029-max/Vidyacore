@@ -1,30 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
+import path from "path";
+import * as XLSX from "xlsx";
+import mammoth from "mammoth";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { saveUploadedFile } from "@/lib/storage";
 import {
   detectSubjectFromText,
   parseRawQuestionText,
+  parseSpreadsheetRows,
   ParsedDraftQuestion,
   sortQuestionsForExam,
+  splitBulkQuestionText,
 } from "@/lib/question-parser";
 
-const IMAGE_MIME_ALLOWED = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
+const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+const SHEET_EXTS = new Set([".xlsx", ".xls", ".csv"]);
+const TEXT_EXTS = new Set([".txt", ".md", ".json"]);
 
-async function extractWithGeminiVision(
+async function extractWithGeminiMultimodal(
   buffer: Buffer,
   mimeType: string,
   examTrack: string,
-  defaultMedium: string
-): Promise<Partial<ParsedDraftQuestion> | null> {
+  defaultMedium: string,
+  isPdf: boolean
+): Promise<ParsedDraftQuestion[] | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
   try {
     const prompt = [
       `You are an expert OCR and exam question parser for Indian coaching institutes (${examTrack}).`,
-      `Examine this question photo or screenshot carefully. Preserve Hindi (Devanagari) or English text verbatim as shown in the image.`,
-      `Return STRICT JSON only (no markdown fences) with these keys:`,
+      `Carefully extract ALL questions visible in this ${isPdf ? "PDF question paper" : "question photo/screenshot"}.`,
+      `Preserve Hindi (Devanagari) or English text verbatim as shown.`,
+      `Return a STRICT JSON ARRAY only (no markdown fences). Each item must have:`,
       `{`,
       `  "prompt": "full question text without options",`,
       `  "type": "SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "INTEGER" | "NUMERICAL" | "ASSERTION_REASON" | "MATCH_FOLLOWING" | "PARAGRAPH",`,
@@ -33,9 +42,9 @@ async function extractWithGeminiVision(
       `  "medium": "ENGLISH" | "HINDI",`,
       `  "options": [{"label":"A","text":"...","isCorrect":false},{"label":"B","text":"...","isCorrect":false},{"label":"C","text":"...","isCorrect":false},{"label":"D","text":"...","isCorrect":false}],`,
       `  "numericalAnswer": null,`,
-      `  "solutionText": "brief hint or solution if clearly solvable, else empty string"`,
+      `  "solutionText": "brief solution if visible or clearly solvable, else empty string"`,
       `}`,
-      `If no options are visible in the image (e.g. diagram-only or cropped screenshot), set prompt clearly describing what is visible or "Refer to attached image for question", and still provide 4 empty placeholder options A/B/C/D for MCQ. Default medium if unclear: ${defaultMedium}.`,
+      `Default medium if unclear: ${defaultMedium}.`,
     ].join("\n");
 
     const res = await fetch(
@@ -70,20 +79,35 @@ async function extractWithGeminiVision(
     const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!raw) return null;
     const parsed = JSON.parse(raw.replace(/^```json\s*|\s*```$/g, "").trim());
-    return {
-      prompt: typeof parsed.prompt === "string" ? parsed.prompt : undefined,
-      type: parsed.type,
-      difficulty: parsed.difficulty,
-      subjectHint: parsed.subjectHint,
-      medium: parsed.medium === "HINDI" ? "HINDI" : "ENGLISH",
-      options: Array.isArray(parsed.options) ? parsed.options : undefined,
-      numericalAnswer:
-        typeof parsed.numericalAnswer === "number" ? parsed.numericalAnswer : null,
-      solutionText: typeof parsed.solutionText === "string" ? parsed.solutionText : "",
-    };
+    const arr = Array.isArray(parsed) ? parsed : [parsed];
+    return arr
+      .filter((x) => x && typeof x.prompt === "string")
+      .map((x) => ({
+        prompt: String(x.prompt),
+        type: x.type || "SINGLE_CHOICE",
+        difficulty: x.difficulty || "MEDIUM",
+        subjectHint: x.subjectHint || "General",
+        medium: x.medium === "HINDI" ? "HINDI" : "ENGLISH",
+        options: Array.isArray(x.options) ? x.options : [],
+        numericalAnswer:
+          typeof x.numericalAnswer === "number" ? x.numericalAnswer : null,
+        solutionText: typeof x.solutionText === "string" ? x.solutionText : "",
+      }));
   } catch (err) {
-    console.warn("Gemini vision OCR skipped:", err);
+    console.warn("Gemini multimodal extraction skipped:", err);
     return null;
+  }
+}
+
+async function extractPdfTextServerless(buffer: Buffer): Promise<string> {
+  try {
+    const { extractText, getDocumentProxy } = await import("unpdf");
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const { text } = await extractText(pdf, { mergePages: true });
+    return typeof text === "string" ? text : String(text || "");
+  } catch (err) {
+    console.warn("unpdf extraction warning:", err);
+    return "";
   }
 }
 
@@ -101,18 +125,18 @@ export async function POST(req: NextRequest) {
 
     if (files.length === 0) {
       return NextResponse.json(
-        { error: "Please attach at least one question photo or screenshot." },
+        { error: "Please attach at least one photo, screenshot, PDF, Word, Excel, CSV, or text file." },
         { status: 400 }
       );
     }
     if (files.length > 20) {
       return NextResponse.json(
-        { error: "Upload up to 20 question images at a time." },
+        { error: "Upload up to 20 files at a time." },
         { status: 400 }
       );
     }
 
-    const defaultMedium =
+    const defaultMedium: "ENGLISH" | "HINDI" =
       String(formData.get("defaultMedium") || "ENGLISH").toUpperCase() === "HINDI"
         ? "HINDI"
         : "ENGLISH";
@@ -132,55 +156,41 @@ export async function POST(req: NextRequest) {
         chapterId: string;
         subjectName: string;
         ocrEngine: string;
+        attachmentType?: string;
       }
     > = [];
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!IMAGE_MIME_ALLOWED.has(file.type) && !/\.(png|jpe?g|webp)$/i.test(file.name)) {
-        continue;
+    const pushNormalized = (
+      item: ParsedDraftQuestion,
+      opts: {
+        fileName: string;
+        fileUrl?: string;
+        ocrEngine: string;
+        attachmentType?: string;
+        keepAttachmentOnCard: boolean;
       }
-      if (file.size > 10 * 1024 * 1024) {
-        return NextResponse.json(
-          { error: `Image "${file.name}" exceeds the 10 MB limit.` },
-          { status: 400 }
-        );
-      }
-
-      const buf = Buffer.from(await file.arrayBuffer());
-      const saved = await saveUploadedFile(file, "questions");
-
-      // Attempt Gemini Vision OCR when configured
-      const aiData = hasGemini
-        ? await extractWithGeminiVision(buf, file.type || "image/png", examTrack, defaultMedium)
-        : null;
-
-      // Fallback heuristic based on filename & defaults (never fails!)
-      const cleanName = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
-      const parsedFallback = parseRawQuestionText(
-        cleanName.length >= 6 && !/^img|^image|^screenshot|^photo/i.test(cleanName) ? cleanName : "",
-        defaultMedium === "HINDI"
-          ? `चित्र आधारित प्रश्न ${i + 1} (कृपया नीचे संलग्न फ़ोटो देखें)`
-          : `Question ${i + 1} — Refer to attached image`
-      );
-
-      const subjectHint = aiData?.subjectHint || detectSubjectFromText(cleanName);
+    ) => {
+      const subjectHint = item.subjectHint || detectSubjectFromText(item.prompt + " " + opts.fileName);
       const matchedSubject =
         subjects.find((s) => s.name.toLowerCase().includes(subjectHint.toLowerCase())) ||
         subjects.find((s) => s.id === defaultSubjectId) ||
         subjects[0];
 
-      const resolvedMedium = aiData?.medium || defaultMedium;
-      const resolvedType = aiData?.type || parsedFallback.type;
-      const resolvedDiff = aiData?.difficulty || parsedFallback.difficulty;
+      const resolvedMedium = item.medium || defaultMedium;
+      const resolvedType = item.type || "SINGLE_CHOICE";
+      const resolvedDiff = item.difficulty || "MEDIUM";
       const isNumeric = resolvedType === "INTEGER" || resolvedType === "NUMERICAL";
 
       const resolvedOptions = isNumeric
         ? []
-        : aiData?.options && aiData.options.length > 0
-        ? aiData.options.map((o, idx) => ({
+        : item.options && item.options.length > 0
+        ? item.options.map((o, idx) => ({
             label: o.label || ["A", "B", "C", "D"][idx] || String(idx + 1),
-            text: o.text || (resolvedMedium === "HINDI" ? `विकल्प ${["A", "B", "C", "D"][idx]}` : `Option ${["A", "B", "C", "D"][idx]}`),
+            text:
+              o.text ||
+              (resolvedMedium === "HINDI"
+                ? `विकल्प ${["A", "B", "C", "D"][idx]}`
+                : `Option ${["A", "B", "C", "D"][idx]}`),
             isCorrect: Boolean(o.isCorrect),
           }))
         : ["A", "B", "C", "D"].map((label, idx) => ({
@@ -189,15 +199,15 @@ export async function POST(req: NextRequest) {
             isCorrect: idx === 0,
           }));
 
-      // Guarantee at least one correct option is checked for MCQs if none marked
       if (!isNumeric && !resolvedOptions.some((o) => o.isCorrect) && resolvedOptions[0]) {
         resolvedOptions[0].isCorrect = true;
       }
 
       drafts.push({
-        imageUrl: saved.fileUrl,
-        fileName: file.name,
-        prompt: aiData?.prompt || parsedFallback.prompt,
+        ...item,
+        imageUrl: opts.keepAttachmentOnCard ? opts.fileUrl : item.imageUrl,
+        fileName: item.fileName || opts.fileName,
+        prompt: item.prompt,
         type: resolvedType,
         difficulty: resolvedDiff,
         subjectHint,
@@ -206,13 +216,244 @@ export async function POST(req: NextRequest) {
         subjectName: matchedSubject?.name || subjectHint,
         medium: resolvedMedium,
         options: resolvedOptions,
-        numericalAnswer: aiData?.numericalAnswer ?? parsedFallback.numericalAnswer ?? null,
-        solutionText: aiData?.solutionText || "",
-        ocrEngine: aiData ? "GEMINI_VISION_OCR" : "SMART_IMAGE_AUTO_ARRANGE",
+        numericalAnswer: item.numericalAnswer ?? null,
+        solutionText: item.solutionText || "",
+        ocrEngine: opts.ocrEngine,
+        attachmentType: opts.attachmentType,
       });
+    };
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (file.size > 15 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: `File "${file.name}" exceeds the 15 MB limit.` },
+          { status: 400 }
+        );
+      }
+
+      const ext = path.extname(file.name).toLowerCase();
+      const buf = Buffer.from(await file.arrayBuffer());
+      const saved = await saveUploadedFile(file, "questions");
+
+      // 1. Image / Screenshot
+      if (IMAGE_EXTS.has(ext) || file.type.startsWith("image/")) {
+        const aiItems = hasGemini
+          ? await extractWithGeminiMultimodal(buf, file.type || "image/png", examTrack, defaultMedium, false)
+          : null;
+
+        if (aiItems && aiItems.length > 0) {
+          aiItems.forEach((it) =>
+            pushNormalized(it, {
+              fileName: file.name,
+              fileUrl: saved.fileUrl,
+              ocrEngine: "GEMINI_VISION_OCR",
+              attachmentType: "image",
+              keepAttachmentOnCard: true,
+            })
+          );
+        } else {
+          const cleanName = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+          const parsedFallback = parseRawQuestionText(
+            cleanName.length >= 6 && !/^img|^image|^screenshot|^photo/i.test(cleanName) ? cleanName : "",
+            defaultMedium === "HINDI"
+              ? `चित्र आधारित प्रश्न ${i + 1} (कृपया संलग्न फ़ोटो देखें)`
+              : `Question ${i + 1} — Refer to attached image`
+          );
+          pushNormalized(parsedFallback, {
+            fileName: file.name,
+            fileUrl: saved.fileUrl,
+            ocrEngine: "IMAGE_AUTO_ARRANGE",
+            attachmentType: "image",
+            keepAttachmentOnCard: true,
+          });
+        }
+        continue;
+      }
+
+      // 2. Word Document (.docx)
+      if (ext === ".docx") {
+        let extracted = "";
+        try {
+          const result = await mammoth.extractRawText({ buffer: buf });
+          extracted = result.value || "";
+        } catch (e) {
+          console.warn("DOCX extract failed:", e);
+        }
+        const items = splitBulkQuestionText(extracted, file.name);
+        if (items.length > 0) {
+          items.forEach((it) =>
+            pushNormalized(it, {
+              fileName: file.name,
+              fileUrl: saved.fileUrl,
+              ocrEngine: "WORD_DOCX_PARSER",
+              attachmentType: "file",
+              keepAttachmentOnCard: false,
+            })
+          );
+        } else {
+          pushNormalized(
+            parseRawQuestionText("", `${file.name} — Refer to attached Word document`),
+            {
+              fileName: file.name,
+              fileUrl: saved.fileUrl,
+              ocrEngine: "FILE_ATTACHED",
+              attachmentType: "file",
+              keepAttachmentOnCard: true,
+            }
+          );
+        }
+        continue;
+      }
+
+      // 3. PDF Document (.pdf)
+      if (ext === ".pdf" || file.type === "application/pdf") {
+        const aiItems = hasGemini
+          ? await extractWithGeminiMultimodal(buf, "application/pdf", examTrack, defaultMedium, true)
+          : null;
+
+        if (aiItems && aiItems.length > 0) {
+          aiItems.forEach((it) =>
+            pushNormalized(it, {
+              fileName: file.name,
+              fileUrl: saved.fileUrl,
+              ocrEngine: "GEMINI_PDF_OCR",
+              attachmentType: "pdf",
+              keepAttachmentOnCard: false,
+            })
+          );
+          continue;
+        }
+
+        const pdfText = await extractPdfTextServerless(buf);
+        const items = pdfText.trim().length >= 15 ? splitBulkQuestionText(pdfText, file.name) : [];
+        if (items.length > 0) {
+          items.forEach((it) =>
+            pushNormalized(it, {
+              fileName: file.name,
+              fileUrl: saved.fileUrl,
+              ocrEngine: "PDF_TEXT_PARSER",
+              attachmentType: "pdf",
+              keepAttachmentOnCard: false,
+            })
+          );
+        } else {
+          // Scanned / image-only PDF fallback — attach PDF directly so nothing is lost
+          pushNormalized(
+            parseRawQuestionText(
+              "",
+              defaultMedium === "HINDI"
+                ? `PDF प्रश्न-पत्र: ${file.name} (कृपया संलग्न PDF देखें)`
+                : `PDF Question Paper: ${file.name} — Refer to attached PDF`
+            ),
+            {
+              fileName: file.name,
+              fileUrl: saved.fileUrl,
+              ocrEngine: "PDF_ATTACHED",
+              attachmentType: "pdf",
+              keepAttachmentOnCard: true,
+            }
+          );
+        }
+        continue;
+      }
+
+      // 4. Excel / CSV (.xlsx, .xls, .csv)
+      if (SHEET_EXTS.has(ext)) {
+        try {
+          const wb = XLSX.read(buf, { type: "buffer" });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: "" });
+          const items = parseSpreadsheetRows(rows, file.name);
+          if (items.length > 0) {
+            items.forEach((it) =>
+              pushNormalized(it, {
+                fileName: file.name,
+                fileUrl: saved.fileUrl,
+                ocrEngine: "EXCEL_CSV_PARSER",
+                attachmentType: "file",
+                keepAttachmentOnCard: false,
+              })
+            );
+            continue;
+          }
+        } catch (e) {
+          console.warn("Spreadsheet parse failed:", e);
+        }
+        pushNormalized(
+          parseRawQuestionText("", `Spreadsheet: ${file.name} — Refer to attached file`),
+          {
+            fileName: file.name,
+            fileUrl: saved.fileUrl,
+            ocrEngine: "FILE_ATTACHED",
+            attachmentType: "file",
+            keepAttachmentOnCard: true,
+          }
+        );
+        continue;
+      }
+
+      // 5. Text / Markdown / JSON (.txt, .md, .json)
+      if (TEXT_EXTS.has(ext) || file.type.startsWith("text/")) {
+        const raw = buf.toString("utf-8").trim();
+        let items: ParsedDraftQuestion[] = [];
+        if (ext === ".json") {
+          try {
+            const parsed = JSON.parse(raw);
+            const arr = Array.isArray(parsed) ? parsed : [parsed];
+            items = arr
+              .filter((x) => x && typeof x.prompt === "string")
+              .map((x, idx) => ({
+                prompt: String(x.prompt),
+                type: x.type || "SINGLE_CHOICE",
+                difficulty: x.difficulty || "MEDIUM",
+                subjectHint: x.subject || x.subjectHint || detectSubjectFromText(String(x.prompt)),
+                medium: x.medium === "HINDI" ? "HINDI" : defaultMedium,
+                options: Array.isArray(x.options) ? x.options : [],
+                numericalAnswer: typeof x.numericalAnswer === "number" ? x.numericalAnswer : null,
+                solutionText: typeof x.solutionText === "string" ? x.solutionText : "",
+                fileName: `${file.name}#${idx + 1}`,
+              }));
+          } catch {
+            items = splitBulkQuestionText(raw, file.name);
+          }
+        } else {
+          items = splitBulkQuestionText(raw, file.name);
+        }
+
+        if (items.length > 0) {
+          items.forEach((it) =>
+            pushNormalized(it, {
+              fileName: file.name,
+              fileUrl: saved.fileUrl,
+              ocrEngine: "TEXT_DOC_PARSER",
+              attachmentType: "file",
+              keepAttachmentOnCard: false,
+            })
+          );
+          continue;
+        }
+      }
+
+      // 6. Any other file (.doc, .ppt, .pptx, .rtf, .odt, etc.) — attach safely!
+      pushNormalized(
+        parseRawQuestionText(
+          "",
+          defaultMedium === "HINDI"
+            ? `संलग्न प्रश्न फ़ाइल: ${file.name}`
+            : `Question File: ${file.name} — Open attached document`
+        ),
+        {
+          fileName: file.name,
+          fileUrl: saved.fileUrl,
+          ocrEngine: "FILE_ATTACHED",
+          attachmentType: "file",
+          keepAttachmentOnCard: true,
+        }
+      );
     }
 
-    // Automatically arrange all uploaded screenshot questions in exam order!
+    // Automatically arrange EVERY extracted question in exam order!
     const arranged = sortQuestionsForExam(drafts);
 
     return NextResponse.json(
@@ -220,15 +461,13 @@ export async function POST(req: NextRequest) {
         drafts: arranged,
         ocrEnabled: hasGemini,
         count: arranged.length,
-        message: hasGemini
-          ? `Extracted and auto-arranged ${arranged.length} question(s) using Gemini Vision OCR.`
-          : `Uploaded and auto-arranged ${arranged.length} screenshot question(s). Add GEMINI_API_KEY anytime for automatic OCR text reading.`,
+        message: `Extracted & auto-arranged ${arranged.length} question(s) from ${files.length} file(s)!`,
       },
       { status: 201 }
     );
   } catch (err) {
-    console.error("Screenshot upload error:", err);
-    const msg = err instanceof Error ? err.message : "Failed to process question image(s).";
+    console.error("Multi-file question upload error:", err);
+    const msg = err instanceof Error ? err.message : "Failed to process uploaded file(s).";
     return NextResponse.json({ error: msg }, { status: 400 });
   }
 }

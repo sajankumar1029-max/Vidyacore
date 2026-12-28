@@ -3,7 +3,8 @@
 import React, { useState, useRef } from "react";
 import {
   Camera,
-  ImagePlus,
+  FileUp,
+  FileText,
   Sparkles,
   ArrowUp,
   ArrowDown,
@@ -13,10 +14,11 @@ import {
 } from "lucide-react";
 import { Badge, Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
+import { QuestionAttachment } from "./QuestionAttachment";
 import { sortQuestionsForExam } from "@/lib/question-parser";
 
 export interface ScreenshotDraftItem {
-  imageUrl: string;
+  imageUrl?: string;
   fileName?: string;
   prompt: string;
   type: string;
@@ -36,6 +38,9 @@ interface SubjectOpt {
   name: string;
   chapters: Array<{ id: string; name: string }>;
 }
+
+const ACCEPT_ALL_FILES =
+  ".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.docx,.doc,.xlsx,.xls,.csv,.txt,.md,.json,.rtf,.odt,.ppt,.pptx,image/*,application/pdf";
 
 export function ScreenshotQuestionUploader({
   subjects,
@@ -67,11 +72,8 @@ export function ScreenshotQuestionUploader({
     String(defaultMedium || "ENGLISH").toUpperCase() === "HINDI" ? "HINDI" : "ENGLISH";
 
   const uploadFiles = async (fileList: File[]) => {
-    const imgs = fileList.filter(
-      (f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(f.name)
-    );
-    if (imgs.length === 0) {
-      setError(t("Please select PNG, JPG, or WEBP image files.", "कृपया PNG, JPG या WEBP छवि फ़ाइल चुनें।"));
+    if (fileList.length === 0) {
+      setError(t("Please select at least one file.", "कृपया कम से कम एक फ़ाइल चुनें।"));
       return;
     }
     setUploading(true);
@@ -79,7 +81,7 @@ export function ScreenshotQuestionUploader({
     setInfo(null);
     try {
       const fd = new FormData();
-      for (const f of imgs) fd.append("files", f);
+      for (const f of fileList) fd.append("files", f);
       fd.append("defaultMedium", resolvedDefaultMedium);
       if (defaultSubjectId) fd.append("defaultSubjectId", defaultSubjectId);
       fd.append("examTrack", examTrack);
@@ -90,14 +92,20 @@ export function ScreenshotQuestionUploader({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || t("Image upload failed.", "छवि अपलोड विफल रहा।"));
+        setError(data.error || t("File upload failed.", "फ़ाइल अपलोड विफल रहा।"));
         return;
       }
       const incoming: ScreenshotDraftItem[] = data.drafts || [];
       setDrafts((prev) => sortQuestionsForExam([...prev, ...incoming]));
-      setInfo(data.message || t(`Uploaded & auto-arranged ${incoming.length} question(s).`, `${incoming.length} प्रश्न अपलोड और स्वतः व्यवस्थित किए गए।`));
+      setInfo(
+        data.message ||
+          t(
+            `Extracted & auto-arranged ${incoming.length} question(s).`,
+            `${incoming.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
+          )
+      );
     } catch {
-      setError(t("Network error while uploading screenshot(s).", "स्क्रीनशॉट अपलोड करते समय नेटवर्क त्रुटि।"));
+      setError(t("Network error while processing file(s).", "फ़ाइल प्रोसेस करते समय नेटवर्क त्रुटि।"));
     } finally {
       setUploading(false);
     }
@@ -107,10 +115,8 @@ export function ScreenshotQuestionUploader({
     const items = Array.from(e.clipboardData?.items || []);
     const files: File[] = [];
     for (const it of items) {
-      if (it.type.startsWith("image/")) {
-        const f = it.getAsFile();
-        if (f) files.push(f);
-      }
+      const f = it.getAsFile();
+      if (f) files.push(f);
     }
     if (files.length > 0) {
       e.preventDefault();
@@ -161,6 +167,27 @@ export function ScreenshotQuestionUploader({
     );
   };
 
+  const updateOptionText = (idx: number, label: string, text: string) => {
+    setDrafts((prev) =>
+      prev.map((d, i) =>
+        i !== idx
+          ? d
+          : { ...d, options: d.options.map((o) => (o.label === label ? { ...o, text } : o)) }
+      )
+    );
+  };
+
+  const engineBadge = (engine?: string) => {
+    if (engine === "GEMINI_VISION_OCR" || engine === "GEMINI_PDF_OCR") return "AI OCR";
+    if (engine === "WORD_DOCX_PARSER") return "Word (.docx)";
+    if (engine === "PDF_TEXT_PARSER") return "PDF Text";
+    if (engine === "PDF_ATTACHED") return "PDF File";
+    if (engine === "EXCEL_CSV_PARSER") return "Excel / CSV";
+    if (engine === "TEXT_DOC_PARSER") return "Text";
+    if (engine === "IMAGE_AUTO_ARRANGE") return "Photo";
+    return "File";
+  };
+
   const handleSaveAll = async () => {
     if (drafts.length === 0) return;
     setSaving(true);
@@ -169,7 +196,7 @@ export function ScreenshotQuestionUploader({
       await onSave(drafts);
       setDrafts([]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save screenshot questions.");
+      setError(e instanceof Error ? e.message : "Failed to save uploaded questions.");
     } finally {
       setSaving(false);
     }
@@ -177,7 +204,7 @@ export function ScreenshotQuestionUploader({
 
   return (
     <div className="space-y-4" onPaste={handlePaste}>
-      {/* Dropzone / Camera / Paste Area */}
+      {/* Universal Dropzone / Camera / Paste Area */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -196,17 +223,20 @@ export function ScreenshotQuestionUploader({
         }`}
       >
         <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#1E3A8A] dark:bg-blue-950/60 dark:text-blue-300">
-          <ImagePlus className="h-5 w-5" />
+          <FileUp className="h-5 w-5" />
         </div>
         <p className="mt-2.5 text-sm font-bold text-[var(--fg)]">
           {uploading
-            ? t("Uploading & auto-arranging screenshots…", "स्क्रीनशॉट अपलोड और व्यवस्थित हो रहे हैं…")
-            : t("Drop, paste (Ctrl+V), or upload question photos / screenshots", "प्रश्न की फ़ोटो या स्क्रीनशॉट अपलोड, ड्रॉप या पेस्ट (Ctrl+V) करें")}
+            ? t("Extracting & auto-arranging questions…", "प्रश्न निकाले और व्यवस्थित किए जा रहे हैं…")
+            : t(
+                "Upload Photo, Screenshot, PDF, Word (.docx), Excel/CSV, PPT or any file",
+                "फ़ोटो, स्क्रीनशॉट, PDF, Word (.docx), Excel/CSV, PPT या कोई भी फ़ाइल अपलोड करें"
+              )}
         </p>
         <p className="mt-1 text-xs text-[var(--fg-muted)]">
           {t(
-            "Supports multiple PNG, JPG, or WEBP images (up to 20 at once). Automatically detects subject, type & orders questions.",
-            "एक साथ 20 PNG/JPG/WEBP छवियाँ अपलोड करें। वेबसाइट विषय और क्रम स्वतः व्यवस्थित कर देगी।"
+            "Supports drag & drop, Ctrl+V paste, camera capture, and multi-question PDF/Word/Excel extraction (English & Hindi). Automatically arranges in exam order.",
+            "एक साथ कई फ़ाइलें अपलोड करें (हिंदी व अंग्रेज़ी)। वेबसाइट सभी प्रश्न निकालकर परीक्षा क्रम में स्वतः व्यवस्थित कर देगी।"
           )}
         </p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -216,7 +246,7 @@ export function ScreenshotQuestionUploader({
             disabled={uploading}
             onClick={() => fileRef.current?.click()}
           >
-            <ImagePlus className="h-4 w-4" /> {t("Choose Screenshots / Photos", "फ़ोटो / स्क्रीनशॉट चुनें")}
+            <FileText className="h-4 w-4" /> {t("Choose Files (Photo / PDF / Word / Any)", "फ़ाइल चुनें (फ़ोटो / PDF / Word / अन्य)")}
           </Button>
           <label className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--surface-muted)]">
             <Camera className="h-4 w-4" /> {t("Take Photo", "कैमरा से फ़ोटो लें")}
@@ -235,7 +265,7 @@ export function ScreenshotQuestionUploader({
             ref={fileRef}
             type="file"
             multiple
-            accept="image/png,image/jpeg,image/webp"
+            accept={ACCEPT_ALL_FILES}
             className="hidden"
             onChange={(e) => {
               if (e.target.files) uploadFiles(Array.from(e.target.files));
@@ -271,13 +301,13 @@ export function ScreenshotQuestionUploader({
             </Button>
           </div>
 
-          <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1">
+          <div className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
             {drafts.map((d, idx) => {
               const isNumeric = d.type === "INTEGER" || d.type === "NUMERICAL";
               const subjObj = subjects.find((s) => s.id === d.subjectId);
               return (
                 <div
-                  key={`${d.imageUrl}-${idx}`}
+                  key={`${d.fileName || "q"}-${idx}`}
                   className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
@@ -286,9 +316,8 @@ export function ScreenshotQuestionUploader({
                         Q{idx + 1}
                       </span>
                       <Badge variant="cobalt">{subjObj?.name || d.subjectName}</Badge>
-                      {d.ocrEngine === "GEMINI_VISION_OCR" && (
-                        <Badge variant="amber">AI OCR</Badge>
-                      )}
+                      <Badge variant="amber">{engineBadge(d.ocrEngine)}</Badge>
+                      {d.medium === "HINDI" && <Badge variant="teal">हिंदी</Badge>}
                     </div>
                     <div className="flex items-center gap-1">
                       <button
@@ -320,15 +349,13 @@ export function ScreenshotQuestionUploader({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                    <div className="md:col-span-4">
-                      <img
-                        src={d.imageUrl}
-                        alt={`Question ${idx + 1}`}
-                        className="max-h-44 w-full rounded-xl border border-[var(--border)] bg-slate-50 object-contain"
-                      />
-                    </div>
-                    <div className="space-y-2.5 md:col-span-8">
+                  <div className={`grid grid-cols-1 gap-3 ${d.imageUrl ? "md:grid-cols-12" : ""}`}>
+                    {d.imageUrl && (
+                      <div className="md:col-span-4">
+                        <QuestionAttachment url={d.imageUrl} alt={`Question ${idx + 1}`} compact />
+                      </div>
+                    )}
+                    <div className={`space-y-2.5 ${d.imageUrl ? "md:col-span-8" : ""}`}>
                       <div className="grid grid-cols-3 gap-2">
                         <Select
                           value={d.subjectId}
@@ -387,7 +414,7 @@ export function ScreenshotQuestionUploader({
                         rows={2}
                         value={d.prompt}
                         onChange={(e) => updateDraft(idx, { prompt: e.target.value })}
-                        placeholder={t("Question text (auto-filled by OCR or editable)…", "प्रश्न पाठ (OCR द्वारा स्वतः भरा या संपादित करें)…")}
+                        placeholder={t("Question text (extracted automatically or edit)…", "प्रश्न पाठ (स्वतः निकाला गया या संपादित करें)…")}
                         className="text-xs"
                       />
 
@@ -410,24 +437,30 @@ export function ScreenshotQuestionUploader({
                           />
                         </div>
                       ) : (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="mr-1 text-[11px] font-semibold text-[var(--fg-muted)]">
-                            {t("Correct:", "सही उत्तर:")}
-                          </span>
-                          {d.options.map((o) => (
-                            <button
-                              key={o.label}
-                              type="button"
-                              onClick={() => setCorrectOpt(idx, o.label)}
-                              className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-xs font-bold transition-colors ${
-                                o.isCorrect
-                                  ? "border-emerald-600 bg-emerald-600 text-white"
-                                  : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                              }`}
-                            >
-                              {o.label}
-                            </button>
-                          ))}
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                            {d.options.map((o) => (
+                              <div key={o.label} className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setCorrectOpt(idx, o.label)}
+                                  className={`h-7 w-7 shrink-0 cursor-pointer rounded-lg border font-mono text-xs font-bold transition-colors ${
+                                    o.isCorrect
+                                      ? "border-emerald-600 bg-emerald-600 text-white"
+                                      : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                                  }`}
+                                  title="Mark as correct option"
+                                >
+                                  {o.label}
+                                </button>
+                                <Input
+                                  value={o.text}
+                                  onChange={(e) => updateOptionText(idx, o.label, e.target.value)}
+                                  className="h-7 text-[11px]"
+                                />
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>

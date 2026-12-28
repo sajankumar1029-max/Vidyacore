@@ -8,6 +8,7 @@ import {
   ScreenshotDraftItem,
   ScreenshotQuestionUploader,
 } from "@/components/ScreenshotQuestionUploader";
+import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { Badge, Button, Card, Input, PageHeader, Select, Textarea } from "@/components/ui";
 
 interface Catalog {
@@ -302,10 +303,10 @@ export default function TeacherManagePage() {
                 <div>
                   <p className="text-xs font-bold text-[var(--fg)]">
                     <ImagePlus className="mr-1.5 inline h-4 w-4 text-blue-600" />
-                    Add Questions via Photo / Screenshot (Auto-Arrange)
+                    Add Questions via Photo, PDF, Word (.docx), Excel/CSV or Any File (Auto-Arrange)
                   </p>
                   <p className="text-[11px] text-[var(--fg-muted)]">
-                    Upload or paste screenshots of questions — VidyaCore detects subject/type, arranges them in exam order, and adds them right into this test.
+                    Upload screenshots, question paper PDFs, Word docs, spreadsheets, or paste text/images — VidyaCore extracts &amp; arranges questions in exam order automatically.
                   </p>
                 </div>
               </div>
@@ -313,7 +314,7 @@ export default function TeacherManagePage() {
                 subjects={catalog.subjects}
                 defaultMedium={tMedium}
                 examTrack={tTrack}
-                saveLabel="Save Photos & Auto-Add to Test"
+                saveLabel="Save Files & Auto-Add to Test"
                 onSave={async (items: ScreenshotDraftItem[]) => {
                   const newIds: string[] = [];
                   for (const item of items) {
@@ -331,7 +332,7 @@ export default function TeacherManagePage() {
                         type: item.type,
                         difficulty: item.difficulty,
                         prompt: item.prompt,
-                        imageUrl: item.imageUrl,
+                        imageUrl: item.imageUrl || undefined,
                         options: item.options,
                         numericalAnswer: item.numericalAnswer,
                         positiveMarks: Number(tPos),
@@ -347,7 +348,7 @@ export default function TeacherManagePage() {
                     const qRes = await fetch("/api/questions").then((r) => r.json());
                     setQuestions(qRes.questions || []);
                     setSelectedQs((prev) => Array.from(new Set([...prev, ...newIds])));
-                    setMsg(`Saved & auto-arranged ${newIds.length} screenshot question(s) into this test!`);
+                    setMsg(`Saved & auto-arranged ${newIds.length} question(s) into this test!`);
                   }
                 }}
               />
@@ -373,11 +374,13 @@ export default function TeacherManagePage() {
                           <Badge variant="cobalt">{q.subject.name}</Badge>
                           <Badge variant="neutral">{q.type}</Badge>
                           <Badge variant={q.difficulty === "HARD" ? "crimson" : "emerald"}>{q.difficulty}</Badge>
-                          {q.imageUrl && <Badge variant="amber">Photo</Badge>}
+                          {q.imageUrl && <Badge variant="amber">Attachment</Badge>}
                         </div>
                         <p className="line-clamp-2 text-[var(--fg)]">{q.prompt}</p>
                         {q.imageUrl && (
-                          <img src={q.imageUrl} alt="Question preview" className="mt-1.5 max-h-24 rounded-lg border border-[var(--border)] bg-slate-50 object-contain" />
+                          <div className="mt-1.5 max-w-xs">
+                            <QuestionAttachment url={q.imageUrl} alt="Question preview" compact />
+                          </div>
                         )}
                       </div>
                     </label>
