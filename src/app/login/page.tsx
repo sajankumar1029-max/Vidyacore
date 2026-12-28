@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   GraduationCap,
   ShieldCheck,
@@ -12,6 +13,7 @@ import {
   Smartphone,
   Plus,
   Trash2,
+  Building2,
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import { DualOtpVerifyPanel } from "@/components/DualOtpVerifyPanel";
@@ -847,6 +849,29 @@ export default function LoginPage() {
               </div>
             </div>
           )}
+
+          {/* Dedicated School / Institute Login Option */}
+          <div className="mt-6 border-t border-[var(--border)] pt-5">
+            <Link
+              href="/school/login"
+              className="flex items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-left transition-colors hover:border-teal-400 hover:bg-teal-50 dark:border-teal-900/60 dark:bg-teal-950/30 dark:hover:bg-teal-950/50"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0F5C5E] text-white">
+                  <Building2 className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-teal-950 dark:text-teal-100">
+                    School / Institute Login
+                  </p>
+                  <p className="text-[11px] text-teal-800/80 dark:text-teal-300/80">
+                    Class-wise students, attendance &amp; fee collection portal
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-300" />
+            </Link>
+          </div>
         </div>
       </div>
     </div>

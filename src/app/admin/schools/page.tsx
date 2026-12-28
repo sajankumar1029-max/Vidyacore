@@ -140,9 +140,9 @@ export default function AdminSchoolsDirectoryPage() {
         return;
       }
       setMsg(
-        `Created school profile "${data.school.name}" (${data.school.code})${
-          data.schoolAdmin ? ` with School Admin login: ${data.schoolAdmin.email}` : ""
-        }.`
+        `Created school profile "${data.school.name}" (Code: ${data.school.code})${
+          data.schoolAdmin ? ` · Admin: ${data.schoolAdmin.email}` : ""
+        } · Share login link: ${typeof window !== "undefined" ? `${window.location.origin}/school/login` : "/school/login"}`
       );
       setShowCreate(false);
       setName("");

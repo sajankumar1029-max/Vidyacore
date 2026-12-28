@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { attachSessionCookie, createSession, verifyPassword } from "@/lib/auth";
+import { attachSessionCookie, createSession, isAdminRole, verifyPassword } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { getDashboardPathForRole } from "@/lib/utils";
 import { normalizeIndianPhone } from "@/lib/phone";
@@ -25,6 +25,8 @@ const loginSchema = z.object({
   phone: z.string().min(10, "Mobile number is mandatory for login."),
   emailOtp: z.string().optional(),
   phoneOtp: z.string().optional(),
+  portal: z.enum(["DEFAULT", "SCHOOL"]).optional().default("DEFAULT"),
+  schoolCode: z.string().trim().max(30).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -54,7 +56,7 @@ export async function POST(req: NextRequest) {
     const user = await prisma.user.findUnique({
       where: { email },
       include: {
-        institute: { select: { name: true } },
+        institute: { select: { id: true, name: true, code: true } },
         studentProfile: { select: { id: true, rollNumber: true, medium: true } },
         teacherProfile: { select: { id: true, employeeCode: true } },
         parentProfile: { select: { id: true } },
@@ -70,6 +72,34 @@ export async function POST(req: NextRequest) {
         { error: "This account is deactivated. Contact your institute administrator." },
         { status: 403 }
       );
+    }
+
+    // Strict School / Institute portal enforcement
+    const isSchoolPortal = parsed.data.portal === "SCHOOL";
+    if (isSchoolPortal) {
+      if (!isAdminRole(user.role)) {
+        return NextResponse.json(
+          {
+            error:
+              "This login is only for School / Institute administrators. Please use the Student, Teacher & Parent login instead.",
+          },
+          { status: 403 }
+        );
+      }
+      const typedCode = parsed.data.schoolCode?.trim().toUpperCase();
+      if (
+        typedCode &&
+        user.role !== "SUPER_ADMIN" &&
+        user.institute.code.toUpperCase() !== typedCode
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "School Code does not match this administrator account. Please check your School Code.",
+          },
+          { status: 403 }
+        );
+      }
     }
 
     // Check if this browser/device is ALREADY verified & trusted for this user + phone
@@ -226,7 +256,11 @@ export async function POST(req: NextRequest) {
       },
       trustedDevice: true,
       skippedOtp: canSkipOtp,
-      redirectTo: getDashboardPathForRole(user.role),
+      redirectTo: isSchoolPortal
+        ? user.role === "SUPER_ADMIN"
+          ? "/admin/schools"
+          : `/admin/schools/${user.institute.id}`
+        : getDashboardPathForRole(user.role),
     });
 
     attachSessionCookie(res, token, expiresAt, req);
