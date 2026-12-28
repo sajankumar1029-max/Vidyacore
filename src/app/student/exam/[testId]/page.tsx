@@ -423,14 +423,19 @@ export default function CBTExamPage() {
               </div>
             )}
 
-            <p className="whitespace-pre-line text-base font-medium leading-relaxed text-[var(--fg)]">
-              <MathText text={curQ.prompt} />
-            </p>
-
-            {curQ.imageUrl && (
-              <div className="mt-4">
+            {curQ.imageUrl ? (
+              <div className="space-y-3">
                 <QuestionAttachment url={curQ.imageUrl} alt={t("Question attachment", "प्रश्न संलग्नक")} />
+                {curQ.prompt && (
+                  <p className="whitespace-pre-line text-xs leading-relaxed text-[var(--fg-muted)]">
+                    <MathText text={curQ.prompt} />
+                  </p>
+                )}
               </div>
+            ) : (
+              <p className="whitespace-pre-line text-base font-medium leading-relaxed text-[var(--fg)]">
+                <MathText text={curQ.prompt} />
+              </p>
             )}
 
             {Array.isArray(curQ.matchPairs) && curQ.matchPairs.length > 0 && (

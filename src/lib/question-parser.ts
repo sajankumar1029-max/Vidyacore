@@ -151,12 +151,74 @@ export function normalizeMathText(input: string): string {
     .split("\n")
     .map((line) => line.replace(/[ \t]{2,}/g, " ").trim())
     .filter((line) => !/^[\uF000-\uF8FF\u20D7\u02C6\s]*$/.test(line) || line === "")
-    // Fix spaced parentheses created by MathType glyph positioning: "( )" -> "()"
-    .map((line) => line.replace(/\(\s+\)/g, "()").replace(/\s+([,.;:?])/g, "$1"))
+    .map((line) =>
+      line
+        // Fix spaced parentheses created by MathType glyph positioning: "( )" -> "()"
+        .replace(/\(\s+\)/g, "()")
+        // Clean stray consecutive hats dumped before vector equations: "ˆˆ ˆ" -> ""
+        .replace(/(?:ˆ\s*){2,}/g, "")
+        // Attach standalone hat cleanly onto unit vectors: "ˆi" / "iˆ" -> "î"
+        .replace(/ˆ\s*i\b/g, "î")
+        .replace(/ˆ\s*j\b/g, "ĵ")
+        .replace(/ˆ\s*k\b/g, "k̂")
+        .replace(/\bi\s*ˆ/g, "î")
+        .replace(/\bj\s*ˆ/g, "ĵ")
+        .replace(/\bk\s*ˆ/g, "k̂")
+        // Clean common scientific units & subscripts
+        .replace(/\bm\s*\/\s*s2\b/g, "m/s²")
+        .replace(/\bcm2\b/g, "cm²")
+        .replace(/\bm2\b/g, "m²")
+        .replace(/\bcm3\b/g, "cm³")
+        .replace(/\bm3\b/g, "m³")
+        .replace(/\s+([,.;:?])/g, "$1")
+    )
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   return out;
+}
+
+const NOISE_LINE_RE =
+  /\b(academy|institute|classes|coaching|tutorials|public\s+school|vidyalaya|vidyacore|allen|aakash|resonance|fiitjee|motion|physics\s+wallah|bansal|narayana|chaitanya|gurukul|career\s+point|pvt\.?\s*ltd|regd\.?|estd\.?|all\s+rights\s+reserved|copyright|www\.|https?:\/\/|\.com\b|\.in\b|\.org\b|email\s*:|e-mail|toll\s*free|mob(?:ile)?\s*:|ph(?:one)?\s*:|contact\s*:|max(?:imum)?\.?\s*marks|total\s+marks|time\s*allowed|duration\s*:|time\s*:\s*\d|date\s*:|roll\s*no|student(?:'s)?\s*name|name\s+of\s+(?:the\s+)?(?:student|candidate|institute)|enrol?l?ment\s*no|batch\s*:|paper\s*code|test\s*code|booklet\s*(?:code|no|series)|question\s+paper\s+code|general\s+instructions|important\s+instructions|read\s+the\s+following\s+instructions|all\s+questions\s+are\s+compulsory|do\s+not\s+open|use\s+(?:only\s+)?blue|mark\s+your\s+response|space\s+for\s+rough\s+work|rough\s+work|minor\s+test|major\s+test|part\s+test|full\s+syllabus\s+test|all\s+india\s+test\s+series|mock\s+test|practice\s+paper|test\s+series|session\s*:?\s*20\d{2}|attempt\s+all|marking\s+scheme|each\s+question\s+carries|no\s+negative\s+marking|negative\s+marking\s+for|page\s+\d+(?:\s*(?:of|\/)\s*\d+)?)\b|©|रफ\s*कार्य|सामान्य\s*निर्देश|महत्वपूर्ण\s*निर्देश|सभी\s*प्रश्न\s*अनिवार्य|समय\s*:|पूर्णांक\s*:|दिनांक\s*:|अनुक्रमांक|विद्यार्थी\s*का\s*नाम/i;
+
+const PHONE_LIKE_RE = /(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\b0\d{2,4}-\d{6,8}\b/;
+
+/**
+ * Returns true if a line looks like an institute header, watermark, contact line,
+ * test metadata, instruction banner, page number, or rough-work footer.
+ */
+export function isNoiseLine(line: string): boolean {
+  const t = line.trim();
+  if (!t) return true;
+  if (/^[\-_=\*\•\.·\s\|/\\]+$/.test(t)) return true;
+  if (/^\d{1,3}\s*\/\s*\d{1,3}$/.test(t)) return true;
+  if (PHONE_LIKE_RE.test(t) && t.length < 110) return true;
+  if (NOISE_LINE_RE.test(t) && !/[?]|(?:\([A-D1-4क-घ]\)\s*.+\([B-D2-4ख-घ]\))/i.test(t)) {
+    return true;
+  }
+  // Short ALL-CAPS institute/title banner line (no question mark, no equation)
+  if (
+    t.length >= 4 &&
+    t.length <= 55 &&
+    !/[?=+\-×÷∫∑√]/.test(t) &&
+    !/^\d+\./.test(t) &&
+    t === t.toUpperCase() &&
+    /[A-Z]{4}/.test(t)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true if a line is just a section/subject heading banner like
+ * "SECTION - A : PHYSICS" or "PART - II (CHEMISTRY)" or "खंड - ख".
+ */
+export function isSectionHeaderLine(line: string): boolean {
+  const t = line.trim();
+  if (!t || t.length > 75 || t.includes("?")) return false;
+  return /^(?:section|part|subject|group|खंड|खण्ड|भाग|विषय)\s*[\-:—]?\s*[A-Z0-9IVXक-घ]?/i.test(t) ||
+    /^(?:physics|chemistry|mathematics|maths|biology|botany|zoology|single\s+choice|multiple\s+choice|integer\s+type|numerical\s+value(?:\s+type)?|assertion[\s\-&]+reason|भौतिक\s*विज्ञान|रसायन\s*विज्ञान|गणित|जीव\s*विज्ञान)\s*(?:[\-:—\(].{0,35})?$/i.test(t);
 }
 
 const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
@@ -177,8 +239,9 @@ const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
       "chem", "mole", "molarity", "molality", "acid", "base", "ph", "enthalpy", "entropy", "atom",
       "orbital", "electron", "bond", "alkene", "alkane", "benzene", "reaction", "ion",
       "oxid", "reduc", "electrochem", "catalyst", "periodic", "buffer", "nacl", "h2so4",
+      "equilibrium", "gaseous", "pressure", "kp", "kc", "stoichiometry", "isomer", "compound",
       "रसायन", "मोल", "अम्ल", "क्षार", "परमाणु", "अभिक्रिया", "ऑक्सीकरण", "अपचयन",
-      "विलयन", "आयन", "बंध", "कार्बनिक", "गैस",
+      "विलयन", "आयन", "बंध", "कार्बनिक", "गैस", "साम्य",
     ],
   },
   {
@@ -187,6 +250,7 @@ const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
       "math", "integral", "derivative", "matrix", "determinant", "vector", "triangle",
       "circle", "parabola", "ellipse", "quadratic", "equation", "polynomial", "limit", "sin", "cos",
       "tan", "log", "probability", "permutation", "combination", "sequence", "series", "roots",
+      "i j k", "î", "ĵ", "k̂", "chord", "tangent", "hyperbola",
       "गणित", "समाकलन", "अवकलन", "आव्यूह", "सारणिक", "सदिश", "त्रिभुज", "वृत्त",
       "द्विघात", "समीकरण", "प्रायिकता", "त्रिकोणमिति", "मूल",
     ],
@@ -493,6 +557,13 @@ function extractAnswerKeySection(rawText: string): {
   return { bodyText: rawText, answerMap };
 }
 
+/**
+ * Public helper to extract an Answer Key map (Q# -> A/B/C/D) from any document text.
+ */
+export function extractAnswerKeyMap(rawText: string): Record<number, string> {
+  return extractAnswerKeySection(normalizeMathText(rawText)).answerMap;
+}
+
 const SUBJECT_ORDER: Record<string, number> = {
   physics: 0,
   chemistry: 1,
@@ -549,20 +620,35 @@ export function sortQuestionsForExam<
   });
 }
 
+const QUESTION_LIKE_RE =
+  /[?]|(?:^|\n)\s*(?:Q(?:uestion)?\s*\.?\s*\d{1,3}|प्रश्न\s*\.?\s*\d{1,3}|\d{1,3}\s*\.(?!\d))|\b(find|calculate|determine|evaluate|which|what|when|where|if\s+|let\s+|consider|choose|select|state|prove|solve|given|two|three|a\s+particle|a\s+body|an\s+ideal|the\s+value\s+of|match\s+the)\b|ज्ञात|निम्न|यदि|कौन|क्या|मान\s+ज्ञात|सिद्ध/i;
+
 /**
  * Splits multi-question text extracted from PDF, Word (.docx), or TXT files
- * into individual structured questions supporting English, Hindi, inline PDF layout,
- * parenthesized math options, (1)-(4) NTA options, (क)-(घ) Hindi options, and Answer Keys.
+ * into individual structured questions — stripping institute headers, banners,
+ * instructions, rough-work footers, contact info, and section titles.
  */
 export function splitBulkQuestionText(
   rawText: string,
   fileName?: string
 ): ParsedDraftQuestion[] {
   let normalized = normalizeMathText(rawText)
-    // Strip common PDF page headers/footers like "Page 1 of 4"
-    .replace(/^\s*page\s+\d+\s*(?:of\s*\d+)?\s*$/gim, "")
+    // Remove individual institute/header/footer/rough-work lines up front
+    .split("\n")
+    .filter((ln) => {
+      const t = ln.trim();
+      if (!t) return true;
+      if (isNoiseLine(t) || isSectionHeaderLine(t)) return false;
+      return true;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
   if (!normalized) return [];
+
+  // Cut off anything starting at "Space for Rough Work" / "Rough Work"
+  const roughCut = normalized.search(/\n\s*(?:space\s+for\s+rough\s+work|rough\s+work|रफ\s*कार्य)\b/i);
+  if (roughCut > 0) normalized = normalized.slice(0, roughCut).trim();
 
   // Pull off any Answer Key table at the end
   const { bodyText, answerMap } = extractAnswerKeySection(normalized);
@@ -573,6 +659,13 @@ export function splitBulkQuestionText(
     /([^\n])\s+((?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-])\s+)/gi,
     "$1\n$2"
   );
+
+  // If the document has numbered questions, DROP EVERYTHING before the very first numbered question
+  // (removes institute cover page, title, metadata, instructions, etc.)
+  const firstQMatch = /(?:^|\n)\s*(?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-]|\d{1,3}\s*\.(?!\d)\s+\S)/i.exec(normalized);
+  if (firstQMatch && firstQMatch.index > 0) {
+    normalized = normalized.slice(firstQMatch.index).trim();
+  }
 
   // Split right before lines starting with a question number (excluding parenthesized options like "(1)")
   const chunks = normalized
@@ -590,15 +683,19 @@ export function splitBulkQuestionText(
 
   const finalBlocks = blocks.length > 0 ? blocks : [normalized];
 
-  // Filter out pure section headers like "SECTION A - PHYSICS"
+  // Filter out pure headers, institute branding lines, and non-question paragraphs
   const meaningful = finalBlocks.filter((b) => {
+    const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return false;
+    if (lines.every((l) => isNoiseLine(l) || isSectionHeaderLine(l))) return false;
     const hasMarkers = Boolean(findSequentialOptionMarkers(b));
     const hasQMark = b.includes("?");
-    const isShortHeader = b.length < 40 && /^(section|part|खंड|भाग)\b/i.test(b);
-    return !isShortHeader && (hasMarkers || hasQMark || b.length >= 28);
+    const looksLikeQ = QUESTION_LIKE_RE.test(b);
+    return hasMarkers || hasQMark || (looksLikeQ && b.length >= 18);
   });
 
-  const targetBlocks = (meaningful.length > 0 ? meaningful : [normalized]).slice(0, 60);
+  const targetBlocks = meaningful.slice(0, 60);
+  if (targetBlocks.length === 0) return [];
 
   return targetBlocks.map((block, idx) => {
     const qNumMatch = block.match(/^(?:Q(?:uestion)?\s*\.?\s*(\d{1,3})|प्रश्न\s*\.?\s*(\d{1,3})|(\d{1,3})\s*\.)/i);

@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Upload, CheckCircle2, Clock, FileText, Eye } from "lucide-react";
+import { Upload, CheckCircle2, Clock, FileText, Eye, Camera, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useLang } from "@/components/LanguageContext";
+import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { Badge, Button, Card, EmptyState, LoadingState, PageHeader, Textarea } from "@/components/ui";
 import { localizeMediumBadge, localizeStatus } from "@/lib/i18n";
 import { shortDate } from "@/lib/utils";
@@ -13,6 +14,7 @@ interface HWItem {
   title: string;
   description: string;
   instructions: string | null;
+  questionPaperUrl?: string | null;
   homeworkType: string;
   medium?: string;
   maxMarks: number;
@@ -64,19 +66,22 @@ function StudentHomeworkInner() {
   }, []);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     setUploading(true);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("folder", "homework");
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
-      const d = await res.json();
-      if (res.ok) setUploadedUrls((prev) => [...prev, d.fileUrl]);
-      else alert(d.error || t("Upload failed", "अपलोड विफल"));
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("folder", "homework");
+        const res = await fetch("/api/upload", { method: "POST", body: fd });
+        const d = await res.json();
+        if (res.ok && d.fileUrl) setUploadedUrls((prev) => [...prev, d.fileUrl]);
+        else alert(d.error || t("Upload failed", "अपलोड विफल"));
+      }
     } finally {
       setUploading(false);
+      e.target.value = "";
     }
   };
 
@@ -104,8 +109,8 @@ function StudentHomeworkInner() {
       <PageHeader
         title={t("Homework & Evaluated Answer Sheets", "गृहकार्य एवं जाँची गई उत्तर-पुस्तिकाएँ")}
         description={t(
-          "Upload scanned handwritten sheets or PDFs and review teacher annotations & step-wise marks.",
-          "स्कैन की गई हस्तलिखित उत्तर-पुस्तिका या PDF अपलोड करें और शिक्षक की टिप्पणियाँ व चरण-वार अंक देखें।"
+          "Download teacher photo/PDF sheets, upload scanned handwritten answers, and review annotations & step-wise marks.",
+          "शिक्षक द्वारा भेजे गए फ़ोटो/PDF प्रश्न-पत्र देखें, स्कैन की गई हस्तलिखित उत्तर-पुस्तिका अपलोड करें और चरण-वार अंक देखें।"
         )}
       />
 
@@ -150,7 +155,7 @@ function StudentHomeworkInner() {
                       </Badge>
                     </div>
                     <h3 className="mt-2 text-base font-bold text-[var(--fg)]">{hw.title}</h3>
-                    <p className="mt-1 text-xs text-[var(--fg-muted)]">{hw.description}</p>
+                    <p className="mt-1 whitespace-pre-line text-xs text-[var(--fg-muted)]">{hw.description}</p>
                     <p className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--fg-muted)]">
                       <span>{t("Faculty", "शिक्षक")}: {hw.teacher.user.fullName}</span>
                       <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {t("Due", "अंतिम तिथि")} {shortDate(hw.dueDate)}</span>
@@ -176,6 +181,16 @@ function StudentHomeworkInner() {
                     </div>
                   </div>
                 </div>
+
+                {/* Teacher's Attached Photo / PDF / Document Question Sheet */}
+                {hw.questionPaperUrl && (
+                  <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/30 p-3">
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                      {t("Question Paper / Photo Attachment", "संलग्न प्रश्न-पत्र / फ़ोटो")}
+                    </p>
+                    <QuestionAttachment url={hw.questionPaperUrl} alt={hw.title} compact />
+                  </div>
+                )}
 
                 {corr && (
                   <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 text-xs dark:border-emerald-900 dark:bg-emerald-950/25">
@@ -203,16 +218,47 @@ function StudentHomeworkInner() {
                       value={textAnswer}
                       onChange={(e) => setTextAnswer(e.target.value)}
                     />
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-blue-400 bg-[var(--surface)] px-4 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300">
                         <FileText className="h-4 w-4" />
-                        {uploading ? t("Uploading…", "अपलोड हो रहा है…") : t("Upload PDF / Scanned Sheet", "PDF / स्कैन उत्तर-पुस्तिका अपलोड करें")}
-                        <input type="file" className="hidden" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={handleFileUpload} />
+                        {uploading ? t("Uploading…", "अपलोड हो रहा है…") : t("Upload PDF / Photos / Docs", "PDF / फ़ोटो / फ़ाइल अपलोड करें")}
+                        <input
+                          type="file"
+                          multiple
+                          className="hidden"
+                          accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.doc,.docx,.ppt,.pptx,.xlsx,.xls,.txt,.rtf,.odt,image/*,application/pdf"
+                          onChange={handleFileUpload}
+                        />
                       </label>
-                      {uploadedUrls.map((u) => (
-                        <Badge key={u} variant="teal">{t("Attached ✓", "संलग्न ✓")}</Badge>
-                      ))}
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--surface-muted)]">
+                        <Camera className="h-4 w-4" />
+                        {t("Take Photo", "कैमरा से फ़ोटो लें")}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          className="hidden"
+                          onChange={handleFileUpload}
+                        />
+                      </label>
                     </div>
+                    {uploadedUrls.length > 0 && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {uploadedUrls.map((u, ui) => (
+                          <div key={u} className="relative rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
+                            <QuestionAttachment url={u} alt={`Uploaded sheet ${ui + 1}`} compact />
+                            <button
+                              type="button"
+                              onClick={() => setUploadedUrls((p) => p.filter((x) => x !== u))}
+                              className="absolute right-2 top-2 cursor-pointer rounded-lg bg-red-600 p-1 text-white shadow-xs hover:bg-red-700"
+                              title="Remove file"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex justify-end gap-2">
                       <Button variant="ghost" size="sm" onClick={() => setActiveId(null)}>{t("Cancel", "रद्द करें")}</Button>
                       <Button size="sm" loading={submitting} onClick={() => submitHw(hw.id)}>
@@ -235,24 +281,32 @@ function StudentHomeworkInner() {
               <h3 className="font-display text-lg font-bold">{inspectSub.title}</h3>
               <Button variant="outline" size="sm" onClick={() => setInspectSub(null)}>{t("Close", "बंद करें")}</Button>
             </div>
-            {inspectSub.submissions[0]?.fileUrls[0] && (
-              <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-slate-50">
-                <img
-                  src={inspectSub.submissions[0].fileUrls[0]}
-                  alt="Submitted handwritten answer sheet"
-                  className="w-full"
-                />
-                {(inspectSub.submissions[0]?.corrections[0]?.annotationsJson || []).map((ann) => (
-                  <div
-                    key={ann.id}
-                    className="absolute max-w-[200px] rounded-lg px-2 py-1 text-[11px] font-bold text-white shadow-md"
-                    style={{ left: `${ann.x * 100}%`, top: `${ann.y * 100}%`, backgroundColor: ann.color || "#DC2626", transform: "translate(-50%, -50%)" }}
-                  >
-                    {ann.text}
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="space-y-4">
+              {(inspectSub.submissions[0]?.fileUrls || []).map((url, idx) => {
+                const isImg = /\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(url);
+                if (idx === 0 && isImg) {
+                  return (
+                    <div key={url} className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-slate-50">
+                      <img
+                        src={url}
+                        alt="Submitted handwritten answer sheet"
+                        className="w-full"
+                      />
+                      {(inspectSub.submissions[0]?.corrections[0]?.annotationsJson || []).map((ann) => (
+                        <div
+                          key={ann.id}
+                          className="absolute max-w-[200px] rounded-lg px-2 py-1 text-[11px] font-bold text-white shadow-md"
+                          style={{ left: `${ann.x * 100}%`, top: `${ann.y * 100}%`, backgroundColor: ann.color || "#DC2626", transform: "translate(-50%, -50%)" }}
+                        >
+                          {ann.text}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+                return <QuestionAttachment key={url} url={url} alt={`Answer sheet ${idx + 1}`} />;
+              })}
+            </div>
             {inspectSub.modelSolutionText && (
               <div className="mt-4 rounded-xl bg-[var(--surface-muted)] p-4 text-xs whitespace-pre-line">
                 <p className="mb-1 font-bold text-[#1E3A8A] dark:text-blue-300">{t("Model Solution", "मॉडल उत्तर")}</p>

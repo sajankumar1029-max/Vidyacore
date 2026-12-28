@@ -19,12 +19,12 @@ export function QuestionAttachment({
 
   if (IMAGE_RE.test(url)) {
     return (
-      <a href={url} target="_blank" rel="noreferrer" className="block">
+      <a href={url} target="_blank" rel="noreferrer" className="block" title="Tap to open full-size image">
         <img
           src={url}
           alt={alt}
-          className={`rounded-xl border border-[var(--border)] bg-white object-contain p-1 dark:bg-slate-900 ${
-            compact ? "max-h-28" : "mx-auto max-h-96"
+          className={`rounded-xl border border-[var(--border)] bg-white object-contain p-1.5 shadow-2xs ${
+            compact ? "max-h-44 w-full" : "max-h-[520px] w-auto max-w-full"
           }`}
         />
       </a>

@@ -32,6 +32,8 @@ export interface ScreenshotDraftItem {
   numericalAnswer: number | null;
   solutionText: string;
   ocrEngine?: string;
+  hasDiagram?: boolean;
+  hasMath?: boolean;
 }
 
 interface SubjectOpt {
@@ -110,6 +112,8 @@ export function ScreenshotQuestionUploader({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [drafts, setDrafts] = useState<ScreenshotDraftItem[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [pdfMode, setPdfMode] = useState<"visual" | "text">("visual");
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -148,59 +152,224 @@ export function ScreenshotQuestionUploader({
     );
   };
 
+  const uploadCroppedImage = async (blob: Blob, ext: "webp" | "png", name: string): Promise<string> => {
+    const fd = new FormData();
+    const safeBase = name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "question";
+    const file = new File([blob], `${safeBase}.${ext}`, {
+      type: ext === "webp" ? "image/webp" : "image/png",
+    });
+    fd.append("file", file);
+    fd.append("folder", "questions");
+    const res = await fetch("/api/upload", { method: "POST", body: fd });
+    const data = await safeReadJson(res);
+    if (!res.ok || !data.fileUrl) {
+      throw new Error(String(data.error || "Failed to upload cropped question image."));
+    }
+    return String(data.fileUrl);
+  };
+
   const uploadFiles = async (fileList: File[]) => {
     if (fileList.length === 0) {
       setError(t("Please select at least one file.", "कृपया कम से कम एक फ़ाइल चुनें।"));
       return;
     }
     setUploading(true);
+    setUploadStatus(t("Preparing file(s)…", "फ़ाइल तैयार की जा रही है…"));
     setError(null);
     setInfo(null);
     setOcrHint(null);
     try {
-      const fd = new FormData();
-      for (const f of fileList) fd.append("files", f);
-      fd.append("defaultMedium", resolvedDefaultMedium);
-      if (defaultSubjectId) fd.append("defaultSubjectId", defaultSubjectId);
-      fd.append("examTrack", examTrack);
+      const pdfFiles =
+        pdfMode === "visual"
+          ? fileList.filter(
+              (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
+            )
+          : [];
+      const otherFiles =
+        pdfMode === "visual"
+          ? fileList.filter(
+              (f) => !(f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"))
+            )
+          : fileList;
 
-      const res = await fetch("/api/questions/from-image", {
-        method: "POST",
-        body: fd,
-      });
-      const data = await safeReadJson(res);
-      if (!res.ok) {
+      const collected: ScreenshotDraftItem[] = [];
+      let totalSkippedHeaders = 0;
+      let totalDiagrams = 0;
+      const fallbackPdfs: File[] = [];
+
+      // 1. Visual PDF Cropping (keeps 100% EXACT math, chemical reactions, graphs & shapes!)
+      if (pdfFiles.length > 0) {
+        const { extractVisualPdfQuestions } = await import("@/lib/pdf-visual-splitter");
+        for (const pdfFile of pdfFiles) {
+          try {
+            const result = await extractVisualPdfQuestions(pdfFile, (label) =>
+              setUploadStatus(label)
+            );
+            totalSkippedHeaders += result.skippedHeaders;
+            if (result.drafts.length === 0) {
+              fallbackPdfs.push(pdfFile);
+              continue;
+            }
+
+            // Upload cropped question images in parallel batches of 3 (fast & Vercel-safe)
+            const BATCH = 3;
+            for (let i = 0; i < result.drafts.length; i += BATCH) {
+              const slice = result.drafts.slice(i, i + BATCH);
+              setUploadStatus(
+                t(
+                  `Uploading cropped questions (${Math.min(i + BATCH, result.drafts.length)} of ${result.drafts.length})…`,
+                  `क्रॉप किए गए प्रश्न अपलोड हो रहे हैं (${Math.min(i + BATCH, result.drafts.length)} / ${result.drafts.length})…`
+                )
+              );
+              const uploaded = await Promise.all(
+                slice.map(async (d) => {
+                  let imageUrl: string | undefined;
+                  if (d.imageBlob) {
+                    try {
+                      imageUrl = await uploadCroppedImage(
+                        d.imageBlob,
+                        d.imageExt || "webp",
+                        `q${d.questionNumber}_p${d.pageNumber}`
+                      );
+                    } catch {
+                      imageUrl = d.previewDataUrl;
+                    }
+                  }
+                  if (d.hasDiagram) totalDiagrams++;
+                  const matchedSubj =
+                    subjects.find((s) =>
+                      s.name.toLowerCase().includes((d.subjectHint || "").toLowerCase())
+                    ) ||
+                    subjects.find((s) => s.id === defaultSubjectId) ||
+                    subjects[0];
+
+                  const item: ScreenshotDraftItem = {
+                    imageUrl,
+                    fileName: d.fileName,
+                    prompt: d.prompt,
+                    type: d.type,
+                    difficulty: d.difficulty,
+                    subjectId: matchedSubj?.id || "",
+                    chapterId: matchedSubj?.chapters[0]?.id || "",
+                    subjectName: matchedSubj?.name || d.subjectHint,
+                    medium: d.medium || resolvedDefaultMedium,
+                    options:
+                      d.type === "INTEGER" || d.type === "NUMERICAL"
+                        ? []
+                        : d.options.length > 0
+                        ? d.options
+                        : ["A", "B", "C", "D"].map((l, oi) => ({
+                            label: l,
+                            text: d.medium === "HINDI" ? `विकल्प ${l}` : `Option ${l}`,
+                            isCorrect: oi === 0,
+                          })),
+                    numericalAnswer: d.numericalAnswer,
+                    solutionText: d.solutionText,
+                    ocrEngine: "PDF_VISUAL_CROP",
+                    hasDiagram: d.hasDiagram,
+                    hasMath: d.hasMath,
+                  };
+                  return item;
+                })
+              );
+              collected.push(...uploaded);
+            }
+          } catch (pdfErr) {
+            console.warn("Visual PDF split fell back to server parser:", pdfErr);
+            fallbackPdfs.push(pdfFile);
+          }
+        }
+      }
+
+      // 2. Non-PDF files (photos, Word .docx, Excel/CSV, TXT) + any fallback PDFs
+      const serverFiles = [...otherFiles, ...fallbackPdfs];
+      let serverMsg = "";
+      let serverOcrEnabled: boolean | undefined;
+
+      if (serverFiles.length > 0) {
+        setUploadStatus(
+          t("Extracting text & separating options…", "पाठ निकाला और विकल्प अलग किए जा रहे हैं…")
+        );
+        const fd = new FormData();
+        for (const f of serverFiles) fd.append("files", f);
+        fd.append("defaultMedium", resolvedDefaultMedium);
+        if (defaultSubjectId) fd.append("defaultSubjectId", defaultSubjectId);
+        fd.append("examTrack", examTrack);
+
+        const res = await fetch("/api/questions/from-image", {
+          method: "POST",
+          body: fd,
+        });
+        const data = await safeReadJson(res);
+        if (!res.ok) {
+          if (collected.length === 0) {
+            setError(
+              String(data.error || t("File upload failed.", "फ़ाइल अपलोड विफल रहा।"))
+            );
+            return;
+          }
+        } else {
+          collected.push(...((data.drafts as ScreenshotDraftItem[]) || []));
+          serverMsg = String(data.message || "");
+          serverOcrEnabled = Boolean(data.ocrEnabled);
+        }
+      }
+
+      if (collected.length === 0) {
         setError(
-          String(data.error || t("File upload failed.", "फ़ाइल अपलोड विफल रहा।"))
+          t(
+            "No questions found. Try switching between Visual Crop and Text Only mode.",
+            "कोई प्रश्न नहीं मिला। कृपया 'Visual Crop' या 'Text Only' मोड बदलकर पुनः प्रयास करें।"
+          )
         );
         return;
       }
-      const incoming = (data.drafts as ScreenshotDraftItem[]) || [];
-      setDrafts((prev) => sortQuestionsForExam([...prev, ...incoming]));
-      setInfo(
-        String(
-          data.message ||
-            t(
-              `Extracted & auto-arranged ${incoming.length} question(s).`,
-              `${incoming.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
-            )
-        )
-      );
-      const hasPdfWithoutAi =
-        data.ocrEnabled === false &&
-        incoming.some((x) => x.ocrEngine === "PDF_TEXT_PARSER" || x.ocrEngine === "PDF_ATTACHED");
-      if (hasPdfWithoutAi) {
-        setOcrHint(
+
+      setDrafts((prev) => sortQuestionsForExam([...prev, ...collected]));
+
+      if (pdfFiles.length > 0 && collected.some((c) => c.ocrEngine === "PDF_VISUAL_CROP")) {
+        const cropCount = collected.filter((c) => c.ocrEngine === "PDF_VISUAL_CROP").length;
+        setInfo(
           t(
-            "Tip: PDF formulas were cleaned automatically. Use the Math / LaTeX toolbar below to tweak fractions, vectors, or roots with live preview.",
-            "सुझाव: PDF के गणित चिन्ह स्वतः साफ कर दिए गए हैं। भिन्न या सूत्र सुधारने के लिए नीचे दिए गए गणित / LaTeX टूलबार का उपयोग करें।"
+            `Cropped ${cropCount} question(s) directly from PDF (exact math & ${totalDiagrams} diagram/shape(s) kept as-is). Skipped ${totalSkippedHeaders} institute header/footer line(s).`,
+            `PDF से ${cropCount} प्रश्न सीधे क्रॉप किए गए (सटीक गणित व ${totalDiagrams} चित्र/आकृति सुरक्षित)। ${totalSkippedHeaders} संस्थान हेडर/फुटर लाइनें हटाई गईं।`
           )
         );
+        setOcrHint(
+          t(
+            "Every cropped question keeps its original equations, chemical reactions, vectors & shapes intact for students. Just verify the correct option (A/B/C/D) and click Save!",
+            "हर क्रॉप किए गए प्रश्न में समीकरण, सूत्र और आकृतियाँ बिल्कुल मूल PDF जैसी सुरक्षित रहती हैं। केवल सही विकल्प (A/B/C/D) जाँचकर सहेजें!"
+          )
+        );
+      } else {
+        setInfo(
+          serverMsg ||
+            t(
+              `Extracted & auto-arranged ${collected.length} question(s).`,
+              `${collected.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
+            )
+        );
+        if (
+          serverOcrEnabled === false &&
+          collected.some((x) => x.ocrEngine === "PDF_TEXT_PARSER" || x.ocrEngine === "PDF_ATTACHED")
+        ) {
+          setOcrHint(
+            t(
+              "Tip: For PDFs with diagrams, vectors or chemical formulas, switch to 'Visual Crop + Text' mode above to preserve every shape and equation exactly as printed.",
+              "सुझाव: आकृतियों, सदिशों या रासायनिक समीकरणों वाले PDF के लिए ऊपर 'Visual Crop + Text' मोड चुनें ताकि हर चित्र और सूत्र बिल्कुल वैसा ही सुरक्षित रहे।"
+            )
+          );
+        }
       }
-    } catch {
-      setError(t("Network error while processing file(s).", "फ़ाइल प्रोसेस करते समय नेटवर्क त्रुटि।"));
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : t("Network error while processing file(s).", "फ़ाइल प्रोसेस करते समय नेटवर्क त्रुटि।")
+      );
     } finally {
       setUploading(false);
+      setUploadStatus(null);
     }
   };
 
@@ -271,6 +440,7 @@ export function ScreenshotQuestionUploader({
   };
 
   const engineBadge = (engine?: string) => {
+    if (engine === "PDF_VISUAL_CROP") return "PDF Crop";
     if (engine === "GEMINI_VISION_OCR" || engine === "GEMINI_PDF_OCR") return "AI OCR";
     if (engine === "WORD_DOCX_PARSER") return "Word (.docx)";
     if (engine === "PDF_TEXT_PARSER") return "PDF Text";
@@ -333,7 +503,7 @@ export function ScreenshotQuestionUploader({
         </div>
         <p className="mt-2.5 text-sm font-bold text-[var(--fg)]">
           {uploading
-            ? t("Extracting & auto-arranging questions…", "प्रश्न निकाले और व्यवस्थित किए जा रहे हैं…")
+            ? uploadStatus || t("Extracting & auto-arranging questions…", "प्रश्न निकाले और व्यवस्थित किए जा रहे हैं…")
             : t(
                 "Upload Photo, Screenshot, PDF, Word (.docx), Excel/CSV, PPT or any file",
                 "फ़ोटो, स्क्रीनशॉट, PDF, Word (.docx), Excel/CSV, PPT या कोई भी फ़ाइल अपलोड करें"
@@ -341,10 +511,36 @@ export function ScreenshotQuestionUploader({
         </p>
         <p className="mt-1 text-xs text-[var(--fg-muted)]">
           {t(
-            "Supports drag & drop, Ctrl+V paste, camera capture, and multi-question PDF/Word/Excel extraction (English & Hindi). Automatically arranges in exam order.",
-            "एक साथ कई फ़ाइलें अपलोड करें (हिंदी व अंग्रेज़ी)। वेबसाइट सभी प्रश्न निकालकर परीक्षा क्रम में स्वतः व्यवस्थित कर देगी।"
+            "Automatically skips institute headers, footers & rough work. In Visual Crop mode, every equation, chemical formula, graph & shape is kept exactly as printed in your PDF.",
+            "संस्थान का नाम, हेडर, फुटर और रफ कार्य स्वतः हटा दिए जाते हैं। Visual Crop मोड में हर सूत्र, समीकरण, ग्राफ़ और आकृति बिल्कुल मूल PDF जैसी सुरक्षित रहती है।"
           )}
         </p>
+
+        {/* PDF Extraction Mode Switch */}
+        <div className="mt-3 inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setPdfMode("visual")}
+            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
+              pdfMode === "visual"
+                ? "bg-[#1E3A8A] text-white"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            {t("Visual Crop + Text (Keeps Math & Shapes)", "Visual Crop + Text (गणित व आकृति सुरक्षित)")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPdfMode("text")}
+            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
+              pdfMode === "text"
+                ? "bg-[#1E3A8A] text-white"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            {t("Text Only", "केवल पाठ")}
+          </button>
+        </div>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <Button
             type="button"

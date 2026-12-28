@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, ClipboardList, FileCheck2, Users, ImagePlus } from "lucide-react";
+import { CheckCircle2, ClipboardList, FileCheck2, Users, ImagePlus, Camera, FileUp, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import {
   ScreenshotDraftItem,
@@ -43,6 +43,9 @@ export default function TeacherManagePage() {
   const [hwMarks, setHwMarks] = useState(20);
   const [hwMedium, setHwMedium] = useState("ENGLISH");
   const [hwDue, setHwDue] = useState(() => new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10));
+  const [hwFileUrl, setHwFileUrl] = useState<string | null>(null);
+  const [hwFileName, setHwFileName] = useState<string | null>(null);
+  const [hwUploading, setHwUploading] = useState(false);
 
   // Test form
   const [tTitle, setTTitle] = useState("");
@@ -74,8 +77,38 @@ export default function TeacherManagePage() {
 
   const activeSubject = catalog.subjects.find((s) => s.id === hwSubj);
 
+  const handleHwFileUpload = async (file?: File | null) => {
+    if (!file) return;
+    setHwUploading(true);
+    setErr(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "homework");
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const d = await safeReadJson(res);
+      if (!res.ok || !d.fileUrl) {
+        setErr(String(d.error || "Failed to upload homework file."));
+      } else {
+        setHwFileUrl(String(d.fileUrl));
+        setHwFileName(file.name);
+      }
+    } catch {
+      setErr("Network error while uploading homework file.");
+    } finally {
+      setHwUploading(false);
+    }
+  };
+
   const createHomework = async (e: React.FormEvent) => {
     e.preventDefault();
+    const descFinal =
+      hwDesc.trim() ||
+      (hwFileUrl ? `Please solve the attached question sheet (${hwFileName || "file"}).` : "");
+    if (descFinal.length < 5) {
+      setErr("Add homework instructions or attach a photo / PDF question sheet.");
+      return;
+    }
     setSaving(true);
     setMsg(null);
     setErr(null);
@@ -85,21 +118,25 @@ export default function TeacherManagePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: hwTitle,
-          description: hwDesc,
+          description: descFinal,
           subjectId: hwSubj,
           chapterId: hwChap || undefined,
           batchId: hwBatch || undefined,
           medium: hwMedium,
           maxMarks: Number(hwMarks),
           dueDate: hwDue,
+          questionPaperUrl: hwFileUrl || undefined,
         }),
       });
-      const d = await res.json();
-      if (!res.ok) setErr(d.error || "Failed to create homework");
+      const d = await safeReadJson(res);
+      if (!res.ok) setErr(String(d.error || "Failed to create homework"));
       else {
-        setMsg(`Homework "${d.homework.title}" created & batch students notified.`);
+        const createdTitle = (d.homework as { title?: string } | undefined)?.title || hwTitle;
+        setMsg(`Homework "${createdTitle}" created & batch students notified.`);
         setHwTitle("");
         setHwDesc("");
+        setHwFileUrl(null);
+        setHwFileName(null);
       }
     } finally {
       setSaving(false);
@@ -225,10 +262,75 @@ export default function TeacherManagePage() {
               </div>
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold">Questions &amp; Instructions</label>
-              <Textarea rows={4} required value={hwDesc} onChange={(e) => setHwDesc(e.target.value)} placeholder="Describe assignment prompts, required diagrams, and submission rules…" />
+              <label className="mb-1.5 block text-xs font-semibold">
+                Questions &amp; Instructions {hwFileUrl ? <span className="font-normal text-[var(--fg-muted)]">(optional — file attached)</span> : null}
+              </label>
+              <Textarea
+                rows={4}
+                required={!hwFileUrl}
+                value={hwDesc}
+                onChange={(e) => setHwDesc(e.target.value)}
+                placeholder="Describe assignment prompts, required diagrams, and submission rules — or just attach a photo / PDF below…"
+              />
             </div>
-            <Button type="submit" loading={saving}>Assign Homework &amp; Notify Batch</Button>
+
+            {/* Attach Photo / Camera / PDF / Word / Any File to Homework */}
+            <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-muted)]/35 p-4">
+              <p className="text-xs font-bold text-[var(--fg)]">
+                Attach Question Paper (Photo, Screenshot, PDF, Word, Excel or Any File)
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                Students in this batch will see your attached photo/PDF directly inside their Homework dashboard.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3.5 text-xs font-semibold text-white hover:bg-[#1E40AF]">
+                  <FileUp className="h-4 w-4" />
+                  {hwUploading ? "Uploading…" : "Choose Photo / PDF / File"}
+                  <input
+                    type="file"
+                    className="hidden"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.doc,.docx,.ppt,.pptx,.xlsx,.xls,.csv,.txt,.rtf,.odt,image/*,application/pdf"
+                    onChange={(e) => {
+                      handleHwFileUpload(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <label className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--surface-muted)]">
+                  <Camera className="h-4 w-4" /> Take Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleHwFileUpload(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+              {hwFileUrl && (
+                <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-white p-2.5 dark:border-emerald-900/50">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-700">
+                    <span className="truncate">Attached: {hwFileName || "Homework file"}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHwFileUrl(null);
+                        setHwFileName(null);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Remove
+                    </button>
+                  </div>
+                  <QuestionAttachment url={hwFileUrl} alt={hwFileName || "Homework attachment"} compact />
+                </div>
+              )}
+            </div>
+
+            <Button type="submit" loading={saving} disabled={hwUploading}>Assign Homework &amp; Notify Batch</Button>
           </form>
         </Card>
       ) : (
