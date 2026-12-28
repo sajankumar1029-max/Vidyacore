@@ -22,12 +22,149 @@ export interface ParsedDraftQuestion {
   solutionText: string;
 }
 
+const PDF_MATH_GLYPH_MAP: Array<[RegExp, string]> = [
+  [/\uFB00/g, "ff"],
+  [/\uFB01/g, "fi"],
+  [/\uFB02/g, "fl"],
+  [/\uFB03/g, "ffi"],
+  [/\uFB04/g, "ffl"],
+  [/\u00A0/g, " "],
+  [/[\u200B-\u200D\uFEFF]/g, ""],
+  [/[\u0000-\u0008\u000B-\u000C\u000E-\u001F\uFFFD]/g, ""],
+  // Common Word/PDF Symbol-font & MT Extra Private Use Area (PUA) math characters
+  [/\uF02B/g, "+"],
+  [/\uF02D/g, "−"],
+  [/\uF0B4/g, "×"],
+  [/\uF0B8/g, "÷"],
+  [/\uF0B1/g, "±"],
+  [/\uF0D7/g, "⋅"],
+  [/\uF0B7/g, "•"],
+  [/\uF0A3/g, "≤"],
+  [/\uF0B3/g, "≥"],
+  [/\uF0B9/g, "≠"],
+  [/\uF0BB/g, "≈"],
+  [/\uF040/g, "≅"],
+  [/\uF0A5/g, "∞"],
+  [/\uF0AE/g, "→"],
+  [/\uF0AC/g, "←"],
+  [/\uF0AD/g, "↑"],
+  [/\uF0AF/g, "↓"],
+  [/\uF0AB/g, "↔"],
+  [/\uF0DE/g, "⇒"],
+  [/\uF0DC/g, "⇔"],
+  [/\uF0DB/g, "⇔"],
+  [/\uF0B0/g, "°"],
+  [/\uF0A2/g, "′"],
+  [/\uF0B2/g, "″"],
+  [/\uF0D6/g, "√"],
+  [/\uF0E5/g, "∑"],
+  [/\uF0F2/g, "∫"],
+  [/\uF0B6/g, "∂"],
+  [/\uF0D1/g, "∇"],
+  [/\uF0D0/g, "∠"],
+  [/\uF05E/g, "⊥"],
+  [/\uF022/g, "∀"],
+  [/\uF024/g, "∃"],
+  [/\uF027/g, "∋"],
+  [/\uF02A/g, "∗"],
+  [/\uF0CE/g, "∈"],
+  [/\uF0CF/g, "∉"],
+  [/\uF0C6/g, "∅"],
+  [/\uF0C8/g, "∪"],
+  [/\uF0C7/g, "∩"],
+  [/\uF0CC/g, "⊂"],
+  [/\uF0CD/g, "⊆"],
+  [/\uF0CB/g, "⊄"],
+  [/\uF0C9/g, "⊃"],
+  [/\uF0CA/g, "⊇"],
+  [/\uF0C4/g, "⊗"],
+  [/\uF0C5/g, "⊕"],
+  [/\uF0D8/g, "¬"],
+  [/\uF0D9/g, "∧"],
+  [/\uF0DA/g, "∨"],
+  // Greek letters (lowercase & uppercase) from Symbol font
+  [/\uF061/g, "α"],
+  [/\uF062/g, "β"],
+  [/\uF067/g, "γ"],
+  [/\uF064/g, "δ"],
+  [/\uF065/g, "ε"],
+  [/\uF07A/g, "ζ"],
+  [/\uF068/g, "η"],
+  [/\uF071/g, "θ"],
+  [/\uF04A/g, "ϑ"],
+  [/\uF06B/g, "κ"],
+  [/\uF06C/g, "λ"],
+  [/\uF06D/g, "μ"],
+  [/\uF06E/g, "ν"],
+  [/\uF070/g, "π"],
+  [/\uF073/g, "σ"],
+  [/\uF074/g, "τ"],
+  [/\uF075/g, "υ"],
+  [/\uF066/g, "φ"],
+  [/\uF06A/g, "ϕ"],
+  [/\uF063/g, "χ"],
+  [/\uF079/g, "ψ"],
+  [/\uF077/g, "ω"],
+  [/\uF044/g, "Δ"],
+  [/\uF047/g, "Γ"],
+  [/\uF04C/g, "Λ"],
+  [/\uF04F/g, "Θ"],
+  [/\uF050/g, "Π"],
+  [/\uF053/g, "Σ"],
+  [/\uF056/g, "ς"],
+  [/\uF046/g, "Φ"],
+  [/\uF058/g, "Ξ"],
+  [/\uF059/g, "Ψ"],
+  [/\uF057/g, "Ω"],
+  // Comparison & delimiters (including multi-line tall Symbol/MT Extra bracket pieces)
+  [/\uF03D/g, "="],
+  [/\uF03C/g, "<"],
+  [/\uF03E/g, ">"],
+  [/\uF028|\uF0E6|\uF0E7|\uF0E8/g, "("],
+  [/\uF029|\uF0F6|\uF0F7|\uF0F8/g, ")"],
+  [/\uF05B|\uF0E9|\uF0EA|\uF0EB/g, "["],
+  [/\uF05D|\uF0F9|\uF0FA|\uF0FB/g, "]"],
+  [/\uF07B|\uF0EC|\uF0ED|\uF0EE/g, "{"],
+  [/\uF07D|\uF0FC|\uF0FD|\uF0FE/g, "}"],
+  [/\uF07C/g, "|"],
+  [/\uF0E1/g, "⟨"],
+  [/\uF0F1/g, "⟩"],
+  // MT Extra vector-arrow glyphs (U+F072 = right arrow over vector) & hat artifacts
+  [/\uF072/g, ""],
+  [/\uF076/g, ""],
+  [/\uF020/g, " "],
+  [/[\u2018\u2019]/g, "'"],
+  [/[\u201C\u201D]/g, '"'],
+];
+
+/**
+ * Cleans PDF/Word extraction artifacts while preserving newlines, Devanagari Hindi,
+ * LaTeX ($...$), and real mathematical Unicode symbols.
+ */
+export function normalizeMathText(input: string): string {
+  let out = String(input || "").replace(/\r\n?/g, "\n");
+  for (const [re, rep] of PDF_MATH_GLYPH_MAP) {
+    out = out.replace(re, rep);
+  }
+  // Clean stray standalone PUA / combining-arrow-only lines dumped by PDF equation editors
+  out = out
+    .split("\n")
+    .map((line) => line.replace(/[ \t]{2,}/g, " ").trim())
+    .filter((line) => !/^[\uF000-\uF8FF\u20D7\u02C6\s]*$/.test(line) || line === "")
+    // Fix spaced parentheses created by MathType glyph positioning: "( )" -> "()"
+    .map((line) => line.replace(/\(\s+\)/g, "()").replace(/\s+([,.;:?])/g, "$1"))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return out;
+}
+
 const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
   {
     subject: "Physics",
     words: [
       "phy", "force", "velocity", "acceleration", "mass", "newton", "momentum", "torque",
-      "inertia", "energy", "voltage", "current", "resistor", "capacitor", "magnetic",
+      "inertia", "energy", "voltage", "current", "resistor", "resistance", "capacitor", "magnetic",
       "electric", "gauss", "ohm", "lens", "mirror", "wave", "photon", "quantum",
       "kinematics", "thermodynamics", "friction", "gravity", "circuit", "ray",
       "भौतिक", "बल", "वेग", "त्वरण", "द्रव्यमान", "जड़त्व", "विद्युत", "धारा", "विभवांतर",
@@ -37,9 +174,9 @@ const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
   {
     subject: "Chemistry",
     words: [
-      "chem", "mole", "molarity", "acid", "base", "ph", "enthalpy", "entropy", "atom",
+      "chem", "mole", "molarity", "molality", "acid", "base", "ph", "enthalpy", "entropy", "atom",
       "orbital", "electron", "bond", "alkene", "alkane", "benzene", "reaction", "ion",
-      "oxid", "reduc", "electrochem", "catalyst", "periodic", "solution", "buffer",
+      "oxid", "reduc", "electrochem", "catalyst", "periodic", "buffer", "nacl", "h2so4",
       "रसायन", "मोल", "अम्ल", "क्षार", "परमाणु", "अभिक्रिया", "ऑक्सीकरण", "अपचयन",
       "विलयन", "आयन", "बंध", "कार्बनिक", "गैस",
     ],
@@ -48,8 +185,8 @@ const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
     subject: "Mathematics",
     words: [
       "math", "integral", "derivative", "matrix", "determinant", "vector", "triangle",
-      "circle", "parabola", "ellipse", "quadratic", "polynomial", "limit", "sin", "cos",
-      "tan", "log", "probability", "permutation", "combination", "sequence", "series",
+      "circle", "parabola", "ellipse", "quadratic", "equation", "polynomial", "limit", "sin", "cos",
+      "tan", "log", "probability", "permutation", "combination", "sequence", "series", "roots",
       "गणित", "समाकलन", "अवकलन", "आव्यूह", "सारणिक", "सदिश", "त्रिभुज", "वृत्त",
       "द्विघात", "समीकरण", "प्रायिकता", "त्रिकोणमिति", "मूल",
     ],
@@ -59,7 +196,7 @@ const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
     words: [
       "bio", "cell", "dna", "rna", "gene", "mitosis", "meiosis", "enzyme", "plant",
       "human", "blood", "heart", "brain", "hormone", "photosynthesis", "respiration",
-      "chromosome", "protein", "virus", "bacteria", "ecology", "evolution", "nephron",
+      "chromosome", "protein", "virus", "bacteria", "ecology", "evolution", "nephron", "mitochondria",
       "जीव", "कोशिका", "रक्त", "हृदय", "पौधे", "प्रकाश संश्लेषण", "श्वसन", "हार्मोन",
       "एंजाइम", "गुणसूत्र", "प्रोटीन",
     ],
@@ -110,64 +247,206 @@ export function detectDifficultyFromText(text: string): ParsedDifficulty {
   const lower = text.toLowerCase();
   if (lower.includes("hard") || lower.includes("advanced") || lower.includes("कठिन") || lower.includes("iit")) return "HARD";
   if (lower.includes("easy") || lower.includes("basic") || lower.includes("आसान") || lower.includes("simple")) return "EASY";
-  if (text.length > 260) return "HARD";
+  if (text.length > 280) return "HARD";
   if (text.length > 0 && text.length < 95) return "EASY";
   return "MEDIUM";
 }
 
+interface MarkerMatch {
+  label: string;
+  start: number;
+  end: number;
+}
+
 /**
- * Parses raw text (from OCR or pasted question) into structured prompt + options + answer.
+ * Finds sequential option markers A->B->C->D (or 1->2->3->4, or Hindi क->ख->ग->घ)
+ * and slices exact text between consecutive markers — NEVER truncating on '(' or math symbols!
+ */
+function findSequentialOptionMarkers(text: string): MarkerMatch[] | null {
+  const schemes: Array<{
+    labels: string[];
+    mapTo: string[];
+    makeRe: (lbl: string) => RegExp;
+  }> = [
+    // Style 1: (A) / [A] / A) / A. / A: (supports multi-line AND inline side-by-side)
+    {
+      labels: ["A", "B", "C", "D"],
+      mapTo: ["A", "B", "C", "D"],
+      makeRe: (lbl) =>
+        new RegExp(`(?:^|[\\n\\s])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*[\\)\\.:])\\s*`, "i"),
+    },
+    // Style 2: (1) / [1] / 1) (common in NTA JEE/NEET PDFs)
+    {
+      labels: ["1", "2", "3", "4"],
+      mapTo: ["A", "B", "C", "D"],
+      makeRe: (lbl) =>
+        new RegExp(`(?:^|[\\n\\s])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*\\))\\s*`),
+    },
+    // Style 3: Hindi Board Papers (क) (ख) (ग) (घ)
+    {
+      labels: ["क", "ख", "ग", "घ"],
+      mapTo: ["A", "B", "C", "D"],
+      makeRe: (lbl) =>
+        new RegExp(`(?:^|[\\n\\s])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*[\\)\\.:])\\s*`),
+    },
+  ];
+
+  for (const scheme of schemes) {
+    const found: MarkerMatch[] = [];
+    let cursor = 0;
+    let ok = true;
+
+    for (let i = 0; i < scheme.labels.length; i++) {
+      const re = scheme.makeRe(scheme.labels[i]);
+      const slice = text.slice(cursor);
+      const match = re.exec(slice);
+      if (!match) {
+        // Allow stopping after A/B/C? Only require all 4 for clean match (avoids false positives in prose)
+        ok = false;
+        break;
+      }
+      const absStart = cursor + match.index;
+      const absEnd = absStart + match[0].length;
+      // Avoid matching a question's own leading "1." as numeric option 1
+      if (scheme.labels[i] === "1" && absStart === 0 && !/^\s*[\(\[]/.test(slice)) {
+        // Try searching again after index 1
+        const nextMatch = re.exec(text.slice(cursor + 2));
+        if (!nextMatch) {
+          ok = false;
+          break;
+        }
+        const nStart = cursor + 2 + nextMatch.index;
+        found.push({ label: scheme.mapTo[i], start: nStart, end: nStart + nextMatch[0].length });
+        cursor = nStart + nextMatch[0].length;
+      } else {
+        found.push({ label: scheme.mapTo[i], start: absStart, end: absEnd });
+        cursor = absEnd;
+      }
+    }
+
+    if (ok && found.length === 4) {
+      // Sanity check: for Style 1 ("A. ..."), verify none of the markers are glued inside a word
+      return found;
+    }
+  }
+
+  return null;
+}
+
+const HINDI_TO_OPT: Record<string, string> = {
+  "क": "A",
+  "ख": "B",
+  "ग": "C",
+  "घ": "D",
+};
+
+function mapOptionToken(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (HINDI_TO_OPT[trimmed]) return HINDI_TO_OPT[trimmed];
+  const up = trimmed.toUpperCase();
+  if (/^[ABCD]$/.test(up)) return up;
+  if (/^[1234]$/.test(up)) return ["A", "B", "C", "D"][Number(up) - 1] || null;
+  return null;
+}
+
+/**
+ * Cleans trailing answer/solution line from a block or last option.
+ */
+function splitAnswerAndSolution(text: string): {
+  body: string;
+  correctLabel: string | null;
+  numericalAnswer: number | null;
+  solutionText: string;
+} {
+  let body = text;
+  let correctLabel: string | null = null;
+  let numericalAnswer: number | null = null;
+  let solutionText = "";
+
+  // Extract solution block first if present
+  const solRe = /(?:^|\n|\s)(?:sol(?:ution)?|explanation|hint|हल|व्याख्या)\s*[:=\-]\s*([\s\S]+)$/i;
+  const solMatch = solRe.exec(body);
+  if (solMatch) {
+    solutionText = solMatch[1].trim();
+    body = body.slice(0, solMatch.index).trim();
+  }
+
+  // Extract answer marker (English A-D, NTA 1-4, Hindi क-घ, or numeric answer)
+  const ansRe = /(?:^|\n|\s)(?:ans(?:wer)?|correct(?:\s+option|\s+answer)?|key|उत्तर)\s*[:=\-]?\s*[\(\[]?\s*([A-Da-d1-4कखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?(?:\s*[\.,;]?\s*)$/i;
+  const ansMatch = ansRe.exec(body);
+  if (ansMatch) {
+    const rawVal = ansMatch[1].trim();
+    const mapped = mapOptionToken(rawVal);
+    if (mapped) {
+      correctLabel = mapped;
+      if (/^[1234]$/.test(rawVal)) numericalAnswer = Number(rawVal);
+    } else if (!Number.isNaN(Number(rawVal))) {
+      numericalAnswer = Number(rawVal);
+    }
+    body = body.slice(0, ansMatch.index).trim();
+  }
+
+  // Also check inline Hindi/English answer inside the text if not at very end
+  if (!correctLabel && numericalAnswer === null) {
+    const inlineAns = /(?:ans(?:wer)?|correct|उत्तर)\s*[:=\-]\s*[\(\[]?\s*([A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/i.exec(body);
+    if (inlineAns) {
+      const v = inlineAns[1].trim();
+      const mapped = mapOptionToken(v);
+      if (mapped) correctLabel = mapped;
+      else if (!Number.isNaN(Number(v))) numericalAnswer = Number(v);
+      body = (body.slice(0, inlineAns.index) + body.slice(inlineAns.index + inlineAns[0].length)).trim();
+    }
+  }
+
+  return { body, correctLabel, numericalAnswer, solutionText };
+}
+
+/**
+ * Parses a single question block into clean prompt + separated options A/B/C/D + answer + solution.
  */
 export function parseRawQuestionText(
   rawText: string,
   fallbackLabel = "Screenshot Question"
 ): ParsedDraftQuestion {
-  const cleaned = rawText.replace(/\r/g, "").trim();
+  const cleaned = normalizeMathText(rawText);
   const medium = detectMediumFromText(cleaned);
   const subjectHint = detectSubjectFromText(cleaned);
   const type = detectTypeFromText(cleaned);
   const difficulty = detectDifficultyFromText(cleaned);
 
-  // Extract optional answer line like "Ans: B" or "Answer: (C)" or "उत्तर: B"
-  let correctLabel = "A";
-  let numericalAnswer: number | null = null;
-  const ansMatch = cleaned.match(/(?:ans(?:wer)?|correct|उत्तर)\s*[:=\-]?\s*\(?([A-Da-d0-9.\-]+)\)?/i);
-  if (ansMatch) {
-    const val = ansMatch[1].toUpperCase();
-    if (/^[ABCD]$/.test(val)) {
-      correctLabel = val;
-    } else if (!Number.isNaN(Number(val))) {
-      numericalAnswer = Number(val);
-    }
-  }
+  const { body: withoutTail, correctLabel: tailAns, numericalAnswer, solutionText } =
+    splitAnswerAndSolution(cleaned);
 
-  // Strip answer line from prompt/options parsing
-  const withoutAns = cleaned.replace(/(?:ans(?:wer)?|correct|उत्तर)\s*[:=\-]?.*$/im, "").trim();
+  const markers = findSequentialOptionMarkers(withoutTail);
 
-  // Extract MCQ options like "(A) text", "A. text", "a) text"
-  const optRegex = /(?:^|\n|\s)\(?([A-Da-d])[\).:]\s+([^\n(]+)/g;
+  let promptText = withoutTail;
   const foundOpts: Record<string, string> = {};
-  let firstOptIndex = -1;
-  let m: RegExpExecArray | null;
-  while ((m = optRegex.exec(withoutAns)) !== null) {
-    const lbl = m[1].toUpperCase();
-    if (!foundOpts[lbl]) {
-      foundOpts[lbl] = m[2].trim();
-      if (firstOptIndex === -1) firstOptIndex = m.index;
+
+  if (markers && markers.length === 4) {
+    promptText = withoutTail.slice(0, markers[0].start).trim();
+    for (let i = 0; i < markers.length; i++) {
+      const start = markers[i].end;
+      const end = i < markers.length - 1 ? markers[i + 1].start : withoutTail.length;
+      foundOpts[markers[i].label] = withoutTail
+        .slice(start, end)
+        .replace(/\s*\n\s*/g, " ")
+        .trim();
     }
   }
 
-  const promptText = (firstOptIndex > 0 ? withoutAns.slice(0, firstOptIndex) : withoutAns)
-    .replace(/^(?:Q(?:uestion)?\s*\.?\s*\d+[\).:\s]*|प्रश्न\s*\d+[\).:\s]*)/i, "")
+  // Strip leading question number marker ("Q1.", "Q. 12)", "Question 3:", "12.", "प्रश्न 4:")
+  promptText = promptText
+    .replace(/^(?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]\s*|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-]\s*|\d{1,3}\s*[\).]\s+)/i, "")
     .trim();
 
   const isNumeric = type === "INTEGER" || type === "NUMERICAL";
+  const chosenLabel = tailAns || "A";
   const options = isNumeric
     ? []
     : ["A", "B", "C", "D"].map((label) => ({
         label,
         text: foundOpts[label] || (medium === "HINDI" ? `विकल्प ${label}` : `Option ${label}`),
-        isCorrect: label === correctLabel,
+        isCorrect: label === chosenLabel,
       }));
 
   return {
@@ -177,9 +456,41 @@ export function parseRawQuestionText(
     subjectHint,
     medium,
     options,
-    numericalAnswer,
-    solutionText: "",
+    numericalAnswer: isNumeric ? numericalAnswer : null,
+    solutionText,
   };
+}
+
+/**
+ * Extracts trailing Answer Key maps like:
+ *   "Answer Key: 1. (B)  2. (C)  3. (A)"  or  "1-B, 2-D, 3-A"  or  "उत्तरमाला: 1. (क) 2. (ख)"
+ */
+function extractAnswerKeySection(rawText: string): {
+  bodyText: string;
+  answerMap: Record<number, string>;
+} {
+  const answerMap: Record<number, string> = {};
+  const keyHeaderRe = /\n\s*(?:answer\s*key|answers|उत्तर\s*माला|उत्तरमाला)\s*[:\-]?\s*\n?([\s\S]{5,})$/i;
+  const m = keyHeaderRe.exec(rawText);
+  if (!m) return { bodyText: rawText, answerMap };
+
+  const keyBlock = m[1];
+  const pairRe = /(\d{1,3})\s*[\.\-\):]\s*[\(\[]?\s*([A-Da-d1-4कखगघ])\s*[\)\]]?/g;
+  let pm: RegExpExecArray | null;
+  let count = 0;
+  while ((pm = pairRe.exec(keyBlock)) !== null) {
+    const qNum = Number(pm[1]);
+    const mapped = mapOptionToken(pm[2]);
+    if (mapped) {
+      answerMap[qNum] = mapped;
+      count++;
+    }
+  }
+
+  if (count >= 2) {
+    return { bodyText: rawText.slice(0, m.index).trim(), answerMap };
+  }
+  return { bodyText: rawText, answerMap };
 }
 
 const SUBJECT_ORDER: Record<string, number> = {
@@ -207,12 +518,6 @@ const DIFF_ORDER: Record<string, number> = {
   HARD: 2,
 };
 
-/**
- * Automatically arranges questions in authentic competitive exam order:
- * 1) Subject (Physics -> Chemistry -> Mathematics -> Biology)
- * 2) Question Type (Single MCQ -> Multiple MCQ -> Assertion-Reason -> Match -> Paragraph -> Integer -> Numerical)
- * 3) Difficulty (Easy -> Medium -> Hard)
- */
 export function sortQuestionsForExam<
   T extends {
     subjectName?: string | null;
@@ -246,23 +551,35 @@ export function sortQuestionsForExam<
 
 /**
  * Splits multi-question text extracted from PDF, Word (.docx), or TXT files
- * into individual structured questions supporting both English and Hindi numbering
- * (e.g., "Q1.", "Q.2)", "1.", "Question 3:", "प्रश्न 1:").
+ * into individual structured questions supporting English, Hindi, inline PDF layout,
+ * parenthesized math options, (1)-(4) NTA options, (क)-(घ) Hindi options, and Answer Keys.
  */
 export function splitBulkQuestionText(
   rawText: string,
   fileName?: string
 ): ParsedDraftQuestion[] {
-  const normalized = rawText.replace(/\r/g, "").replace(/\u00A0/g, " ").trim();
+  let normalized = normalizeMathText(rawText)
+    // Strip common PDF page headers/footers like "Page 1 of 4"
+    .replace(/^\s*page\s+\d+\s*(?:of\s*\d+)?\s*$/gim, "")
+    .trim();
   if (!normalized) return [];
 
-  // Split right before lines starting with a question marker
+  // Pull off any Answer Key table at the end
+  const { bodyText, answerMap } = extractAnswerKeySection(normalized);
+  normalized = bodyText;
+
+  // Insert newline before inline Q2. / Q.3 / Question 4: markers if PDF flattened lines
+  normalized = normalized.replace(
+    /([^\n])\s+((?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-])\s+)/gi,
+    "$1\n$2"
+  );
+
+  // Split right before lines starting with a question number (excluding parenthesized options like "(1)")
   const chunks = normalized
-    .split(/\n(?=\s*(?:Q(?:uestion)?\s*\.?\s*\d+[\).:\s]+|प्रश्न\s*\.?\s*\d+[\).:\s]+|\d{1,3}[\).]\s+[^\s]))/gi)
+    .split(/\n(?=\s*(?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-]|\d{1,3}\s*\.(?!\d))\s*)/gi)
     .map((c) => c.trim())
     .filter((c) => c.length >= 8);
 
-  // If no numbered markers found, fall back to double-newline paragraph blocks
   const blocks =
     chunks.length >= 2
       ? chunks
@@ -271,24 +588,32 @@ export function splitBulkQuestionText(
           .map((c) => c.trim())
           .filter((c) => c.length >= 12);
 
-  // If a single block holds one question, parse it directly
   const finalBlocks = blocks.length > 0 ? blocks : [normalized];
 
-  // Skip short header/title-only blocks like "Physics Mock Test 2027"
+  // Filter out pure section headers like "SECTION A - PHYSICS"
   const meaningful = finalBlocks.filter((b) => {
-    const hasOpt = /(?:^|\n|\s)\(?[A-Da-d][\).:]\s+/.test(b);
+    const hasMarkers = Boolean(findSequentialOptionMarkers(b));
     const hasQMark = b.includes("?");
-    const hasPrompt = b.length >= 25;
-    return hasOpt || hasQMark || hasPrompt;
+    const isShortHeader = b.length < 40 && /^(section|part|खंड|भाग)\b/i.test(b);
+    return !isShortHeader && (hasMarkers || hasQMark || b.length >= 28);
   });
 
-  const targetBlocks = (meaningful.length > 0 ? meaningful : [normalized]).slice(0, 50);
+  const targetBlocks = (meaningful.length > 0 ? meaningful : [normalized]).slice(0, 60);
 
   return targetBlocks.map((block, idx) => {
+    const qNumMatch = block.match(/^(?:Q(?:uestion)?\s*\.?\s*(\d{1,3})|प्रश्न\s*\.?\s*(\d{1,3})|(\d{1,3})\s*\.)/i);
+    const qNum = Number(qNumMatch?.[1] || qNumMatch?.[2] || qNumMatch?.[3] || idx + 1);
     const parsed = parseRawQuestionText(block, `Question ${idx + 1}`);
+
+    // Apply trailing Answer Key table if found for this question number
+    const keyAns = answerMap[qNum];
+    if (keyAns && parsed.options.length > 0) {
+      parsed.options = parsed.options.map((o) => ({ ...o, isCorrect: o.label === keyAns }));
+    }
+
     return {
       ...parsed,
-      fileName: fileName ? `${fileName}#Q${idx + 1}` : `Q${idx + 1}`,
+      fileName: fileName ? `${fileName}#Q${qNum}` : `Q${qNum}`,
     };
   });
 }
@@ -313,10 +638,15 @@ export function parseSpreadsheetRows(
       return "";
     };
 
-    const prompt = get("prompt", "question", "text", "q", "प्रश्न");
+    const prompt = normalizeMathText(get("prompt", "question", "text", "q", "प्रश्न"));
     if (!prompt) continue;
 
-    const medium = detectMediumFromText(prompt + " " + get("optionA", "a"));
+    const optA = normalizeMathText(get("optionA", "option_a", "a"));
+    const optB = normalizeMathText(get("optionB", "option_b", "b"));
+    const optC = normalizeMathText(get("optionC", "option_c", "c"));
+    const optD = normalizeMathText(get("optionD", "option_d", "d"));
+
+    const medium = detectMediumFromText(prompt + " " + optA);
     const subjectHint = get("subject", "विषय") || detectSubjectFromText(prompt);
     const rawType = get("type", "qtype").toUpperCase();
     const type: ParsedQuestionType = (
@@ -333,11 +663,6 @@ export function parseSpreadsheetRows(
     const ans = get("correct", "answer", "ans", "उत्तर").toUpperCase();
     const isNumeric = type === "INTEGER" || type === "NUMERICAL";
     const numericalAnswer = isNumeric && !Number.isNaN(Number(ans)) && ans !== "" ? Number(ans) : null;
-
-    const optA = get("optionA", "option_a", "a");
-    const optB = get("optionB", "option_b", "b");
-    const optC = get("optionC", "option_c", "c");
-    const optD = get("optionD", "option_d", "d");
 
     const options = isNumeric
       ? []
@@ -359,10 +684,9 @@ export function parseSpreadsheetRows(
       medium,
       options,
       numericalAnswer,
-      solutionText: get("solution", "explanation", "हल"),
+      solutionText: normalizeMathText(get("solution", "explanation", "हल")),
       fileName: fileName ? `${fileName}#R${i + 1}` : `R${i + 1}`,
     });
   }
   return out;
 }
-

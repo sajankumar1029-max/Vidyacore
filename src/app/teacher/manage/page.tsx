@@ -7,8 +7,10 @@ import { AppShell } from "@/components/AppShell";
 import {
   ScreenshotDraftItem,
   ScreenshotQuestionUploader,
+  safeReadJson,
 } from "@/components/ScreenshotQuestionUploader";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
+import { MathText } from "@/components/MathText";
 import { Badge, Button, Card, Input, PageHeader, Select, Textarea } from "@/components/ui";
 
 interface Catalog {
@@ -315,41 +317,71 @@ export default function TeacherManagePage() {
                 defaultMedium={tMedium}
                 examTrack={tTrack}
                 saveLabel="Save Files & Auto-Add to Test"
-                onSave={async (items: ScreenshotDraftItem[]) => {
+                onSave={async (items: ScreenshotDraftItem[], onProgress) => {
+                  const CHUNK = 5;
                   const newIds: string[] = [];
-                  for (const item of items) {
-                    const subj = catalog.subjects.find((s) => s.id === item.subjectId) || catalog.subjects[0];
-                    const chapId = item.chapterId || subj?.chapters[0]?.id;
-                    if (!subj || !chapId) continue;
-                    const res = await fetch("/api/questions", {
+                  let totalSaved = 0;
+                  let totalReused = 0;
+                  const errs: string[] = [];
+
+                  for (let start = 0; start < items.length; start += CHUNK) {
+                    const chunk = items.slice(start, start + CHUNK).map((item) => {
+                      const subj =
+                        catalog.subjects.find((s) => s.id === item.subjectId) ||
+                        catalog.subjects[0];
+                      const chapId = item.chapterId || subj?.chapters[0]?.id || "";
+                      return {
+                        ...item,
+                        subjectId: subj?.id || item.subjectId,
+                        chapterId: chapId,
+                        medium: item.medium || tMedium,
+                        positiveMarks: Number(tPos),
+                        negativeMarks: Number(tNeg),
+                      };
+                    });
+
+                    onProgress?.(start, items.length);
+                    const res = await fetch("/api/questions/bulk-save", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
-                        subjectId: subj.id,
-                        chapterId: chapId,
+                        questions: chunk,
                         examTrack: tTrack,
-                        medium: item.medium || tMedium,
-                        type: item.type,
-                        difficulty: item.difficulty,
-                        prompt: item.prompt,
-                        imageUrl: item.imageUrl || undefined,
-                        options: item.options,
-                        numericalAnswer: item.numericalAnswer,
+                        defaultMedium: tMedium,
                         positiveMarks: Number(tPos),
                         negativeMarks: Number(tNeg),
                       }),
                     });
-                    if (res.ok) {
-                      const created = await res.json();
-                      if (created.question?.id) newIds.push(created.question.id);
+                    const data = await safeReadJson(res);
+                    if (!res.ok) {
+                      throw new Error(
+                        String(
+                          data.error ||
+                            `Failed saving batch ${start + 1}–${start + chunk.length} (${newIds.length} saved so far).`
+                        )
+                      );
                     }
+                    if (Array.isArray(data.ids)) {
+                      newIds.push(...data.ids.map(String));
+                    }
+                    totalSaved += Number(data.saved || 0);
+                    totalReused += Number(data.reused || 0);
+                    if (Array.isArray(data.errors) && data.errors.length > 0) {
+                      errs.push(...data.errors.map(String));
+                    }
+                    onProgress?.(Math.min(start + CHUNK, items.length), items.length);
                   }
-                  if (newIds.length > 0) {
-                    const qRes = await fetch("/api/questions").then((r) => r.json());
-                    setQuestions(qRes.questions || []);
-                    setSelectedQs((prev) => Array.from(new Set([...prev, ...newIds])));
-                    setMsg(`Saved & auto-arranged ${newIds.length} question(s) into this test!`);
+
+                  if (newIds.length === 0) {
+                    throw new Error(errs[0] || "Could not save any uploaded questions.");
                   }
+
+                  const qRes = await safeReadJson(await fetch("/api/questions"));
+                  setQuestions((qRes.questions as QLite[]) || []);
+                  setSelectedQs((prev) => Array.from(new Set([...prev, ...newIds])));
+                  setMsg(
+                    `Saved ${totalSaved} new${totalReused ? ` (${totalReused} reused)` : ""} question(s) and added to this test!${errs.length ? ` (${errs.length} failed: ${errs[0]})` : ""}`
+                  );
                 }}
               />
             </div>
@@ -376,7 +408,7 @@ export default function TeacherManagePage() {
                           <Badge variant={q.difficulty === "HARD" ? "crimson" : "emerald"}>{q.difficulty}</Badge>
                           {q.imageUrl && <Badge variant="amber">Attachment</Badge>}
                         </div>
-                        <p className="line-clamp-2 text-[var(--fg)]">{q.prompt}</p>
+                        <p className="line-clamp-2 text-[var(--fg)]"><MathText text={q.prompt} /></p>
                         {q.imageUrl && (
                           <div className="mt-1.5 max-w-xs">
                             <QuestionAttachment url={q.imageUrl} alt="Question preview" compact />

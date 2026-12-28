@@ -16,6 +16,7 @@ import { Trophy, CheckCircle2, XCircle, MinusCircle, Download, Clock } from "luc
 import { AppShell } from "@/components/AppShell";
 import { useLang } from "@/components/LanguageContext";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
+import { MathText } from "@/components/MathText";
 import { Badge, Button, Card, EmptyState, LoadingState, PageHeader, StatCard } from "@/components/ui";
 import { formatDuration, formatPercent } from "@/lib/utils";
 
@@ -208,7 +209,7 @@ function ResultsInner() {
                   </div>
                   <span className="text-[11px] font-mono text-[var(--fg-muted)]">{a?.timeSpentSec ?? 0}s</span>
                 </div>
-                <p className="mt-2 whitespace-pre-line text-sm font-medium text-[var(--fg)]">{q.prompt}</p>
+                <p className="mt-2 whitespace-pre-line text-sm font-medium text-[var(--fg)]"><MathText text={q.prompt} /></p>
                 {q.imageUrl && (
                   <div className="mt-2">
                     <QuestionAttachment url={q.imageUrl} alt="Question attachment" />
@@ -233,7 +234,7 @@ function ResultsInner() {
                               : "border-[var(--border)]"
                           }`}
                         >
-                          <span className="font-mono font-bold">{o.label}.</span> {o.text}
+                          <span className="font-mono font-bold">{o.label}.</span> <MathText text={o.text} />
                         </div>
                       );
                     })}
@@ -242,7 +243,7 @@ function ResultsInner() {
                 {q.solution && (
                   <div className="mt-3 rounded-lg bg-[var(--surface-muted)]/60 p-3 text-xs leading-relaxed text-[var(--fg)]">
                     <span className="font-bold text-[#1E3A8A] dark:text-blue-300">{t("Solution", "हल")}: </span>
-                    {q.solution.solutionText}
+                    <MathText text={q.solution.solutionText} />
                   </div>
                 )}
               </div>

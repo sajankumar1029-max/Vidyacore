@@ -7,12 +7,15 @@ import { prisma } from "@/lib/prisma";
 import { saveUploadedFile } from "@/lib/storage";
 import {
   detectSubjectFromText,
+  normalizeMathText,
   parseRawQuestionText,
   parseSpreadsheetRows,
   ParsedDraftQuestion,
   sortQuestionsForExam,
   splitBulkQuestionText,
 } from "@/lib/question-parser";
+
+export const maxDuration = 60;
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
 const SHEET_EXTS = new Set([".xlsx", ".xls", ".csv"]);
@@ -33,9 +36,11 @@ async function extractWithGeminiMultimodal(
       `You are an expert OCR and exam question parser for Indian coaching institutes (${examTrack}).`,
       `Carefully extract ALL questions visible in this ${isPdf ? "PDF question paper" : "question photo/screenshot"}.`,
       `Preserve Hindi (Devanagari) or English text verbatim as shown.`,
+      `Format ALL mathematical expressions, fractions, vectors, matrices, integrals, roots, superscripts, subscripts, Greek letters, and chemical formulas in clean inline LaTeX wrapped in single dollar signs (e.g. $\\vec{a} \\times \\vec{c}$, $\\frac{1}{2}mv^2$, $10^{-34}$, $\\int_0^\\pi \\sin\\theta\\,d\\theta$).`,
+      `Separate options A/B/C/D (including (1)-(4) or (क)-(घ)) cleanly from the question prompt so options NEVER leak into the prompt or into each other.`,
       `Return a STRICT JSON ARRAY only (no markdown fences). Each item must have:`,
       `{`,
-      `  "prompt": "full question text without options",`,
+      `  "prompt": "full question text without options, with LaTeX math in $...$",`,
       `  "type": "SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "INTEGER" | "NUMERICAL" | "ASSERTION_REASON" | "MATCH_FOLLOWING" | "PARAGRAPH",`,
       `  "difficulty": "EASY" | "MEDIUM" | "HARD",`,
       `  "subjectHint": "Physics" | "Chemistry" | "Mathematics" | "Biology" | "General",`,
@@ -83,15 +88,22 @@ async function extractWithGeminiMultimodal(
     return arr
       .filter((x) => x && typeof x.prompt === "string")
       .map((x) => ({
-        prompt: String(x.prompt),
+        prompt: normalizeMathText(String(x.prompt)),
         type: x.type || "SINGLE_CHOICE",
         difficulty: x.difficulty || "MEDIUM",
         subjectHint: x.subjectHint || "General",
         medium: x.medium === "HINDI" ? "HINDI" : "ENGLISH",
-        options: Array.isArray(x.options) ? x.options : [],
+        options: Array.isArray(x.options)
+          ? x.options.map((o: { label?: string; text?: string; isCorrect?: boolean }, idx: number) => ({
+              label: String(o?.label || ["A", "B", "C", "D"][idx] || idx + 1),
+              text: normalizeMathText(String(o?.text || "")),
+              isCorrect: Boolean(o?.isCorrect),
+            }))
+          : [],
         numericalAnswer:
           typeof x.numericalAnswer === "number" ? x.numericalAnswer : null,
-        solutionText: typeof x.solutionText === "string" ? x.solutionText : "",
+        solutionText:
+          typeof x.solutionText === "string" ? normalizeMathText(x.solutionText) : "",
       }));
   } catch (err) {
     console.warn("Gemini multimodal extraction skipped:", err);

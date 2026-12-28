@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card, Input, LoadingState } from "@/components/ui";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
+import { MathText } from "@/components/MathText";
 import { localizeDifficulty, localizeQuestionType, localizeTrack } from "@/lib/i18n";
 import { formatDuration } from "@/lib/utils";
 
@@ -423,7 +424,7 @@ export default function CBTExamPage() {
             )}
 
             <p className="whitespace-pre-line text-base font-medium leading-relaxed text-[var(--fg)]">
-              {curQ.prompt}
+              <MathText text={curQ.prompt} />
             </p>
 
             {curQ.imageUrl && (
@@ -491,7 +492,7 @@ export default function CBTExamPage() {
                         >
                           {opt.label}
                         </span>
-                        <span>{opt.text}</span>
+                        <MathText text={opt.text} />
                         {selected && <CheckCircle2 className="ml-auto h-4 w-4 shrink-0" />}
                       </button>
                     );

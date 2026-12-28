@@ -22,8 +22,10 @@ import { useLang } from "@/components/LanguageContext";
 import {
   ScreenshotDraftItem,
   ScreenshotQuestionUploader,
+  safeReadJson,
 } from "@/components/ScreenshotQuestionUploader";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
+import { MathText } from "@/components/MathText";
 import {
   Badge,
   Button,
@@ -774,7 +776,7 @@ function CombinedTestsInner() {
                                   {tq.question.imageUrl && <Badge variant="cobalt">{t("Photo", "फ़ोटो")}</Badge>}
                                   <span className="text-[10px] text-[var(--fg-muted)]">{tq.question.chapter.name}</span>
                                 </div>
-                                <p className="mt-1 text-xs text-[var(--fg)]">{tq.question.prompt}</p>
+                                <p className="mt-1 text-xs text-[var(--fg)]"><MathText text={tq.question.prompt} /></p>
                                 {tq.question.imageUrl && (
                                   <div className="mt-2 max-w-sm">
                                     <QuestionAttachment url={tq.question.imageUrl} alt={`Q${qIdx + 1}`} compact />
@@ -832,21 +834,43 @@ function CombinedTestsInner() {
                 defaultMedium={activeTest.medium}
                 examTrack={activeTest.examTrack}
                 onCancel={() => setModalSec(null)}
-                onSave={async (items: ScreenshotDraftItem[]) => {
-                  const res = await fetch(
-                    `/api/tests/${activeTest.id}/sections/${modalSec.sec.id}/questions`,
-                    {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ questions: items }),
+                onSave={async (items: ScreenshotDraftItem[], onProgress) => {
+                  const CHUNK = 5;
+                  let totalAdded = 0;
+                  const errs: string[] = [];
+                  for (let start = 0; start < items.length; start += CHUNK) {
+                    const chunk = items.slice(start, start + CHUNK);
+                    onProgress?.(start, items.length);
+                    const res = await fetch(
+                      `/api/tests/${activeTest.id}/sections/${modalSec.sec.id}/questions`,
+                      {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ questions: chunk }),
+                      }
+                    );
+                    const d = await safeReadJson(res);
+                    if (!res.ok) {
+                      throw new Error(
+                        String(
+                          d.error ||
+                            `Failed while saving questions ${start + 1}–${start + chunk.length} (${totalAdded} saved so far).`
+                        )
+                      );
                     }
-                  );
-                  const d = await res.json();
-                  if (!res.ok) throw new Error(d.error || "Failed to save screenshot questions.");
+                    totalAdded += Number(d.added || 0);
+                    if (Array.isArray(d.errors) && d.errors.length > 0) {
+                      errs.push(...d.errors.map(String));
+                    }
+                    onProgress?.(Math.min(start + CHUNK, items.length), items.length);
+                  }
+                  if (totalAdded === 0) {
+                    throw new Error(errs[0] || "Could not save any questions into this section.");
+                  }
                   setMsg(
                     t(
-                      `Saved & auto-arranged ${d.added} screenshot question(s) into "${modalSec.sec.name}".`,
-                      `"${modalSec.sec.name}" में ${d.added} फ़ोटो प्रश्न स्वतः व्यवस्थित कर जोड़े गए।`
+                      `Saved & auto-arranged ${totalAdded} question(s) into "${modalSec.sec.name}".${errs.length ? ` (${errs.length} skipped)` : ""}`,
+                      `"${modalSec.sec.name}" में ${totalAdded} प्रश्न स्वतः व्यवस्थित कर जोड़े गए।${errs.length ? ` (${errs.length} छोड़े गए)` : ""}`
                     )
                   );
                   setModalSec(null);
@@ -886,7 +910,7 @@ function CombinedTestsInner() {
                               <Badge variant="neutral">{localizeDifficulty(q.difficulty, lang)}</Badge>
                               {already && <Badge variant="emerald">{t("Already added", "जोड़ा गया")}</Badge>}
                             </div>
-                            <p className="mt-1 text-[var(--fg)]">{q.prompt}</p>
+                            <p className="mt-1 text-[var(--fg)]"><MathText text={q.prompt} /></p>
                           </div>
                         </label>
                       );

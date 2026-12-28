@@ -15,6 +15,7 @@ import {
 import { Badge, Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
 import { QuestionAttachment } from "./QuestionAttachment";
+import { MathText } from "./MathText";
 import { sortQuestionsForExam } from "@/lib/question-parser";
 
 export interface ScreenshotDraftItem {
@@ -42,6 +43,49 @@ interface SubjectOpt {
 const ACCEPT_ALL_FILES =
   ".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.docx,.doc,.xlsx,.xls,.csv,.txt,.md,.json,.rtf,.odt,.ppt,.pptx,image/*,application/pdf";
 
+const MATH_TOOLBAR: Array<{ label: string; insert: string; title: string }> = [
+  { label: "√", insert: "√", title: "Square root" },
+  { label: "∫", insert: "∫", title: "Integral" },
+  { label: "∑", insert: "∑", title: "Summation" },
+  { label: "π", insert: "π", title: "Pi" },
+  { label: "θ", insert: "θ", title: "Theta" },
+  { label: "α", insert: "α", title: "Alpha" },
+  { label: "β", insert: "β", title: "Beta" },
+  { label: "Δ", insert: "Δ", title: "Delta" },
+  { label: "Ω", insert: "Ω", title: "Ohm / Omega" },
+  { label: "±", insert: "±", title: "Plus-minus" },
+  { label: "×", insert: "×", title: "Multiply" },
+  { label: "⋅", insert: "⋅", title: "Dot product" },
+  { label: "÷", insert: "÷", title: "Divide" },
+  { label: "≤", insert: "≤", title: "Less or equal" },
+  { label: "≥", insert: "≥", title: "Greater or equal" },
+  { label: "≠", insert: "≠", title: "Not equal" },
+  { label: "°", insert: "°", title: "Degree" },
+  { label: "²", insert: "²", title: "Squared" },
+  { label: "³", insert: "³", title: "Cubed" },
+  { label: "→", insert: "→", title: "Arrow" },
+  { label: "∞", insert: "∞", title: "Infinity" },
+  { label: "½", insert: "½", title: "One half" },
+  { label: "a/b", insert: "$\\frac{a}{b}$", title: "LaTeX Fraction" },
+  { label: "x²", insert: "$x^{2}$", title: "LaTeX Power" },
+  { label: "√x", insert: "$\\sqrt{x}$", title: "LaTeX Root" },
+  { label: "a⃗", insert: "$\\vec{a}$", title: "LaTeX Vector" },
+];
+
+export async function safeReadJson(res: Response): Promise<Record<string, unknown>> {
+  const raw = await res.text();
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {
+      error:
+        res.status === 504
+          ? "Server timed out while saving. Try saving in smaller batches (automatic retry enabled)."
+          : `Unexpected server response (${res.status}).`,
+    };
+  }
+}
+
 export function ScreenshotQuestionUploader({
   subjects,
   defaultSubjectId,
@@ -56,7 +100,10 @@ export function ScreenshotQuestionUploader({
   defaultMedium?: string;
   examTrack?: string;
   saveLabel?: string;
-  onSave: (items: ScreenshotDraftItem[]) => Promise<void>;
+  onSave: (
+    items: ScreenshotDraftItem[],
+    onProgress?: (done: number, total: number) => void
+  ) => Promise<void>;
   onCancel?: () => void;
 }) {
   const { t } = useLang();
@@ -64,12 +111,42 @@ export function ScreenshotQuestionUploader({
   const [drafts, setDrafts] = useState<ScreenshotDraftItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveProgress, setSaveProgress] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [ocrHint, setOcrHint] = useState<string | null>(null);
+  const [activeField, setActiveField] = useState<{ idx: number; kind: "prompt" | "option"; label?: string } | null>(null);
 
   const resolvedDefaultMedium =
     String(defaultMedium || "ENGLISH").toUpperCase() === "HINDI" ? "HINDI" : "ENGLISH";
+
+  const insertMathSymbol = (sym: string) => {
+    if (!activeField || !drafts[activeField.idx]) {
+      setInfo(
+        t(
+          "Click inside a question or option box first, then tap any math symbol.",
+          "पहले किसी प्रश्न या विकल्प बॉक्स में क्लिक करें, फिर गणित चिन्ह चुनें।"
+        )
+      );
+      return;
+    }
+    const { idx, kind, label } = activeField;
+    setDrafts((prev) =>
+      prev.map((d, i) => {
+        if (i !== idx) return d;
+        if (kind === "prompt") {
+          return { ...d, prompt: d.prompt + sym };
+        }
+        return {
+          ...d,
+          options: d.options.map((o) =>
+            o.label === label ? { ...o, text: o.text + sym } : o
+          ),
+        };
+      })
+    );
+  };
 
   const uploadFiles = async (fileList: File[]) => {
     if (fileList.length === 0) {
@@ -79,6 +156,7 @@ export function ScreenshotQuestionUploader({
     setUploading(true);
     setError(null);
     setInfo(null);
+    setOcrHint(null);
     try {
       const fd = new FormData();
       for (const f of fileList) fd.append("files", f);
@@ -90,20 +168,35 @@ export function ScreenshotQuestionUploader({
         method: "POST",
         body: fd,
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) {
-        setError(data.error || t("File upload failed.", "फ़ाइल अपलोड विफल रहा।"));
+        setError(
+          String(data.error || t("File upload failed.", "फ़ाइल अपलोड विफल रहा।"))
+        );
         return;
       }
-      const incoming: ScreenshotDraftItem[] = data.drafts || [];
+      const incoming = (data.drafts as ScreenshotDraftItem[]) || [];
       setDrafts((prev) => sortQuestionsForExam([...prev, ...incoming]));
       setInfo(
-        data.message ||
-          t(
-            `Extracted & auto-arranged ${incoming.length} question(s).`,
-            `${incoming.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
-          )
+        String(
+          data.message ||
+            t(
+              `Extracted & auto-arranged ${incoming.length} question(s).`,
+              `${incoming.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
+            )
+        )
       );
+      const hasPdfWithoutAi =
+        data.ocrEnabled === false &&
+        incoming.some((x) => x.ocrEngine === "PDF_TEXT_PARSER" || x.ocrEngine === "PDF_ATTACHED");
+      if (hasPdfWithoutAi) {
+        setOcrHint(
+          t(
+            "Tip: PDF formulas were cleaned automatically. Use the Math / LaTeX toolbar below to tweak fractions, vectors, or roots with live preview.",
+            "सुझाव: PDF के गणित चिन्ह स्वतः साफ कर दिए गए हैं। भिन्न या सूत्र सुधारने के लिए नीचे दिए गए गणित / LaTeX टूलबार का उपयोग करें।"
+          )
+        );
+      }
     } catch {
       setError(t("Network error while processing file(s).", "फ़ाइल प्रोसेस करते समय नेटवर्क त्रुटि।"));
     } finally {
@@ -192,11 +285,24 @@ export function ScreenshotQuestionUploader({
     if (drafts.length === 0) return;
     setSaving(true);
     setError(null);
+    setSaveProgress(
+      t(`Saving 0 of ${drafts.length}…`, `${drafts.length} में से 0 सहेजे जा रहे हैं…`)
+    );
     try {
-      await onSave(drafts);
+      await onSave(drafts, (done, total) => {
+        setSaveProgress(
+          t(`Saving ${done} of ${total}…`, `${total} में से ${done} सहेजे जा रहे हैं…`)
+        );
+      });
       setDrafts([]);
+      setSaveProgress(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save uploaded questions.");
+      setError(
+        e instanceof Error
+          ? e.message
+          : t("Failed to save uploaded questions.", "अपलोड किए गए प्रश्न सहेजने में विफल।")
+      );
+      setSaveProgress(null);
     } finally {
       setSaving(false);
     }
@@ -280,6 +386,11 @@ export function ScreenshotQuestionUploader({
           <CheckCircle2 className="h-4 w-4 shrink-0" /> {info}
         </div>
       )}
+      {ocrHint && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-[11px] font-medium text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+          {ocrHint}
+        </div>
+      )}
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
           {error}
@@ -301,10 +412,40 @@ export function ScreenshotQuestionUploader({
             </Button>
           </div>
 
+          {/* 1-click Math Symbol & LaTeX Toolbar */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/50 p-2">
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                {t("Math / LaTeX Toolbar", "गणित / LaTeX टूलबार")}
+              </span>
+              <span className="text-[10px] text-[var(--fg-muted)]">
+                {activeField
+                  ? `→ Q${activeField.idx + 1} ${activeField.kind === "prompt" ? "prompt" : `opt ${activeField.label}`}`
+                  : t("Tap a field, then tap a symbol", "पहले बॉक्स चुनें, फिर चिन्ह दबाएं")}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {MATH_TOOLBAR.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  title={chip.title}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertMathSymbol(chip.insert)}
+                  className="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--fg)] transition-colors hover:border-[#1E3A8A] hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
             {drafts.map((d, idx) => {
               const isNumeric = d.type === "INTEGER" || d.type === "NUMERICAL";
               const subjObj = subjects.find((s) => s.id === d.subjectId);
+              const showPromptPreview =
+                d.prompt.includes("$") || d.prompt.includes("\\(") || d.prompt.includes("\\[");
               return (
                 <div
                   key={`${d.fileName || "q"}-${idx}`}
@@ -413,10 +554,19 @@ export function ScreenshotQuestionUploader({
                       <Textarea
                         rows={2}
                         value={d.prompt}
+                        onFocus={() => setActiveField({ idx, kind: "prompt" })}
                         onChange={(e) => updateDraft(idx, { prompt: e.target.value })}
                         placeholder={t("Question text (extracted automatically or edit)…", "प्रश्न पाठ (स्वतः निकाला गया या संपादित करें)…")}
                         className="text-xs"
                       />
+                      {showPromptPreview && (
+                        <div className="rounded-lg border border-blue-100 bg-blue-50/40 px-2.5 py-1.5 text-xs text-[var(--fg)] dark:border-blue-900/50 dark:bg-blue-950/20">
+                          <span className="mr-1.5 text-[10px] font-bold uppercase text-blue-700 dark:text-blue-300">
+                            Preview:
+                          </span>
+                          <MathText text={d.prompt} />
+                        </div>
+                      )}
 
                       {isNumeric ? (
                         <div className="flex items-center gap-2">
@@ -440,24 +590,32 @@ export function ScreenshotQuestionUploader({
                         <div className="space-y-1.5">
                           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                             {d.options.map((o) => (
-                              <div key={o.label} className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setCorrectOpt(idx, o.label)}
-                                  className={`h-7 w-7 shrink-0 cursor-pointer rounded-lg border font-mono text-xs font-bold transition-colors ${
-                                    o.isCorrect
-                                      ? "border-emerald-600 bg-emerald-600 text-white"
-                                      : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                                  }`}
-                                  title="Mark as correct option"
-                                >
-                                  {o.label}
-                                </button>
-                                <Input
-                                  value={o.text}
-                                  onChange={(e) => updateOptionText(idx, o.label, e.target.value)}
-                                  className="h-7 text-[11px]"
-                                />
+                              <div key={o.label} className="space-y-1">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCorrectOpt(idx, o.label)}
+                                    className={`h-7 w-7 shrink-0 cursor-pointer rounded-lg border font-mono text-xs font-bold transition-colors ${
+                                      o.isCorrect
+                                        ? "border-emerald-600 bg-emerald-600 text-white"
+                                        : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                                    }`}
+                                    title="Mark as correct option"
+                                  >
+                                    {o.label}
+                                  </button>
+                                  <Input
+                                    value={o.text}
+                                    onFocus={() => setActiveField({ idx, kind: "option", label: o.label })}
+                                    onChange={(e) => updateOptionText(idx, o.label, e.target.value)}
+                                    className="h-7 text-[11px]"
+                                  />
+                                </div>
+                                {(o.text.includes("$") || o.text.includes("\\(")) && (
+                                  <div className="pl-8 text-[11px] text-[var(--fg-muted)]">
+                                    <MathText text={o.text} />
+                                  </div>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -472,13 +630,19 @@ export function ScreenshotQuestionUploader({
 
           <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-3">
             {onCancel && (
-              <Button type="button" variant="outline" onClick={onCancel}>
+              <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
                 {t("Cancel", "रद्द करें")}
               </Button>
             )}
             <Button type="button" loading={saving} onClick={handleSaveAll}>
               <CheckCircle2 className="h-4 w-4" />
-              {saveLabel || t(`Save & Auto-Arrange ${drafts.length} Question(s)`, `${drafts.length} प्रश्न सहेजें व व्यवस्थित करें`)}
+              {saving && saveProgress
+                ? saveProgress
+                : saveLabel ||
+                  t(
+                    `Save & Auto-Arrange ${drafts.length} Question(s)`,
+                    `${drafts.length} प्रश्न सहेजें व व्यवस्थित करें`
+                  )}
             </Button>
           </div>
         </div>

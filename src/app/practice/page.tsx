@@ -6,6 +6,7 @@ import { Bookmark, Sparkles, Upload, CheckCircle2, XCircle, BookOpenCheck } from
 import { AppShell } from "@/components/AppShell";
 import { useLang } from "@/components/LanguageContext";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
+import { MathText } from "@/components/MathText";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select } from "@/components/ui";
 import { localizeDifficulty, localizeQuestionType, localizeTrack } from "@/lib/i18n";
 
@@ -258,7 +259,7 @@ function PracticeInner() {
                       )}
                     </div>
 
-                    <p className="mt-3 whitespace-pre-line text-sm font-medium leading-relaxed text-[var(--fg)]">{q.prompt}</p>
+                    <p className="mt-3 whitespace-pre-line text-sm font-medium leading-relaxed text-[var(--fg)]"><MathText text={q.prompt} /></p>
                     {q.imageUrl && (
                       <div className="mt-3">
                         <QuestionAttachment url={q.imageUrl} alt="Question attachment" />
@@ -298,7 +299,7 @@ function PracticeInner() {
                                     : "border-[var(--border)] hover:bg-[var(--surface-muted)]/40"
                                 }`}
                               >
-                                <span className="mr-2 font-mono font-bold">{o.label}.</span>{o.text}
+                                <span className="mr-2 font-mono font-bold">{o.label}.</span><MathText text={o.text} />
                               </button>
                             );
                           })}
@@ -322,7 +323,7 @@ function PracticeInner() {
                     {res?.solution && (
                       <div className="mt-3 rounded-xl bg-[var(--surface-muted)]/70 p-3.5 text-xs leading-relaxed">
                         <span className="font-bold text-[#1E3A8A] dark:text-blue-300">{t("Solution", "हल")}: </span>
-                        {res.solution.solutionText}
+                        <MathText text={res.solution.solutionText} />
                       </div>
                     )}
                   </Card>
@@ -378,17 +379,17 @@ function PracticeInner() {
                     <Badge variant="amber">AI Draft · Requires Review</Badge>
                     <Button size="sm" variant="outline" onClick={() => saveDraftToBank(d)}>Approve &amp; Save to Bank</Button>
                   </div>
-                  <p className="mt-3 text-sm font-medium">{d.prompt}</p>
+                  <p className="mt-3 text-sm font-medium"><MathText text={d.prompt} /></p>
                   {d.options && (
                     <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 text-xs">
                       {d.options.map((o) => (
                         <div key={o.label} className={`rounded-lg border px-3 py-1.5 ${o.isCorrect ? "border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30" : "border-[var(--border)]"}`}>
-                          <strong>{o.label}.</strong> {o.text}
+                          <strong>{o.label}.</strong> <MathText text={o.text} />
                         </div>
                       ))}
                     </div>
                   )}
-                  <p className="mt-2 text-xs text-[var(--fg-muted)]"><strong>Solution:</strong> {d.solutionText}</p>
+                  <p className="mt-2 text-xs text-[var(--fg-muted)]"><strong>Solution:</strong> <MathText text={d.solutionText} /></p>
                 </Card>
               ))}
             </div>
