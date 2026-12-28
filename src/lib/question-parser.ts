@@ -211,14 +211,92 @@ export function isNoiseLine(line: string): boolean {
 }
 
 /**
- * Returns true if a line is just a section/subject heading banner like
- * "SECTION - A : PHYSICS" or "PART - II (CHEMISTRY)" or "खंड - ख".
+ * Detects if a section banner line specifies a question type
+ * (Single Correct, Multiple Correct, Integer, Numerical, Assertion-Reason, Match, Paragraph).
+ */
+export function detectSectionQuestionType(line: string): ParsedQuestionType | null {
+  const t = line.trim().toLowerCase();
+  if (!t || t.includes("?")) return null;
+  if (
+    /multiple\s*(?:correct|choice|option|answer)|one\s+or\s+more\s+(?:than\s+one|correct)|more\s+than\s+one\s+(?:option|correct|answer)|multi[\s\-]*correct|एक\s+से\s+अधिक/.test(
+      t
+    )
+  ) {
+    return "MULTIPLE_CHOICE";
+  }
+  if (
+    /single\s*(?:correct|choice|option|answer)|only\s+one\s+(?:option|correct|answer)|one\s+option\s+correct|single[\s\-]*digit\s+choice|केवल\s+एक|एक\s+ही\s+विकल्प/.test(
+      t
+    )
+  ) {
+    return "SINGLE_CHOICE";
+  }
+  if (
+    /integer\s*(?:type|value|answer|based|question)|single\s*digit\s*integer|non[\s\-]*negative\s*integer|0\s*(?:to|\-|–)\s*9|पूर्णांक\s*(?:प्रकार|आधारित|मान)/.test(
+      t
+    )
+  ) {
+    return "INTEGER";
+  }
+  if (
+    /numerical\s*(?:type|value|answer|based|question)|decimal\s*(?:type|value|answer)|integer\s*\/\s*numerical|संख्यात्मक/.test(
+      t
+    )
+  ) {
+    return "NUMERICAL";
+  }
+  if (/(?:assertion[\s\-&]+reason|अभिकथन)/.test(t)) {
+    return "ASSERTION_REASON";
+  }
+  if (/(?:match\s+the\s+(?:following|column)|matrix\s*match|सुमेलित|स्तंभ\s*मिलान)/.test(t)) {
+    return "MATCH_FOLLOWING";
+  }
+  if (/(?:linked\s+comprehension|comprehension\s+type|paragraph\s+(?:type|based)|गद्यांश)/.test(t)) {
+    return "PARAGRAPH";
+  }
+  return null;
+}
+
+/**
+ * Detects if a section banner line specifies a subject.
+ */
+export function detectSectionSubject(line: string): string | null {
+  const t = line.trim();
+  if (!t || t.includes("?") || t.length > 90) return null;
+  if (/\b(physics|भौतिक)\b/i.test(t)) return "Physics";
+  if (/\b(chemistry|रसायन)\b/i.test(t)) return "Chemistry";
+  if (/\b(mathematics|maths|गणित)\b/i.test(t)) return "Mathematics";
+  if (/\b(biology|botany|zoology|जीव)\b/i.test(t)) return "Biology";
+  return null;
+}
+
+/**
+ * Returns true if a line is just a section/subject/question-type heading banner like
+ * "SECTION - A : PHYSICS", "ONE OR MORE THAN ONE CORRECT", "INTEGER TYPE (0-9)", or "खंड - ख".
  */
 export function isSectionHeaderLine(line: string): boolean {
   const t = line.trim();
-  if (!t || t.length > 75 || t.includes("?")) return false;
-  return /^(?:section|part|subject|group|खंड|खण्ड|भाग|विषय)\s*[\-:—]?\s*[A-Z0-9IVXक-घ]?/i.test(t) ||
-    /^(?:physics|chemistry|mathematics|maths|biology|botany|zoology|single\s+choice|multiple\s+choice|integer\s+type|numerical\s+value(?:\s+type)?|assertion[\s\-&]+reason|भौतिक\s*विज्ञान|रसायन\s*विज्ञान|गणित|जीव\s*विज्ञान)\s*(?:[\-:—\(].{0,35})?$/i.test(t);
+  if (!t || t.length > 95 || t.includes("?")) return false;
+  if (
+    /^(?:section|part|subject|group|खंड|खण्ड|भाग|विषय)\s*[\-:—]?\s*[A-Z0-9IVXक-घ]?/i.test(t)
+  ) {
+    return true;
+  }
+  if (
+    /^(?:physics|chemistry|mathematics|maths|biology|botany|zoology|भौतिक\s*विज्ञान|रसायन\s*विज्ञान|गणित|जीव\s*विज्ञान)\s*(?:[\-:—\(].{0,55})?$/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  if (
+    detectSectionQuestionType(t) !== null &&
+    t.length <= 85 &&
+    !/^\s*(?:Q(?:uestion)?\.?\s*\d|प्रश्न\s*\d|\d+\s*\.)/i.test(t)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 const SUBJECT_KEYWORDS: Array<{ subject: string; words: string[] }> = [
@@ -299,13 +377,34 @@ export function detectTypeFromText(text: string): ParsedQuestionType {
   const lower = text.toLowerCase();
   if (lower.includes("assertion") && lower.includes("reason")) return "ASSERTION_REASON";
   if (lower.includes("अभिकथन") && lower.includes("कारण")) return "ASSERTION_REASON";
-  if (lower.includes("match the following") || lower.includes("column i") || lower.includes("सुमेलित")) return "MATCH_FOLLOWING";
+  if (lower.includes("match the following") || lower.includes("column i") || lower.includes("column-i") || lower.includes("सुमेलित") || lower.includes("स्तंभ मिलान")) return "MATCH_FOLLOWING";
   if (lower.includes("passage") || lower.includes("comprehension") || lower.includes("गद्यांश")) return "PARAGRAPH";
-  if (lower.includes("more than one") || lower.includes("multiple correct") || lower.includes("एक से अधिक")) return "MULTIPLE_CHOICE";
-  if (lower.includes("integer") || lower.includes("पूर्णांक")) return "INTEGER";
-  if (lower.includes("numerical") || lower.includes("decimal") || lower.includes("संख्यात्मक")) return "NUMERICAL";
+  if (
+    /more\s+than\s+one|one\s+or\s+more|multiple\s*(?:correct|choice|answer)|select\s+all\s+correct|which\s+of\s+the\s+following\s+(?:statements?|options?|relations?)\s+are\s+(?:true|correct)|एक\s+से\s+अधिक/.test(
+      lower
+    )
+  ) {
+    return "MULTIPLE_CHOICE";
+  }
+  if (
+    /nearest\s+integer|integer\s+(?:value|type|answer|from\s+0)|single[\s\-]*digit\s+integer|non[\s\-]*negative\s+integer|in\s+integer|पूर्णांक/.test(
+      lower
+    )
+  ) {
+    return "INTEGER";
+  }
+  if (
+    /numerical\s+(?:value|type|answer)|decimal\s+(?:place|value)|rounded\s+off|round\s+off|two\s+decimal|संख्यात्मक/.test(
+      lower
+    )
+  ) {
+    return "NUMERICAL";
+  }
   return "SINGLE_CHOICE";
 }
+
+const NUMERIC_PROMPT_CUE_RE =
+  /_{2,}|\.{4,}|\b(is\s+equal\s+to\s*_+|value\s+of\s+[a-zα-ωθλμ]\s+is|find\s+the\s+(?:value|number|sum|ratio|magnitude|minimum|maximum|total)|how\s+many|nearest\s+integer|numerical\s+value|in\s+(?:m\/s|cm|kg|joule|volt|ampere|ohm|kelvin|atm|sec|hz|nm|ev|kcal)\s*\.?\s*$)/i;
 
 export function detectDifficultyFromText(text: string): ParsedDifficulty {
   const lower = text.toLowerCase();
@@ -413,18 +512,75 @@ function mapOptionToken(raw: string): string | null {
   return null;
 }
 
+export interface AnswerKeyEntry {
+  kind: "single" | "multi" | "number";
+  labels?: string[];
+  value?: number;
+  isInteger?: boolean;
+}
+
+/**
+ * Parses an answer token such as "(B)", "A, C", "ABD", "1,3", "क, ग", "5", or "12.5".
+ */
+function parseAnswerTokenValue(raw: string): AnswerKeyEntry | null {
+  const cleaned = raw.trim().replace(/^[\(\[]+|[\)\]]+$/g, "").trim();
+  if (!cleaned) return null;
+
+  // Compact multi-letter option string like "ABD" or "ac"
+  if (/^[A-Da-d]{2,4}$/.test(cleaned)) {
+    const labels = Array.from(new Set(cleaned.toUpperCase().split("")));
+    return { kind: "multi", labels };
+  }
+
+  // Separated multi-option list like "A, B, D" or "1,3" or "क, ग" or "A & C"
+  if (/[,;&\s]+/.test(cleaned)) {
+    const parts = cleaned.split(/[,;&\s]+/).map((p) => p.trim()).filter(Boolean);
+    const mapped = parts.map((p) => mapOptionToken(p));
+    if (parts.length >= 2 && mapped.every((m): m is string => m !== null)) {
+      const uniq = Array.from(new Set(mapped));
+      return uniq.length >= 2
+        ? { kind: "multi", labels: uniq }
+        : { kind: "single", labels: uniq };
+    }
+  }
+
+  // Pure numeric value (decimal, negative, 0, or >4 cannot be an option marker)
+  if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+    const n = Number(cleaned);
+    if (!Number.isNaN(n)) {
+      if (/^[1234]$/.test(cleaned)) {
+        // Ambiguous: single-digit 1-4 can be NTA option index OR integer answer.
+        // Return single option label AND attach numeric value so caller decides from question type/options!
+        return {
+          kind: "single",
+          labels: [["A", "B", "C", "D"][n - 1]],
+          value: n,
+          isInteger: true,
+        };
+      }
+      return {
+        kind: "number",
+        value: n,
+        isInteger: Number.isInteger(n),
+      };
+    }
+  }
+
+  const single = mapOptionToken(cleaned);
+  if (single) return { kind: "single", labels: [single] };
+  return null;
+}
+
 /**
  * Cleans trailing answer/solution line from a block or last option.
  */
 function splitAnswerAndSolution(text: string): {
   body: string;
-  correctLabel: string | null;
-  numericalAnswer: number | null;
+  answerEntry: AnswerKeyEntry | null;
   solutionText: string;
 } {
   let body = text;
-  let correctLabel: string | null = null;
-  let numericalAnswer: number | null = null;
+  let answerEntry: AnswerKeyEntry | null = null;
   let solutionText = "";
 
   // Extract solution block first if present
@@ -435,53 +591,104 @@ function splitAnswerAndSolution(text: string): {
     body = body.slice(0, solMatch.index).trim();
   }
 
-  // Extract answer marker (English A-D, NTA 1-4, Hindi क-घ, or numeric answer)
-  const ansRe = /(?:^|\n|\s)(?:ans(?:wer)?|correct(?:\s+option|\s+answer)?|key|उत्तर)\s*[:=\-]?\s*[\(\[]?\s*([A-Da-d1-4कखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?(?:\s*[\.,;]?\s*)$/i;
+  // Extract answer marker (supports single "B", multi "A, C" / "ABD" / "1,3" / "क, ग", or numeric "5" / "12.5")
+  const ansRe =
+    /(?:^|\n|\s)(?:ans(?:wer)?|correct(?:\s+option|\s+answer)?|key|उत्तर)\s*[:=\-]?\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&\s]\s*[A-Da-d1-4कखगघ]){1,3}|[A-Da-d]{2,4}|[A-Da-d1-4कखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?(?:\s*[\.,;]?\s*)$/i;
   const ansMatch = ansRe.exec(body);
   if (ansMatch) {
-    const rawVal = ansMatch[1].trim();
-    const mapped = mapOptionToken(rawVal);
-    if (mapped) {
-      correctLabel = mapped;
-      if (/^[1234]$/.test(rawVal)) numericalAnswer = Number(rawVal);
-    } else if (!Number.isNaN(Number(rawVal))) {
-      numericalAnswer = Number(rawVal);
-    }
+    answerEntry = parseAnswerTokenValue(ansMatch[1]);
     body = body.slice(0, ansMatch.index).trim();
   }
 
   // Also check inline Hindi/English answer inside the text if not at very end
-  if (!correctLabel && numericalAnswer === null) {
-    const inlineAns = /(?:ans(?:wer)?|correct|उत्तर)\s*[:=\-]\s*[\(\[]?\s*([A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/i.exec(body);
+  if (!answerEntry) {
+    const inlineAns =
+      /(?:ans(?:wer)?|correct|उत्तर)\s*[:=\-]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){1,3}|[A-Da-d]{2,4}|[A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/i.exec(
+        body
+      );
     if (inlineAns) {
-      const v = inlineAns[1].trim();
-      const mapped = mapOptionToken(v);
-      if (mapped) correctLabel = mapped;
-      else if (!Number.isNaN(Number(v))) numericalAnswer = Number(v);
-      body = (body.slice(0, inlineAns.index) + body.slice(inlineAns.index + inlineAns[0].length)).trim();
+      answerEntry = parseAnswerTokenValue(inlineAns[1]);
+      body = (
+        body.slice(0, inlineAns.index) +
+        body.slice(inlineAns.index + inlineAns[0].length)
+      ).trim();
     }
   }
 
-  return { body, correctLabel, numericalAnswer, solutionText };
+  return { body, answerEntry, solutionText };
 }
 
 /**
- * Parses a single question block into clean prompt + separated options A/B/C/D + answer + solution.
+ * Applies a parsed AnswerKeyEntry onto a draft question — automatically upgrading
+ * MULTIPLE_CHOICE (with all correct options ticked) or INTEGER/NUMERICAL (clearing fake options).
+ */
+export function applyAnswerKeyEntry(
+  draft: ParsedDraftQuestion,
+  entry: AnswerKeyEntry
+): ParsedDraftQuestion {
+  const next: ParsedDraftQuestion = { ...draft };
+
+  if (entry.kind === "multi" && entry.labels && entry.labels.length >= 2) {
+    next.type = "MULTIPLE_CHOICE";
+    next.numericalAnswer = null;
+    if (next.options.length > 0) {
+      next.options = next.options.map((o) => ({
+        ...o,
+        isCorrect: entry.labels!.includes(o.label),
+      }));
+    }
+    return next;
+  }
+
+  if (entry.kind === "number" && typeof entry.value === "number") {
+    next.type = entry.isInteger ? "INTEGER" : "NUMERICAL";
+    next.options = [];
+    next.numericalAnswer = entry.value;
+    return next;
+  }
+
+  if (entry.kind === "single") {
+    // If question is already known to be INTEGER/NUMERICAL and entry carries a numeric 1-4 value
+    if (
+      (next.type === "INTEGER" || next.type === "NUMERICAL") &&
+      typeof entry.value === "number"
+    ) {
+      next.options = [];
+      next.numericalAnswer = entry.value;
+      return next;
+    }
+    if (entry.labels && entry.labels[0] && next.options.length > 0) {
+      next.options = next.options.map((o) => ({
+        ...o,
+        isCorrect: o.label === entry.labels![0],
+      }));
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Parses a single question block into clean prompt + type (Single/Multiple/Integer/Numerical) +
+ * separated options A/B/C/D + answer + solution.
  */
 export function parseRawQuestionText(
   rawText: string,
-  fallbackLabel = "Screenshot Question"
+  fallbackLabel = "Screenshot Question",
+  hints?: { defaultType?: ParsedQuestionType | null; defaultSubject?: string | null }
 ): ParsedDraftQuestion {
   const cleaned = normalizeMathText(rawText);
   const medium = detectMediumFromText(cleaned);
-  const subjectHint = detectSubjectFromText(cleaned);
-  const type = detectTypeFromText(cleaned);
+  const detectedSubj = detectSubjectFromText(cleaned);
+  const subjectHint =
+    detectedSubj !== "General" ? detectedSubj : hints?.defaultSubject || "General";
   const difficulty = detectDifficultyFromText(cleaned);
 
-  const { body: withoutTail, correctLabel: tailAns, numericalAnswer, solutionText } =
+  const { body: withoutTail, answerEntry, solutionText } =
     splitAnswerAndSolution(cleaned);
 
   const markers = findSequentialOptionMarkers(withoutTail);
+  const hasOptions = Boolean(markers && markers.length === 4);
 
   let promptText = withoutTail;
   const foundOpts: Record<string, string> = {};
@@ -503,65 +710,109 @@ export function parseRawQuestionText(
     .replace(/^(?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]\s*|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-]\s*|\d{1,3}\s*[\).]\s+)/i, "")
     .trim();
 
+  // Determine exact question type: explicit text > multiple/numeric answer > section header > smart no-options cue
+  const explicitType = detectTypeFromText(cleaned);
+  let type: ParsedQuestionType = "SINGLE_CHOICE";
+
+  if (explicitType !== "SINGLE_CHOICE") {
+    type = explicitType;
+  } else if (answerEntry?.kind === "multi") {
+    type = "MULTIPLE_CHOICE";
+  } else if (answerEntry?.kind === "number") {
+    type = answerEntry.isInteger ? "INTEGER" : "NUMERICAL";
+  } else if (hints?.defaultType) {
+    type = hints.defaultType;
+  } else if (!hasOptions && NUMERIC_PROMPT_CUE_RE.test(promptText)) {
+    type = /decimal|round(?:ed)?\s+off/i.test(promptText) ? "NUMERICAL" : "INTEGER";
+  }
+
+  // Safety: if a question has 4 real options (A/B/C/D) AND section wasn't strictly INTEGER/NUMERICAL, don't erase them
+  if (hasOptions && (type === "INTEGER" || type === "NUMERICAL") && answerEntry?.kind !== "number") {
+    type = hints?.defaultType === "MULTIPLE_CHOICE" ? "MULTIPLE_CHOICE" : "SINGLE_CHOICE";
+  }
+
   const isNumeric = type === "INTEGER" || type === "NUMERICAL";
-  const chosenLabel = tailAns || "A";
   const options = isNumeric
     ? []
-    : ["A", "B", "C", "D"].map((label) => ({
+    : ["A", "B", "C", "D"].map((label, idx) => ({
         label,
         text: foundOpts[label] || (medium === "HINDI" ? `विकल्प ${label}` : `Option ${label}`),
-        isCorrect: label === chosenLabel,
+        isCorrect: idx === 0,
       }));
 
-  return {
+  let draft: ParsedDraftQuestion = {
     prompt: promptText || fallbackLabel,
     type,
     difficulty,
     subjectHint,
     medium,
     options,
-    numericalAnswer: isNumeric ? numericalAnswer : null,
+    numericalAnswer:
+      isNumeric && answerEntry && typeof answerEntry.value === "number"
+        ? answerEntry.value
+        : null,
     solutionText,
   };
+
+  if (answerEntry) {
+    draft = applyAnswerKeyEntry(draft, answerEntry);
+  }
+
+  return draft;
 }
 
 /**
- * Extracts trailing Answer Key maps like:
- *   "Answer Key: 1. (B)  2. (C)  3. (A)"  or  "1-B, 2-D, 3-A"  or  "उत्तरमाला: 1. (क) 2. (ख)"
+ * Extracts trailing Answer Key tables supporting:
+ *   - Single correct: "1. (B)  2. (C)"
+ *   - Multiple correct: "5. (A, B, D)  6. ACD  7. 1,3"
+ *   - Integer / Numerical: "21. 5  22. 12.5  23. -4"
  */
 function extractAnswerKeySection(rawText: string): {
   bodyText: string;
-  answerMap: Record<number, string>;
+  answerEntries: Record<number, AnswerKeyEntry>;
 } {
-  const answerMap: Record<number, string> = {};
-  const keyHeaderRe = /\n\s*(?:answer\s*key|answers|उत्तर\s*माला|उत्तरमाला)\s*[:\-]?\s*\n?([\s\S]{5,})$/i;
+  const answerEntries: Record<number, AnswerKeyEntry> = {};
+  const keyHeaderRe = /\n\s*(?:answer\s*key|answers|उत्तर\s*माला|उत्तरमाला)\s*[:\-]?\s*\n?([\s\S]{4,})$/i;
   const m = keyHeaderRe.exec(rawText);
-  if (!m) return { bodyText: rawText, answerMap };
+  if (!m) return { bodyText: rawText, answerEntries };
 
   const keyBlock = m[1];
-  const pairRe = /(\d{1,3})\s*[\.\-\):]\s*[\(\[]?\s*([A-Da-d1-4कखगघ])\s*[\)\]]?/g;
+  const pairRe =
+    /(\d{1,3})\s*[\.\-\):]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){1,3}|[A-Da-d]{2,4}|[A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/g;
   let pm: RegExpExecArray | null;
   let count = 0;
   while ((pm = pairRe.exec(keyBlock)) !== null) {
     const qNum = Number(pm[1]);
-    const mapped = mapOptionToken(pm[2]);
-    if (mapped) {
-      answerMap[qNum] = mapped;
+    const entry = parseAnswerTokenValue(pm[2]);
+    if (qNum >= 1 && qNum <= 250 && entry) {
+      answerEntries[qNum] = entry;
       count++;
     }
   }
 
   if (count >= 2) {
-    return { bodyText: rawText.slice(0, m.index).trim(), answerMap };
+    return { bodyText: rawText.slice(0, m.index).trim(), answerEntries };
   }
-  return { bodyText: rawText, answerMap };
+  return { bodyText: rawText, answerEntries };
 }
 
 /**
- * Public helper to extract an Answer Key map (Q# -> A/B/C/D) from any document text.
+ * Public helper to extract rich Answer Key entries (single, multi, numeric) from any document text.
+ */
+export function extractAnswerKeyEntries(rawText: string): Record<number, AnswerKeyEntry> {
+  return extractAnswerKeySection(normalizeMathText(rawText)).answerEntries;
+}
+
+/**
+ * Legacy helper returning single-letter answers (Q# -> A/B/C/D).
  */
 export function extractAnswerKeyMap(rawText: string): Record<number, string> {
-  return extractAnswerKeySection(normalizeMathText(rawText)).answerMap;
+  const entries = extractAnswerKeyEntries(rawText);
+  const out: Record<number, string> = {};
+  for (const [k, v] of Object.entries(entries)) {
+    if (v.labels && v.labels[0]) out[Number(k)] = v.labels[0];
+  }
+  return out;
 }
 
 const SUBJECT_ORDER: Record<string, number> = {
@@ -632,26 +883,15 @@ export function splitBulkQuestionText(
   rawText: string,
   fileName?: string
 ): ParsedDraftQuestion[] {
-  let normalized = normalizeMathText(rawText)
-    // Remove individual institute/header/footer/rough-work lines up front
-    .split("\n")
-    .filter((ln) => {
-      const t = ln.trim();
-      if (!t) return true;
-      if (isNoiseLine(t) || isSectionHeaderLine(t)) return false;
-      return true;
-    })
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  let normalized = normalizeMathText(rawText);
   if (!normalized) return [];
 
   // Cut off anything starting at "Space for Rough Work" / "Rough Work"
   const roughCut = normalized.search(/\n\s*(?:space\s+for\s+rough\s+work|rough\s+work|रफ\s*कार्य)\b/i);
   if (roughCut > 0) normalized = normalized.slice(0, roughCut).trim();
 
-  // Pull off any Answer Key table at the end
-  const { bodyText, answerMap } = extractAnswerKeySection(normalized);
+  // Pull off any Answer Key table at the end (supports single, multi, & numeric answers!)
+  const { bodyText, answerEntries } = extractAnswerKeySection(normalized);
   normalized = bodyText;
 
   // Insert newline before inline Q2. / Q.3 / Question 4: markers if PDF flattened lines
@@ -660,52 +900,123 @@ export function splitBulkQuestionText(
     "$1\n$2"
   );
 
-  // If the document has numbered questions, DROP EVERYTHING before the very first numbered question
-  // (removes institute cover page, title, metadata, instructions, etc.)
-  const firstQMatch = /(?:^|\n)\s*(?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-]|\d{1,3}\s*\.(?!\d)\s+\S)/i.exec(normalized);
-  if (firstQMatch && firstQMatch.index > 0) {
-    normalized = normalized.slice(firstQMatch.index).trim();
+  const Q_LINE_START =
+    /^\s*(?:Q(?:uestion)?\s*\.?\s*(\d{1,3})\s*[\).:\-]|प्रश्न\s*\.?\s*(\d{1,3})\s*[\).:\-]|(\d{1,3})\s*\.(?!\d)\s+)/i;
+
+  // Walk lines preserving active section subject & question type while discarding institute noise
+  let activeSubject: string | null = null;
+  let activeType: ParsedQuestionType | null = null;
+
+  const rawLines = normalized.split("\n");
+  const taggedBlocks: Array<{
+    lines: string[];
+    qNum: number | null;
+    defaultSubject: string | null;
+    defaultType: ParsedQuestionType | null;
+  }> = [];
+
+  let current: {
+    lines: string[];
+    qNum: number | null;
+    defaultSubject: string | null;
+    defaultType: ParsedQuestionType | null;
+  } | null = null;
+
+  let seenFirstNumbered = false;
+  const hasAnyNumbered = rawLines.some((ln) => Q_LINE_START.test(ln) && !isNoiseLine(ln));
+
+  for (const rawLine of rawLines) {
+    const t = rawLine.trim();
+    if (!t) {
+      if (current && !hasAnyNumbered) {
+        taggedBlocks.push(current);
+        current = null;
+      }
+      continue;
+    }
+
+    // Track section subject & question type from section banners BEFORE discarding the banner
+    if (isSectionHeaderLine(t)) {
+      const sHit = detectSectionSubject(t);
+      const tHit = detectSectionQuestionType(t);
+      if (sHit) activeSubject = sHit;
+      if (tHit) activeType = tHit;
+      if (current) {
+        taggedBlocks.push(current);
+        current = null;
+      }
+      continue;
+    }
+
+    if (isNoiseLine(t)) {
+      // Even if a line contains noise words (like "marking scheme"), capture an explicit section type hint if present
+      const tHit = detectSectionQuestionType(t);
+      if (tHit && t.length <= 95) activeType = tHit;
+      continue;
+    }
+
+    const qm = Q_LINE_START.exec(t);
+    if (qm) {
+      seenFirstNumbered = true;
+      if (current) taggedBlocks.push(current);
+      const qNum = Number(qm[1] || qm[2] || qm[3]);
+      current = {
+        lines: [t],
+        qNum: Number.isFinite(qNum) ? qNum : null,
+        defaultSubject: activeSubject,
+        defaultType: activeType,
+      };
+      continue;
+    }
+
+    // Skip anything before the first numbered question when the document is numbered
+    if (hasAnyNumbered && !seenFirstNumbered) {
+      const tHit = detectSectionQuestionType(t);
+      if (tHit && t.length <= 95) activeType = tHit;
+      const sHit = detectSectionSubject(t);
+      if (sHit && t.length <= 75) activeSubject = sHit;
+      continue;
+    }
+
+    if (!current) {
+      current = {
+        lines: [t],
+        qNum: null,
+        defaultSubject: activeSubject,
+        defaultType: activeType,
+      };
+    } else {
+      current.lines.push(t);
+    }
   }
+  if (current) taggedBlocks.push(current);
 
-  // Split right before lines starting with a question number (excluding parenthesized options like "(1)")
-  const chunks = normalized
-    .split(/\n(?=\s*(?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-]|\d{1,3}\s*\.(?!\d))\s*)/gi)
-    .map((c) => c.trim())
-    .filter((c) => c.length >= 8);
-
-  const blocks =
-    chunks.length >= 2
-      ? chunks
-      : normalized
-          .split(/\n{2,}/)
-          .map((c) => c.trim())
-          .filter((c) => c.length >= 12);
-
-  const finalBlocks = blocks.length > 0 ? blocks : [normalized];
-
-  // Filter out pure headers, institute branding lines, and non-question paragraphs
-  const meaningful = finalBlocks.filter((b) => {
-    const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
-    if (lines.length === 0) return false;
-    if (lines.every((l) => isNoiseLine(l) || isSectionHeaderLine(l))) return false;
-    const hasMarkers = Boolean(findSequentialOptionMarkers(b));
-    const hasQMark = b.includes("?");
-    const looksLikeQ = QUESTION_LIKE_RE.test(b);
-    return hasMarkers || hasQMark || (looksLikeQ && b.length >= 18);
+  // Keep only real question blocks
+  const meaningful = taggedBlocks.filter((b) => {
+    const joined = b.lines.join("\n").trim();
+    if (joined.length < 8) return false;
+    if (b.lines.every((l) => isNoiseLine(l) || isSectionHeaderLine(l))) return false;
+    const hasMarkers = Boolean(findSequentialOptionMarkers(joined));
+    const hasQMark = joined.includes("?");
+    const looksLikeQ = QUESTION_LIKE_RE.test(joined);
+    return b.qNum !== null || hasMarkers || hasQMark || (looksLikeQ && joined.length >= 18);
   });
 
   const targetBlocks = meaningful.slice(0, 60);
   if (targetBlocks.length === 0) return [];
 
   return targetBlocks.map((block, idx) => {
-    const qNumMatch = block.match(/^(?:Q(?:uestion)?\s*\.?\s*(\d{1,3})|प्रश्न\s*\.?\s*(\d{1,3})|(\d{1,3})\s*\.)/i);
-    const qNum = Number(qNumMatch?.[1] || qNumMatch?.[2] || qNumMatch?.[3] || idx + 1);
-    const parsed = parseRawQuestionText(block, `Question ${idx + 1}`);
+    const text = block.lines.join("\n").trim();
+    const qNum = block.qNum ?? idx + 1;
+    let parsed = parseRawQuestionText(text, `Question ${idx + 1}`, {
+      defaultSubject: block.defaultSubject,
+      defaultType: block.defaultType,
+    });
 
-    // Apply trailing Answer Key table if found for this question number
-    const keyAns = answerMap[qNum];
-    if (keyAns && parsed.options.length > 0) {
-      parsed.options = parsed.options.map((o) => ({ ...o, isCorrect: o.label === keyAns }));
+    // Apply trailing Answer Key entry (handles single, MULTIPLE_CHOICE, INTEGER & NUMERICAL!)
+    const entry = answerEntries[qNum];
+    if (entry) {
+      parsed = applyAnswerKeyEntry(parsed, entry);
     }
 
     return {
@@ -745,22 +1056,39 @@ export function parseSpreadsheetRows(
 
     const medium = detectMediumFromText(prompt + " " + optA);
     const subjectHint = get("subject", "विषय") || detectSubjectFromText(prompt);
+    const ansRaw = get("correct", "answer", "ans", "उत्तर");
+    const ansEntry = ansRaw ? parseAnswerTokenValue(ansRaw) : null;
     const rawType = get("type", "qtype").toUpperCase();
-    const type: ParsedQuestionType = (
+    let type: ParsedQuestionType = (
       ["SINGLE_CHOICE", "MULTIPLE_CHOICE", "INTEGER", "NUMERICAL", "ASSERTION_REASON", "MATCH_FOLLOWING", "PARAGRAPH"].includes(rawType)
         ? rawType
         : detectTypeFromText(prompt)
     ) as ParsedQuestionType;
+
+    // Auto-upgrade spreadsheet type from answer format if not explicitly overridden
+    if (!["SINGLE_CHOICE", "MULTIPLE_CHOICE", "INTEGER", "NUMERICAL", "ASSERTION_REASON", "MATCH_FOLLOWING", "PARAGRAPH"].includes(rawType)) {
+      if (ansEntry?.kind === "multi") type = "MULTIPLE_CHOICE";
+      else if (ansEntry?.kind === "number" && !optA && !optB) {
+        type = ansEntry.isInteger ? "INTEGER" : "NUMERICAL";
+      } else if (!optA && !optB && NUMERIC_PROMPT_CUE_RE.test(prompt)) {
+        type = "INTEGER";
+      }
+    }
 
     const rawDiff = get("difficulty", "level").toUpperCase();
     const difficulty: ParsedDifficulty = (
       ["EASY", "MEDIUM", "HARD"].includes(rawDiff) ? rawDiff : detectDifficultyFromText(prompt)
     ) as ParsedDifficulty;
 
-    const ans = get("correct", "answer", "ans", "उत्तर").toUpperCase();
     const isNumeric = type === "INTEGER" || type === "NUMERICAL";
-    const numericalAnswer = isNumeric && !Number.isNaN(Number(ans)) && ans !== "" ? Number(ans) : null;
+    const numericalAnswer =
+      isNumeric && ansEntry && typeof ansEntry.value === "number"
+        ? ansEntry.value
+        : isNumeric && ansRaw !== "" && !Number.isNaN(Number(ansRaw))
+        ? Number(ansRaw)
+        : null;
 
+    const correctLabels = ansEntry?.labels || [];
     const options = isNumeric
       ? []
       : [
@@ -770,7 +1098,7 @@ export function parseSpreadsheetRows(
           { label: "D", text: optD || (medium === "HINDI" ? "विकल्प D" : "Option D") },
         ].map((o, idx) => ({
           ...o,
-          isCorrect: ans ? ans.split(/[,;\s]+/).includes(o.label) : idx === 0,
+          isCorrect: correctLabels.length > 0 ? correctLabels.includes(o.label) : idx === 0,
         }));
 
     out.push({

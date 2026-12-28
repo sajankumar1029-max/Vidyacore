@@ -325,29 +325,44 @@ export function ScreenshotQuestionUploader({
         return;
       }
 
+      const cSingle = collected.filter((c) => c.type === "SINGLE_CHOICE").length;
+      const cMulti = collected.filter((c) => c.type === "MULTIPLE_CHOICE").length;
+      const cInt = collected.filter((c) => c.type === "INTEGER").length;
+      const cNum = collected.filter((c) => c.type === "NUMERICAL").length;
+      const typeSummary = [
+        cSingle ? `${cSingle} Single` : "",
+        cMulti ? `${cMulti} Multiple` : "",
+        cInt ? `${cInt} Integer` : "",
+        cNum ? `${cNum} Numerical` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
       setDrafts((prev) => sortQuestionsForExam([...prev, ...collected]));
 
       if (pdfFiles.length > 0 && collected.some((c) => c.ocrEngine === "PDF_VISUAL_CROP")) {
         const cropCount = collected.filter((c) => c.ocrEngine === "PDF_VISUAL_CROP").length;
         setInfo(
           t(
-            `Cropped ${cropCount} question(s) directly from PDF (exact math & ${totalDiagrams} diagram/shape(s) kept as-is). Skipped ${totalSkippedHeaders} institute header/footer line(s).`,
-            `PDF से ${cropCount} प्रश्न सीधे क्रॉप किए गए (सटीक गणित व ${totalDiagrams} चित्र/आकृति सुरक्षित)। ${totalSkippedHeaders} संस्थान हेडर/फुटर लाइनें हटाई गईं।`
+            `Cropped ${cropCount} question(s) [${typeSummary}] — exact math & ${totalDiagrams} diagram/shape(s) kept as-is. Skipped ${totalSkippedHeaders} institute header/footer line(s).`,
+            `PDF से ${cropCount} प्रश्न क्रॉप किए गए [${typeSummary}] — सटीक गणित व ${totalDiagrams} चित्र/आकृति सुरक्षित। ${totalSkippedHeaders} संस्थान हेडर/फुटर लाइनें हटाई गईं।`
           )
         );
         setOcrHint(
           t(
-            "Every cropped question keeps its original equations, chemical reactions, vectors & shapes intact for students. Just verify the correct option (A/B/C/D) and click Save!",
-            "हर क्रॉप किए गए प्रश्न में समीकरण, सूत्र और आकृतियाँ बिल्कुल मूल PDF जैसी सुरक्षित रहती हैं। केवल सही विकल्प (A/B/C/D) जाँचकर सहेजें!"
+            "Every cropped question keeps its original equations, chemical reactions, vectors & shapes intact. Verify the detected type (Single / Multiple / Integer) and correct answer(s), then click Save!",
+            "हर प्रश्न में समीकरण और आकृतियाँ बिल्कुल मूल PDF जैसी सुरक्षित हैं। प्रश्न प्रकार (Single / Multiple / Integer) और सही उत्तर जाँचकर सहेजें!"
           )
         );
       } else {
         setInfo(
-          serverMsg ||
-            t(
-              `Extracted & auto-arranged ${collected.length} question(s).`,
-              `${collected.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
-            )
+          typeSummary
+            ? `${serverMsg || `Extracted ${collected.length} question(s)`} [${typeSummary}]`
+            : serverMsg ||
+              t(
+                `Extracted & auto-arranged ${collected.length} question(s).`,
+                `${collected.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
+              )
         );
         if (
           serverOcrEnabled === false &&
@@ -653,7 +668,40 @@ export function ScreenshotQuestionUploader({
                         Q{idx + 1}
                       </span>
                       <Badge variant="cobalt">{subjObj?.name || d.subjectName}</Badge>
-                      <Badge variant="amber">{engineBadge(d.ocrEngine)}</Badge>
+                      <Badge
+                        variant={
+                          d.type === "MULTIPLE_CHOICE"
+                            ? "crimson"
+                            : d.type === "INTEGER" || d.type === "NUMERICAL"
+                            ? "amber"
+                            : "neutral"
+                        }
+                      >
+                        {d.type === "MULTIPLE_CHOICE"
+                          ? t("Multiple Correct", "एक से अधिक सही")
+                          : d.type === "INTEGER"
+                          ? t("Integer Type", "पूर्णांक प्रकार")
+                          : d.type === "NUMERICAL"
+                          ? t("Numerical", "संख्यात्मक")
+                          : d.type === "ASSERTION_REASON"
+                          ? "Assertion/Reason"
+                          : d.type === "MATCH_FOLLOWING"
+                          ? "Match"
+                          : t("Single Correct", "एकल सही")}
+                      </Badge>
+                      <Badge variant={d.ocrEngine === "PDF_VISUAL_CROP" ? "emerald" : "amber"}>
+                        {engineBadge(d.ocrEngine)}
+                      </Badge>
+                      {d.hasDiagram && (
+                        <Badge variant="cobalt">
+                          {t("Shape / Diagram Kept", "आकृति सुरक्षित")}
+                        </Badge>
+                      )}
+                      {d.hasMath && d.ocrEngine === "PDF_VISUAL_CROP" && (
+                        <Badge variant="teal">
+                          {t("Math Preserved", "गणित सुरक्षित")}
+                        </Badge>
+                      )}
                       {d.medium === "HINDI" && <Badge variant="teal">हिंदी</Badge>}
                     </div>
                     <div className="flex items-center gap-1">

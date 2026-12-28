@@ -1,12 +1,16 @@
 "use client";
 
 import {
-  extractAnswerKeyMap,
+  applyAnswerKeyEntry,
+  detectSectionQuestionType,
+  detectSectionSubject,
+  extractAnswerKeyEntries,
   isNoiseLine,
   isSectionHeaderLine,
   normalizeMathText,
   parseRawQuestionText,
   ParsedDraftQuestion,
+  ParsedQuestionType,
 } from "./question-parser";
 
 export interface VisualPdfDraft extends ParsedDraftQuestion {
@@ -381,6 +385,7 @@ export async function extractVisualPdfQuestions(
   const fullDocTextParts: string[] = [];
   let skippedHeaders = 0;
   let activeSectionSubject = "";
+  let activeSectionType: ParsedQuestionType | null = null;
 
   for (let pNum = 1; pNum <= maxPages; pNum++) {
     onProgress?.(`Rendering & analyzing page ${pNum} of ${maxPages}…`);
@@ -454,14 +459,6 @@ export async function extractVisualPdfQuestions(
 
     let lastQNum = allDrafts.length > 0 ? allDrafts[allDrafts.length - 1].questionNumber : 0;
 
-    const detectSectionSubject = (txt: string): string => {
-      if (/\b(physics|भौतिक)\b/i.test(txt)) return "Physics";
-      if (/\b(chemistry|रसायन)\b/i.test(txt)) return "Chemistry";
-      if (/\b(mathematics|maths|गणित)\b/i.test(txt)) return "Mathematics";
-      if (/\b(biology|botany|zoology|जीव)\b/i.test(txt)) return "Biology";
-      return "";
-    };
-
     for (const col of columns) {
       const colLines = groupIntoLines(col.boxes);
       const safeBottomLimit = canvas.height * 0.945;
@@ -475,21 +472,38 @@ export async function extractVisualPdfQuestions(
         }
       }
 
-      // Filter out running headers/footers & institute metadata (tracking section subject!)
-      const contentLines = colLines.filter((ln) => {
-        if (ln.y >= cutoffY) return false;
+      // Filter out running headers/footers & institute metadata (tracking section subject AND question type!)
+      const lineMeta: Array<{
+        line: TextLine;
+        sectionSubject: string;
+        sectionType: ParsedQuestionType | null;
+      }> = [];
+      const contentLines: TextLine[] = [];
+
+      for (const ln of colLines) {
+        if (ln.y >= cutoffY) continue;
         if (isSectionHeaderLine(ln.text)) {
-          const hit = detectSectionSubject(ln.text);
-          if (hit) activeSectionSubject = hit;
+          const sHit = detectSectionSubject(ln.text);
+          const tHit = detectSectionQuestionType(ln.text);
+          if (sHit) activeSectionSubject = sHit;
+          if (tHit) activeSectionType = tHit;
           skippedHeaders++;
-          return false;
+          continue;
         }
         if (isPageFooterOrHeader(ln, canvas.height, pNum)) {
+          // Capture explicit question-type cues even on instruction/marking lines
+          const tHit = detectSectionQuestionType(ln.text);
+          if (tHit && ln.text.length <= 95) activeSectionType = tHit;
           skippedHeaders++;
-          return false;
+          continue;
         }
-        return true;
-      });
+        contentLines.push(ln);
+        lineMeta.push({
+          line: ln,
+          sectionSubject: activeSectionSubject,
+          sectionType: activeSectionType,
+        });
+      }
 
       if (contentLines.length === 0) continue;
 
@@ -614,20 +628,20 @@ export async function extractVisualPdfQuestions(
           DIAGRAM_CUE_RE.test(rawBlock);
         const hasMath = MATH_CUE_RE.test(rawBlock) || /[\u02C6]|= [−-]/.test(rawBlock);
 
+        const meta = lineMeta[a.lineIdx];
         const parsed = parseRawQuestionText(
           rawBlock,
-          `Question ${a.qNum} — Refer to attached image`
+          `Question ${a.qNum} — Refer to attached image`,
+          {
+            defaultSubject: meta?.sectionSubject || activeSectionSubject || null,
+            defaultType: meta?.sectionType ?? activeSectionType,
+          }
         );
-        const resolvedSubjectHint =
-          parsed.subjectHint !== "General"
-            ? parsed.subjectHint
-            : activeSectionSubject || "General";
 
         const enc = await canvasSliceToBlob(canvas, bounds.sx, bounds.sy, bounds.sw, bounds.sh);
 
         allDrafts.push({
           ...parsed,
-          subjectHint: resolvedSubjectHint,
           imageBlob: enc.blob,
           imageExt: enc.ext,
           previewDataUrl: enc.previewDataUrl,
@@ -650,13 +664,14 @@ export async function extractVisualPdfQuestions(
     if (allDrafts.length >= 80) break;
   }
 
-  // Extract trailing Answer Key across entire PDF and apply to every matching question!
-  const answerMap = extractAnswerKeyMap(fullDocTextParts.join("\n\n"));
-  if (Object.keys(answerMap).length > 0) {
-    for (const d of allDrafts) {
-      const key = answerMap[d.questionNumber];
-      if (key && d.options.length > 0) {
-        d.options = d.options.map((o) => ({ ...o, isCorrect: o.label === key }));
+  // Extract trailing Answer Key across entire PDF and apply single/multi/integer/numerical answers!
+  const answerEntries = extractAnswerKeyEntries(fullDocTextParts.join("\n\n"));
+  if (Object.keys(answerEntries).length > 0) {
+    for (let i = 0; i < allDrafts.length; i++) {
+      const entry = answerEntries[allDrafts[i].questionNumber];
+      if (entry) {
+        const updated = applyAnswerKeyEntry(allDrafts[i], entry);
+        allDrafts[i] = { ...allDrafts[i], ...updated };
       }
     }
   }
