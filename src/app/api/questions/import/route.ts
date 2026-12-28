@@ -50,18 +50,26 @@ export async function POST(req: NextRequest) {
       const rawTrack = String(row.examTrack || "JEE_MAIN").toUpperCase();
       const examTrack: ExamTrack = (["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"].includes(rawTrack) ? rawTrack : "JEE_MAIN") as ExamTrack;
 
-      const correct = String(row.correct || row.answer || "A").toUpperCase().split(",").map((s) => s.trim());
-      const options =
-        type === "INTEGER" || type === "NUMERICAL"
-          ? undefined
-          : ["A", "B", "C", "D"]
-              .filter((lbl) => row[`option${lbl}`] || row[lbl])
-              .map((lbl, idx) => ({
-                label: lbl,
-                text: String(row[`option${lbl}`] || row[lbl]),
-                isCorrect: correct.includes(lbl),
-                orderIndex: idx,
-              }));
+      const rawCorrect = String(row.correct ?? row.answer ?? "").trim().toUpperCase();
+      const correct = rawCorrect
+        ? rawCorrect.split(",").map((s) => s.trim()).filter(Boolean)
+        : [];
+      const isNum = type === "INTEGER" || type === "NUMERICAL";
+      const rawNum = row.answer ?? row.numericalAnswer;
+      const parsedNum =
+        rawNum !== undefined && rawNum !== null && String(rawNum).trim() !== ""
+          ? Number(rawNum)
+          : null;
+      const options = isNum
+        ? undefined
+        : ["A", "B", "C", "D"]
+            .filter((lbl) => row[`option${lbl}`] || row[lbl])
+            .map((lbl, idx) => ({
+              label: lbl,
+              text: String(row[`option${lbl}`] || row[lbl]),
+              isCorrect: correct.includes(lbl),
+              orderIndex: idx,
+            }));
 
       await prisma.question.create({
         data: {
@@ -72,8 +80,7 @@ export async function POST(req: NextRequest) {
           type,
           difficulty,
           prompt,
-          numericalAnswer:
-            type === "INTEGER" || type === "NUMERICAL" ? Number(row.answer ?? row.numericalAnswer ?? 0) : null,
+          numericalAnswer: isNum && parsedNum !== null && Number.isFinite(parsedNum) ? parsedNum : null,
           contentHash,
           approvalStatus: "APPROVED",
           tags: [examTrack, difficulty, "IMPORTED"],

@@ -38,10 +38,94 @@ export async function PATCH(
   const { id } = await context.params;
   const body = await req.json();
 
+  const isAdmin = ADMIN_ROLES.includes(user.role);
   const updateData: Record<string, unknown> = {};
-  if (body.approvalStatus && ADMIN_ROLES.includes(user.role)) {
-    updateData.approvalStatus = body.approvalStatus;
+
+  if (body.approvalStatus === "PENDING_APPROVAL" || body.approvalStatus === "PUBLISHED" || body.approvalStatus === "DRAFT" || body.approvalStatus === "REJECTED") {
+    if (body.approvalStatus === "PUBLISHED" && !isAdmin) {
+      return NextResponse.json(
+        { error: "Only admins can publish tests directly. Teachers can submit for approval." },
+        { status: 403 }
+      );
+    }
+
+    if (body.approvalStatus === "PENDING_APPROVAL" || body.approvalStatus === "PUBLISHED") {
+      const targetTest = await prisma.test.findUnique({
+        where: { id },
+        include: {
+          sections: {
+            orderBy: { orderIndex: "asc" },
+            include: {
+              questions: {
+                orderBy: { orderIndex: "asc" },
+                include: {
+                  question: {
+                    select: {
+                      type: true,
+                      numericalAnswer: true,
+                      options: { select: { isCorrect: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!targetTest) return NextResponse.json({ error: "Test not found" }, { status: 404 });
+
+      if (!isAdmin) {
+        const isCreator = !!user.teacherId && targetTest.createdById === user.teacherId;
+        const isAssigned = !!user.teacherId && targetTest.sections.some((s) => s.assignedTeacherId === user.teacherId);
+        if (!isCreator && !isAssigned) {
+          return NextResponse.json(
+            { error: "Only the paper creator, assigned teacher, or admin can submit this test." },
+            { status: 403 }
+          );
+        }
+      }
+
+      const missingLabels: string[] = [];
+      let totalQuestions = 0;
+      for (const sec of targetTest.sections) {
+        sec.questions.forEach((tq, i) => {
+          totalQuestions++;
+          const q = tq.question;
+          const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
+          if (isNum) {
+            if (q.numericalAnswer === null || !Number.isFinite(q.numericalAnswer)) {
+              missingLabels.push(`${sec.name} Q${i + 1}`);
+            } else if (q.type === "INTEGER" && !Number.isInteger(q.numericalAnswer)) {
+              missingLabels.push(`${sec.name} Q${i + 1}`);
+            }
+          } else if (!q.options.some((o) => o.isCorrect)) {
+            missingLabels.push(`${sec.name} Q${i + 1}`);
+          }
+        });
+      }
+
+      if (totalQuestions === 0) {
+        return NextResponse.json(
+          { error: "Add at least one question before submitting this paper for approval." },
+          { status: 400 }
+        );
+      }
+
+      if (missingLabels.length > 0) {
+        return NextResponse.json(
+          {
+            error: `Mark the correct answer on all questions before submitting (${missingLabels.slice(0, 10).join(", ")}${missingLabels.length > 10 ? ` +${missingLabels.length - 10} more` : ""}).`,
+          },
+          { status: 400 }
+        );
+      }
+
+      updateData.approvalStatus = body.approvalStatus;
+    } else if (isAdmin) {
+      updateData.approvalStatus = body.approvalStatus;
+    }
   }
+
   if (typeof body.resultsPublished === "boolean") updateData.resultsPublished = body.resultsPublished;
   if (typeof body.showSolutions === "boolean") updateData.showSolutions = body.showSolutions;
   if (typeof body.rankingsVisible === "boolean") updateData.rankingsVisible = body.rankingsVisible;
@@ -55,6 +139,27 @@ export async function PATCH(
 
   if (body.recalculateRankings) {
     await recalculateTestRankings(id);
+  }
+
+  if (body.approvalStatus === "PENDING_APPROVAL") {
+    const admins = await prisma.user.findMany({
+      where: {
+        instituteId: test.instituteId,
+        role: { in: ["INSTITUTE_ADMIN", "ACADEMIC_COORDINATOR", "SUPER_ADMIN"] },
+      },
+      select: { id: true },
+    });
+    await Promise.all(
+      admins.map((a) =>
+        sendNotification({
+          userId: a.id,
+          type: "TEST_ANNOUNCED",
+          title: `Paper Submitted for Approval: ${test.title}`,
+          message: `${user.fullName} marked all answers and submitted "${test.title}" for approval.`,
+          linkUrl: test.isCombined ? `/teacher/combined-tests?testId=${id}` : "/admin",
+        })
+      )
+    );
   }
 
   if (body.approvalStatus === "PUBLISHED" && test.batchLinks.length > 0) {

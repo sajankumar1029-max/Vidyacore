@@ -115,6 +115,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Duplicate question detected in the Question Bank." }, { status: 409 });
   }
 
+  const isNum = d.type === "INTEGER" || d.type === "NUMERICAL";
+
   const question = await prisma.question.create({
     data: {
       subjectId: d.subjectId,
@@ -127,7 +129,7 @@ export async function POST(req: NextRequest) {
       prompt: d.prompt,
       imageUrl: d.imageUrl || undefined,
       paragraphText: d.paragraphText,
-      numericalAnswer: d.numericalAnswer ?? null,
+      numericalAnswer: isNum ? d.numericalAnswer ?? null : null,
       positiveMarks: d.positiveMarks,
       negativeMarks: d.negativeMarks,
       isPyq: d.isPyq,
@@ -136,7 +138,7 @@ export async function POST(req: NextRequest) {
       approvalStatus: isAdminRole(user.role) || user.role === "TEACHER" ? "APPROVED" : "PENDING_APPROVAL",
       contentHash,
       tags: [d.examTrack, d.difficulty],
-      options: d.options?.length
+      options: !isNum && d.options?.length
         ? { create: d.options.map((o, i) => ({ ...o, orderIndex: i })) }
         : undefined,
       solution: d.solutionText

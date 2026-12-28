@@ -39,6 +39,7 @@ async function extractWithGeminiMultimodal(
       `Format ALL mathematical expressions, fractions, vectors, matrices, integrals, roots, superscripts, subscripts, Greek letters, and chemical formulas in clean inline LaTeX wrapped in single dollar signs (e.g. $\\vec{a} \\times \\vec{c}$, $\\frac{1}{2}mv^2$, $10^{-34}$, $\\int_0^\\pi \\sin\\theta\\,d\\theta$).`,
       `Separate options A/B/C/D (including (1)-(4) or (क)-(घ)) cleanly from the question prompt so options NEVER leak into the prompt or into each other.`,
       `Do NOT guess or fill answers on your own: set "isCorrect": false on every option and "numericalAnswer": null unless the answer is explicitly printed on the sheet.`,
+      `For INTEGER or NUMERICAL questions, DO NOT create or include options — set "options": [] (empty array).`,
       `Return a STRICT JSON ARRAY only (no markdown fences). Each item must have:`,
       `{`,
       `  "prompt": "full question text without options, with LaTeX math in $...$",`,
@@ -88,24 +89,29 @@ async function extractWithGeminiMultimodal(
     const arr = Array.isArray(parsed) ? parsed : [parsed];
     return arr
       .filter((x) => x && typeof x.prompt === "string")
-      .map((x) => ({
-        prompt: normalizeMathText(String(x.prompt)),
-        type: x.type || "SINGLE_CHOICE",
-        difficulty: x.difficulty || "MEDIUM",
-        subjectHint: x.subjectHint || "General",
-        medium: x.medium === "HINDI" ? "HINDI" : "ENGLISH",
-        options: Array.isArray(x.options)
-          ? x.options.map((o: { label?: string; text?: string; isCorrect?: boolean }, idx: number) => ({
-              label: String(o?.label || ["A", "B", "C", "D"][idx] || idx + 1),
-              text: normalizeMathText(String(o?.text || "")),
-              isCorrect: Boolean(o?.isCorrect),
-            }))
-          : [],
-        numericalAnswer:
-          typeof x.numericalAnswer === "number" ? x.numericalAnswer : null,
-        solutionText:
-          typeof x.solutionText === "string" ? normalizeMathText(x.solutionText) : "",
-      }));
+      .map((x) => {
+        const qType = x.type || "SINGLE_CHOICE";
+        const isNum = qType === "INTEGER" || qType === "NUMERICAL";
+        return {
+          prompt: normalizeMathText(String(x.prompt)),
+          type: qType,
+          difficulty: x.difficulty || "MEDIUM",
+          subjectHint: x.subjectHint || "General",
+          medium: x.medium === "HINDI" ? "HINDI" : "ENGLISH",
+          options:
+            !isNum && Array.isArray(x.options)
+              ? x.options.map((o: { label?: string; text?: string; isCorrect?: boolean }, idx: number) => ({
+                  label: String(o?.label || ["A", "B", "C", "D"][idx] || idx + 1),
+                  text: normalizeMathText(String(o?.text || "")),
+                  isCorrect: Boolean(o?.isCorrect),
+                }))
+              : [],
+          numericalAnswer:
+            isNum && typeof x.numericalAnswer === "number" ? x.numericalAnswer : null,
+          solutionText:
+            typeof x.solutionText === "string" ? normalizeMathText(x.solutionText) : "",
+        };
+      });
   } catch (err) {
     console.warn("Gemini multimodal extraction skipped:", err);
     return null;

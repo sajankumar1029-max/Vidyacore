@@ -16,11 +16,7 @@ import { Badge, Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
 import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
-import {
-  applyAnswerKeyEntry,
-  parseManualAnswerKey,
-  sortQuestionsForExam,
-} from "@/lib/question-parser";
+import { sortQuestionsForExam } from "@/lib/question-parser";
 
 export interface ScreenshotDraftItem {
   imageUrl?: string;
@@ -118,7 +114,6 @@ export function ScreenshotQuestionUploader({
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [pdfMode, setPdfMode] = useState<"text" | "visual">("text");
-  const [answerKeyText, setAnswerKeyText] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -127,54 +122,15 @@ export function ScreenshotQuestionUploader({
   const [ocrHint, setOcrHint] = useState<string | null>(null);
   const [activeField, setActiveField] = useState<{ idx: number; kind: "prompt" | "option"; label?: string } | null>(null);
 
-  const applyManualAnswerKey = () => {
-    const entries = parseManualAnswerKey(answerKeyText);
-    const keys = Object.keys(entries);
-    if (keys.length === 0) {
-      setError(
-        t(
-          "Could not read answers. Use format like: 1-B, 2-A,C, 3-5, 4-12.5",
-          "उत्तर समझ नहीं आए। इस तरह लिखें: 1-B, 2-A,C, 3-5, 4-12.5"
-        )
-      );
-      return;
+  const isDraftAnswered = (d: ScreenshotDraftItem): boolean => {
+    const isNum = d.type === "INTEGER" || d.type === "NUMERICAL";
+    if (isNum) {
+      if (d.numericalAnswer === null || d.numericalAnswer === undefined) return false;
+      if (!Number.isFinite(d.numericalAnswer)) return false;
+      if (d.type === "INTEGER" && !Number.isInteger(d.numericalAnswer)) return false;
+      return true;
     }
-    let applied = 0;
-    setDrafts((prev) =>
-      prev.map((d, idx) => {
-        const numMatch = String(d.fileName || "").match(/#Q(\d{1,3})$/i);
-        const origNum = numMatch ? Number(numMatch[1]) : null;
-        const entry = (origNum && entries[origNum]) || entries[idx + 1];
-        if (!entry) return d;
-        applied++;
-        const updated = applyAnswerKeyEntry(
-          {
-            prompt: d.prompt,
-            type: d.type as Parameters<typeof applyAnswerKeyEntry>[0]["type"],
-            difficulty: d.difficulty as Parameters<typeof applyAnswerKeyEntry>[0]["difficulty"],
-            subjectHint: d.subjectName,
-            medium: d.medium,
-            options: d.options,
-            numericalAnswer: d.numericalAnswer,
-            solutionText: d.solutionText,
-          },
-          entry
-        );
-        return {
-          ...d,
-          type: updated.type,
-          options: updated.options,
-          numericalAnswer: updated.numericalAnswer,
-        };
-      })
-    );
-    setError(null);
-    setInfo(
-      t(
-        `Applied your Answer Key to ${applied} question(s)!`,
-        `${applied} प्रश्नों पर आपकी उत्तर-कुंजी लागू हो गई!`
-      )
-    );
+    return d.options.some((o) => o.isCorrect);
   };
 
   const clearAllAnswers = () => {
@@ -187,8 +143,8 @@ export function ScreenshotQuestionUploader({
     );
     setInfo(
       t(
-        "Cleared all selected answers. Add your own answers when ready.",
-        "सभी उत्तर हटा दिए गए हैं। जब चाहें अपने उत्तर जोड़ें।"
+        "Cleared all selected answers. Mark the correct answer on each question before saving.",
+        "सभी उत्तर हटा दिए गए हैं। सहेजने से पहले प्रत्येक प्रश्न पर सही उत्तर चिह्नित करें।"
       )
     );
   };
@@ -539,6 +495,18 @@ export function ScreenshotQuestionUploader({
 
   const handleSaveAll = async () => {
     if (drafts.length === 0) return;
+    const missing = drafts
+      .map((d, i) => (isDraftAnswered(d) ? null : `Q${i + 1}`))
+      .filter((x): x is string => Boolean(x));
+    if (missing.length > 0) {
+      setError(
+        t(
+          `Please mark the correct answer on ${missing.join(", ")} before saving. (For Integer/Numerical questions, write the value directly.)`,
+          `सहेजने से पहले ${missing.join(", ")} का सही उत्तर चिह्नित करें। (पूर्णांक/संख्यात्मक प्रश्नों के लिए मान सीधे लिखें।)`
+        )
+      );
+      return;
+    }
     setSaving(true);
     setError(null);
     setSaveProgress(
@@ -597,8 +565,8 @@ export function ScreenshotQuestionUploader({
         </p>
         <p className="mt-1 text-xs text-[var(--fg-muted)]">
           {t(
-            "Automatically separates questions and options, detects Single / Multiple / Integer / Numerical types, and leaves answers blank until you provide them. Institute headers & rough work are removed.",
-            "प्रश्न और विकल्प स्वतः अलग-अलग सेक्शन में लिखे जाते हैं, प्रश्न प्रकार (Single / Multiple / Integer) पहचाना जाता है, और जब तक आप उत्तर न दें कोई उत्तर अपने-आप नहीं चुना जाता।"
+            "Automatically separates questions and options, detects Single / Multiple / Integer / Numerical types (no options for Integer/Numerical — just a value box). Mark the answer directly on each question before saving.",
+            "प्रश्न और विकल्प स्वतः अलग किए जाते हैं, और पूर्णांक/संख्यात्मक प्रश्नों के लिए विकल्प नहीं बल्कि मान लिखने का स्थान मिलता है। सहेजने से पहले हर प्रश्न पर सही उत्तर चिह्नित करें।"
           )}
         </p>
 
@@ -699,29 +667,34 @@ export function ScreenshotQuestionUploader({
             </div>
           </div>
 
-          {/* Teacher-Supplied Answer Key Box */}
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/20">
-            <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-              {t("Provide Answer Key (Optional — paste whenever ready)", "उत्तर-कुंजी दर्ज करें (जब आप तैयार हों)")}
-            </p>
-            <p className="mt-0.5 text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
-              {t(
-                "Example: 1-B, 2-A,C, 3-5, 4-12.5   (supports Single, Multiple A,C/ACD, Integer, Decimal, and Hindi क/ख/ग/घ)",
-                "उदाहरण: 1-B, 2-A,C, 3-5, 4-12.5   (एकल, बहुविकल्पीय, पूर्णांक, दशमलव व हिंदी क/ख/ग/घ सभी समर्थित)"
-              )}
-            </p>
-            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-              <Input
-                value={answerKeyText}
-                onChange={(e) => setAnswerKeyText(e.target.value)}
-                placeholder="1-B, 2-A,C, 3-5, 4-12.5 ..."
-                className="h-8.5 bg-[var(--surface)] text-xs"
-              />
-              <Button type="button" size="sm" onClick={applyManualAnswerKey} className="shrink-0">
-                <CheckCircle2 className="h-3.5 w-3.5" /> {t("Apply Answers", "उत्तर लागू करें")}
-              </Button>
-            </div>
-          </div>
+          {/* Compact Answer Marking Status (no extra answer-key box) */}
+          {(() => {
+            const missingQs = drafts
+              .map((d, i) => (isDraftAnswered(d) ? null : `Q${i + 1}`))
+              .filter((x): x is string => Boolean(x));
+            const allMarked = missingQs.length === 0;
+            return (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                  allMarked
+                    ? "border-emerald-200 bg-emerald-50/60 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/25 dark:text-emerald-300"
+                    : "border-amber-200 bg-amber-50/60 text-amber-900 dark:border-amber-900 dark:bg-amber-950/25 dark:text-amber-200"
+                }`}
+              >
+                <span>
+                  {allMarked
+                    ? t(
+                        `All ${drafts.length}/${drafts.length} answers marked — ready to save!`,
+                        `सभी ${drafts.length}/${drafts.length} उत्तर चिह्नित — सहेजने के लिए तैयार!`
+                      )
+                    : t(
+                        `Mark the correct answer directly on each question before saving (${drafts.length - missingQs.length}/${drafts.length} done · remaining: ${missingQs.slice(0, 8).join(", ")}${missingQs.length > 8 ? ` +${missingQs.length - 8} more` : ""})`,
+                        `सहेजने से पहले प्रत्येक प्रश्न पर सही उत्तर चिह्नित करें (${drafts.length - missingQs.length}/${drafts.length} पूर्ण · शेष: ${missingQs.slice(0, 8).join(", ")}${missingQs.length > 8 ? ` +${missingQs.length - 8}` : ""})`
+                      )}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* 1-click Math Symbol & LaTeX Toolbar */}
           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/50 p-2">
@@ -758,13 +731,15 @@ export function ScreenshotQuestionUploader({
               const showPromptPreview =
                 d.prompt.includes("$") || d.prompt.includes("\\(") || d.prompt.includes("\\[");
               const selectedLabels = d.options.filter((o) => o.isCorrect).map((o) => o.label);
-              const hasAnswer = isNumeric
-                ? d.numericalAnswer !== null && d.numericalAnswer !== undefined
-                : selectedLabels.length > 0;
+              const hasAnswer = isDraftAnswered(d);
               return (
                 <div
                   key={`${d.fileName || "q"}-${idx}`}
-                  className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xs"
+                  className={`rounded-2xl border p-4 shadow-2xs transition-colors ${
+                    hasAnswer
+                      ? "border-[var(--border)] bg-[var(--surface)]"
+                      : "border-amber-300 bg-amber-50/20 dark:border-amber-800/80 dark:bg-amber-950/10"
+                  }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -793,12 +768,12 @@ export function ScreenshotQuestionUploader({
                           ? "Match"
                           : t("Single Correct", "एकल सही")}
                       </Badge>
-                      <Badge variant={hasAnswer ? "emerald" : "amber"}>
+                      <Badge variant={hasAnswer ? "emerald" : "crimson"}>
                         {hasAnswer
                           ? isNumeric
                             ? `${t("Ans", "उत्तर")}: ${d.numericalAnswer}`
                             : `${t("Ans", "उत्तर")}: ${selectedLabels.join(", ")}`
-                          : t("Answer Pending", "उत्तर शेष")}
+                          : t("Mark Answer Required", "उत्तर चिह्नित करें")}
                       </Badge>
                       <Badge variant="neutral">{engineBadge(d.ocrEngine)}</Badge>
                       {d.hasDiagram && (
@@ -922,37 +897,44 @@ export function ScreenshotQuestionUploader({
                       )}
                     </div>
 
-                    {/* SEPARATE OPTIONS OR NUMERIC ANSWER SECTION */}
+                    {/* SEPARATE OPTIONS OR NUMERIC ANSWER VALUE INPUT */}
                     {isNumeric ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/40 p-2.5 dark:border-amber-900/50 dark:bg-amber-950/20">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                          {d.type === "INTEGER"
-                            ? t("Integer Answer (leave blank until ready)", "पूर्णांक उत्तर (चाहें तो बाद में जोड़ें)")
-                            : t("Numerical Answer (leave blank until ready)", "संख्यात्मक उत्तर (चाहें तो बाद में जोड़ें)")}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/90 bg-amber-50/45 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+                        <div>
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-300">
+                            {d.type === "INTEGER"
+                              ? t("Integer Value Answer (No Options) *", "पूर्णांक मान उत्तर (कोई विकल्प नहीं) *")
+                              : t("Numerical Value Answer (No Options) *", "संख्यात्मक मान उत्तर (कोई विकल्प नहीं) *")}
+                          </span>
+                          <span className="text-[11px] text-amber-800/80 dark:text-amber-200/80">
+                            {d.type === "INTEGER"
+                              ? t("Write the whole-number answer directly before saving.", "सहेजने से पहले पूर्णांक उत्तर सीधे लिखें।")
+                              : t("Write the numerical value directly before saving.", "सहेजने से पहले संख्यात्मक मान सीधे लिखें।")}
+                          </span>
+                        </div>
                         <Input
                           type="number"
-                          step="any"
+                          step={d.type === "INTEGER" ? "1" : "any"}
                           value={d.numericalAnswer ?? ""}
                           onChange={(e) =>
                             updateDraft(idx, {
                               numericalAnswer: e.target.value === "" ? null : Number(e.target.value),
                             })
                           }
-                          className="h-8 w-32 bg-[var(--surface)] font-mono text-xs font-bold"
-                          placeholder={t("Enter answer", "उत्तर लिखें")}
+                          className="h-9 w-36 bg-[var(--surface)] font-mono text-sm font-bold"
+                          placeholder={d.type === "INTEGER" ? t("e.g. 5", "उदा. 5") : t("e.g. 12.5", "उदा. 12.5")}
                         />
                       </div>
                     ) : (
                       <div className="space-y-2 rounded-xl border border-blue-200/70 bg-blue-50/25 p-2.5 dark:border-blue-900/40 dark:bg-blue-950/15">
                         <div className="flex flex-wrap items-center justify-between gap-1">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
-                            {t("Options", "विकल्प")}
+                            {t("Options (Mark Answer Here) *", "विकल्प (यहीं उत्तर चिह्नित करें) *")}
                           </span>
                           <span className="text-[10px] text-[var(--fg-muted)]">
                             {d.type === "MULTIPLE_CHOICE"
-                              ? t("Tap all correct letters when ready (none auto-selected)", "सही विकल्प(ओं) पर टैप करें (कोई स्वतः नहीं चुना गया)")
-                              : t("Tap correct letter when ready (none auto-selected)", "सही विकल्प चुनें (कोई स्वतः नहीं चुना गया)")}
+                              ? t("Tap all correct letters before saving", "सहेजने से पहले सभी सही विकल्पों पर टैप करें")
+                              : t("Tap the correct letter before saving", "सहेजने से पहले सही विकल्प पर टैप करें")}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -994,23 +976,36 @@ export function ScreenshotQuestionUploader({
             })}
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-3">
-            {onCancel && (
-              <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
-                {t("Cancel", "रद्द करें")}
-              </Button>
-            )}
-            <Button type="button" loading={saving} onClick={handleSaveAll}>
-              <CheckCircle2 className="h-4 w-4" />
-              {saving && saveProgress
-                ? saveProgress
-                : saveLabel ||
-                  t(
-                    `Save & Auto-Arrange ${drafts.length} Question(s)`,
-                    `${drafts.length} प्रश्न सहेजें व व्यवस्थित करें`
-                  )}
-            </Button>
-          </div>
+          {(() => {
+            const missingCount = drafts.filter((d) => !isDraftAnswered(d)).length;
+            return (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border)] pt-3">
+                {missingCount > 0 && (
+                  <span className="mr-auto text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    {t(
+                      `${missingCount} question(s) still need an answer marked before saving.`,
+                      `${missingCount} प्रश्नों का उत्तर अभी चिह्नित करना शेष है।`
+                    )}
+                  </span>
+                )}
+                {onCancel && (
+                  <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
+                    {t("Cancel", "रद्द करें")}
+                  </Button>
+                )}
+                <Button type="button" loading={saving} onClick={handleSaveAll}>
+                  <CheckCircle2 className="h-4 w-4" />
+                  {saving && saveProgress
+                    ? saveProgress
+                    : saveLabel ||
+                      t(
+                        `Save & Auto-Arrange ${drafts.length} Question(s)`,
+                        `${drafts.length} प्रश्न सहेजें व व्यवस्थित करें`
+                      )}
+                </Button>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>

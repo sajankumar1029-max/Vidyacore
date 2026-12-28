@@ -380,7 +380,12 @@ function PracticeInner() {
                     <Button size="sm" variant="outline" onClick={() => saveDraftToBank(d)}>Approve &amp; Save to Bank</Button>
                   </div>
                   <p className="mt-3 text-sm font-medium"><MathText text={d.prompt} /></p>
-                  {d.options && (
+                  {d.type === "INTEGER" || d.type === "NUMERICAL" ? (
+                    <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/25 dark:text-amber-200">
+                      <span>{d.type === "INTEGER" ? "Integer Value:" : "Numerical Value:"}</span>
+                      <span className="font-mono font-bold">{d.numericalAnswer ?? "Not set"}</span>
+                    </div>
+                  ) : d.options && d.options.length > 0 ? (
                     <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 text-xs">
                       {d.options.map((o) => (
                         <div key={o.label} className={`rounded-lg border px-3 py-1.5 ${o.isCorrect ? "border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30" : "border-[var(--border)]"}`}>
@@ -388,7 +393,7 @@ function PracticeInner() {
                         </div>
                       ))}
                     </div>
-                  )}
+                  ) : null}
                   <p className="mt-2 text-xs text-[var(--fg-muted)]"><strong>Solution:</strong> <MathText text={d.solutionText} /></p>
                 </Card>
               ))}

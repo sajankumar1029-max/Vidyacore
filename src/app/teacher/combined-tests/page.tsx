@@ -71,8 +71,10 @@ interface CombinedQuestion {
     type: string;
     difficulty: string;
     medium: string;
+    numericalAnswer?: number | null;
     subject: { id: string; name: string };
     chapter: { id: string; name: string };
+    options?: Array<{ id: string; label: string; text: string; isCorrect: boolean }>;
   };
 }
 
@@ -161,12 +163,14 @@ function CombinedTestsInner() {
   const [qDiff, setQDiff] = useState("MEDIUM");
   const [qNum, setQNum] = useState("");
   const [qOpts, setQOpts] = useState([
-    { label: "A", text: "", isCorrect: true },
+    { label: "A", text: "", isCorrect: false },
     { label: "B", text: "", isCorrect: false },
     { label: "C", text: "", isCorrect: false },
     { label: "D", text: "", isCorrect: false },
   ]);
   const [qSol, setQSol] = useState("");
+  const [inlineNumVals, setInlineNumVals] = useState<Record<string, string>>({});
+  const [savingAnsId, setSavingAnsId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -238,7 +242,7 @@ function CombinedTestsInner() {
     const subj = catalog.subjects.find((s) => s.id === sec.subjectId);
     setQChapterId(subj?.chapters[0]?.id || "");
     setQOpts([
-      { label: "A", text: "", isCorrect: true },
+      { label: "A", text: "", isCorrect: false },
       { label: "B", text: "", isCorrect: false },
       { label: "C", text: "", isCorrect: false },
       { label: "D", text: "", isCorrect: false },
@@ -312,9 +316,64 @@ function CombinedTestsInner() {
     }
   };
 
+  const isQAnswered = (q: CombinedQuestion["question"]) => {
+    const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
+    if (isNum) {
+      if (q.numericalAnswer === null || q.numericalAnswer === undefined) return false;
+      if (!Number.isFinite(q.numericalAnswer)) return false;
+      if (q.type === "INTEGER" && !Number.isInteger(q.numericalAnswer)) return false;
+      return true;
+    }
+    return Boolean(q.options?.some((o) => o.isCorrect));
+  };
+
+  const saveQAnswer = async (
+    q: CombinedQuestion["question"],
+    payload: { correctOptions?: string[]; numericalAnswer?: number | null }
+  ) => {
+    setSavingAnsId(q.id);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/questions/${q.id}/answer`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await safeReadJson(res);
+      if (!res.ok) {
+        setErr(String(d.error || "Unable to save answer."));
+        return;
+      }
+      setMsg(t("Answer marked and saved!", "उत्तर चिह्नित व सहेजा गया!"));
+      setInlineNumVals((prev) => {
+        const copy = { ...prev };
+        delete copy[q.id];
+        return copy;
+      });
+      await loadAll();
+    } finally {
+      setSavingAnsId(null);
+    }
+  };
+
   const saveNewInlineQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modalSec || !activeTest) return;
+    const isNumeric = qType === "INTEGER" || qType === "NUMERICAL";
+    if (isNumeric) {
+      if (qNum.trim() === "" || !Number.isFinite(Number(qNum))) {
+        setErr(t("Please write the numeric answer value before saving.", "सहेजने से पहले संख्यात्मक उत्तर मान लिखें।"));
+        return;
+      }
+      if (qType === "INTEGER" && !Number.isInteger(Number(qNum))) {
+        setErr(t("Integer-type questions require a whole number.", "पूर्णांक प्रश्न में केवल पूर्ण संख्या लिखें।"));
+        return;
+      }
+    } else if (!qOpts.some((o) => o.isCorrect)) {
+      setErr(t("Please mark the correct option before saving this question.", "सहेजने से पहले सही विकल्प चिह्नित करें।"));
+      return;
+    }
+
     setSavingQ(true);
     setErr(null);
     try {
@@ -327,8 +386,8 @@ function CombinedTestsInner() {
           chapterId: qChapterId || undefined,
           type: qType,
           difficulty: qDiff,
-          numericalAnswer: qType === "INTEGER" || qType === "NUMERICAL" ? Number(qNum) : null,
-          options: qType === "INTEGER" || qType === "NUMERICAL" ? [] : qOpts.filter((o) => o.text.trim()),
+          numericalAnswer: isNumeric ? Number(qNum) : null,
+          options: isNumeric ? [] : qOpts.filter((o) => o.text.trim()),
           solutionText: qSol || undefined,
           positiveMarks: modalSec.sec.positiveMarks,
           negativeMarks: modalSec.sec.negativeMarks,
@@ -357,40 +416,85 @@ function CombinedTestsInner() {
   const toggleSectionStatus = async (sec: CombinedSection) => {
     if (!activeTest) return;
     const next = sec.status === "READY" ? "OPEN" : "READY";
+    if (next === "READY") {
+      const missing = sec.questions
+        .map((tq, i) => (isQAnswered(tq.question) ? null : `Q${i + 1}`))
+        .filter((x): x is string => Boolean(x));
+      if (missing.length > 0) {
+        setErr(
+          t(
+            `Mark the correct answer on ${sec.name} (${missing.join(", ")}) before marking this section Ready.`,
+            `इस अनुभाग को तैयार चिह्नित करने से पहले ${sec.name} (${missing.join(", ")}) का उत्तर चिह्नित करें।`
+          )
+        );
+        return;
+      }
+    }
+    setErr(null);
     const res = await fetch(`/api/tests/${activeTest.id}/sections/${sec.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: next }),
     });
-    if (res.ok) {
-      setMsg(
-        next === "READY"
-          ? t(`"${sec.name}" marked Ready!`, `"${sec.name}" तैयार चिह्नित किया गया!`)
-          : t(`"${sec.name}" reopened for editing.`, `"${sec.name}" फिर से संपादन के लिए खोला गया।`)
-      );
-      await loadAll();
+    const d = await safeReadJson(res);
+    if (!res.ok) {
+      setErr(String(d.error || "Unable to update section status."));
+      return;
     }
+    setMsg(
+      next === "READY"
+        ? t(`"${sec.name}" marked Ready!`, `"${sec.name}" तैयार चिह्नित किया गया!`)
+        : t(`"${sec.name}" reopened for editing.`, `"${sec.name}" फिर से संपादन के लिए खोला गया।`)
+    );
+    await loadAll();
   };
 
   const publishOrSubmit = async (approvalStatus: "PENDING_APPROVAL" | "PUBLISHED") => {
     if (!activeTest) return;
+    const missingList: string[] = [];
+    for (const sec of activeTest.sections) {
+      sec.questions.forEach((tq, i) => {
+        if (!isQAnswered(tq.question)) {
+          missingList.push(`${sec.name} Q${i + 1}`);
+        }
+      });
+    }
+    if (missingList.length > 0) {
+      setErr(
+        t(
+          `Cannot submit yet — mark answers directly on: ${missingList.slice(0, 10).join(", ")}${missingList.length > 10 ? ` (+${missingList.length - 10} more)` : ""}.`,
+          `अभी जमा नहीं किया जा सकता — कृपया इन प्रश्नों पर उत्तर चिह्नित करें: ${missingList.slice(0, 10).join(", ")}${missingList.length > 10 ? ` (+${missingList.length - 10})` : ""}।`
+        )
+      );
+      return;
+    }
+    setErr(null);
     const res = await fetch(`/api/tests/${activeTest.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ approvalStatus }),
     });
-    if (res.ok) {
-      setMsg(
-        approvalStatus === "PUBLISHED"
-          ? t(`Combined paper "${activeTest.title}" published to students!`, `"${activeTest.title}" विद्यार्थियों के लिए प्रकाशित हो गया!`)
-          : t(`Submitted "${activeTest.title}" for admin approval.`, `"${activeTest.title}" एडमिन अनुमोदन के लिए भेजा गया।`)
-      );
-      await loadAll();
+    const d = await safeReadJson(res);
+    if (!res.ok) {
+      setErr(String(d.error || "Unable to submit paper."));
+      return;
     }
+    setMsg(
+      approvalStatus === "PUBLISHED"
+        ? t(`Combined paper "${activeTest.title}" published to students!`, `"${activeTest.title}" विद्यार्थियों के लिए प्रकाशित हो गया!`)
+        : t(`Submitted "${activeTest.title}" for admin approval.`, `"${activeTest.title}" एडमिन अनुमोदन के लिए भेजा गया।`)
+    );
+    await loadAll();
   };
 
   const totalQs = activeTest ? activeTest.sections.reduce((s, sec) => s + sec.questions.length, 0) : 0;
   const readyCount = activeTest ? activeTest.sections.filter((s) => s.status === "READY").length : 0;
+  const unansweredTotal = activeTest
+    ? activeTest.sections.reduce(
+        (sum, sec) => sum + sec.questions.filter((tq) => !isQAnswered(tq.question)).length,
+        0
+      )
+    : 0;
 
   return (
     <AppShell>
@@ -722,20 +826,28 @@ function CombinedTestsInner() {
                         {localizeTrack(activeTest.examTrack, lang)} · {activeTest.durationMinutes} min · {totalQs} {t("questions added", "प्रश्न जोड़े गए")} · {activeTest.totalMarks} {t("total marks", "कुल अंक")} · {readyCount}/{activeTest.sections.length} {t("sections ready", "अनुभाग तैयार")}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {activeTest.approvalStatus !== "PUBLISHED" && totalQs > 0 && (
-                        isAdmin ? (
-                          <Button onClick={() => publishOrSubmit("PUBLISHED")}>
-                            <Send className="h-4 w-4" /> {t("Publish Paper", "पेपर प्रकाशित करें")}
-                          </Button>
-                        ) : (
-                          <Button onClick={() => publishOrSubmit("PENDING_APPROVAL")}>
-                            <Send className="h-4 w-4" /> {t("Submit for Approval", "अनुमोदन के लिए भेजें")}
-                          </Button>
-                        )
-                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {activeTest.approvalStatus !== "PUBLISHED" && totalQs > 0 && (
+                          isAdmin ? (
+                            <Button onClick={() => publishOrSubmit("PUBLISHED")}>
+                              <Send className="h-4 w-4" /> {t("Publish Paper", "पेपर प्रकाशित करें")}
+                            </Button>
+                          ) : (
+                            <Button onClick={() => publishOrSubmit("PENDING_APPROVAL")}>
+                              <Send className="h-4 w-4" /> {t("Submit for Approval", "अनुमोदन के लिए भेजें")}
+                            </Button>
+                          )
+                        )}
+                      </div>
                     </div>
-                  </div>
+                    {totalQs > 0 && unansweredTotal > 0 && (
+                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
+                        {t(
+                          `${unansweredTotal} question(s) need answers marked directly below before submitting this paper for approval.`,
+                          `अनुमोदन के लिए भेजने से पहले नीचे दिए गए ${unansweredTotal} प्रश्नों पर उत्तर चिह्नित करें।`
+                        )}
+                      </div>
+                    )}
                 </Card>
 
                 {/* Sections */}
@@ -819,39 +931,148 @@ function CombinedTestsInner() {
                               : t("Waiting for assigned teacher to add questions to this section.", "संबंधित शिक्षक द्वारा प्रश्न जोड़ने की प्रतीक्षा है।")}
                           </p>
                         ) : (
-                          sec.questions.map((tq, qIdx) => (
-                            <div
-                              key={tq.id}
-                              className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border)] p-3"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono text-xs font-bold text-[#1E3A8A] dark:text-blue-400">
-                                    Q{qIdx + 1}.
-                                  </span>
-                                  <Badge variant="neutral">{localizeQuestionType(tq.question.type, lang)}</Badge>
-                                  <Badge variant="neutral">{localizeDifficulty(tq.question.difficulty, lang)}</Badge>
-                                  {tq.question.imageUrl && <Badge variant="cobalt">{t("Photo", "फ़ोटो")}</Badge>}
-                                  <span className="text-[10px] text-[var(--fg-muted)]">{tq.question.chapter.name}</span>
-                                </div>
-                                <p className="mt-1 text-xs text-[var(--fg)]"><MathText text={tq.question.prompt} /></p>
-                                {tq.question.imageUrl && (
-                                  <div className="mt-2 max-w-sm">
-                                    <QuestionAttachment url={tq.question.imageUrl} alt={`Q${qIdx + 1}`} compact />
+                          sec.questions.map((tq, qIdx) => {
+                            const q = tq.question;
+                            const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
+                            const answered = isQAnswered(q);
+                            const canMark = editable && (sec.status !== "READY" || isAdmin);
+                            const correctOpts = (q.options || []).filter((o) => o.isCorrect).map((o) => o.label);
+                            const draftNum =
+                              inlineNumVals[q.id] !== undefined
+                                ? inlineNumVals[q.id]
+                                : q.numericalAnswer !== null && q.numericalAnswer !== undefined
+                                ? String(q.numericalAnswer)
+                                : "";
+                            return (
+                              <div
+                                key={tq.id}
+                                className={`flex items-start justify-between gap-3 rounded-xl border p-3 transition-colors ${
+                                  answered
+                                    ? "border-[var(--border)] bg-[var(--surface)]"
+                                    : "border-amber-300 bg-amber-50/20 dark:border-amber-800/80 dark:bg-amber-950/10"
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1 space-y-2">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-xs font-bold text-[#1E3A8A] dark:text-blue-400">
+                                      Q{qIdx + 1}.
+                                    </span>
+                                    <Badge variant="neutral">{localizeQuestionType(q.type, lang)}</Badge>
+                                    <Badge variant="neutral">{localizeDifficulty(q.difficulty, lang)}</Badge>
+                                    <Badge variant={answered ? "emerald" : "crimson"}>
+                                      {answered
+                                        ? isNum
+                                          ? `${t("Ans", "उत्तर")}: ${q.numericalAnswer}`
+                                          : `${t("Ans", "उत्तर")}: ${correctOpts.join(", ")}`
+                                        : t("Mark Answer Required", "उत्तर चिह्नित करें")}
+                                    </Badge>
+                                    {q.imageUrl && <Badge variant="cobalt">{t("Photo", "फ़ोटो")}</Badge>}
+                                    <span className="text-[10px] text-[var(--fg-muted)]">{q.chapter.name}</span>
                                   </div>
+                                  <p className="text-xs text-[var(--fg)]"><MathText text={q.prompt} /></p>
+                                  {q.imageUrl && (
+                                    <div className="max-w-sm">
+                                      <QuestionAttachment url={q.imageUrl} alt={`Q${qIdx + 1}`} compact />
+                                    </div>
+                                  )}
+
+                                  {/* Inline Answer Marking — Value box for Integer/Numerical (NO options), clickable options for MCQ */}
+                                  {isNum ? (
+                                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                                      <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                        {q.type === "INTEGER"
+                                          ? t("Integer Value:", "पूर्णांक मान:")
+                                          : t("Numerical Value:", "संख्यात्मक मान:")}
+                                      </span>
+                                      {canMark ? (
+                                        <>
+                                          <Input
+                                            type="number"
+                                            step={q.type === "INTEGER" ? "1" : "any"}
+                                            value={draftNum}
+                                            onChange={(e) =>
+                                              setInlineNumVals((p) => ({ ...p, [q.id]: e.target.value }))
+                                            }
+                                            placeholder={q.type === "INTEGER" ? t("e.g. 5", "उदा. 5") : t("e.g. 12.5", "उदा. 12.5")}
+                                            className="h-7 w-28 font-mono text-xs font-bold"
+                                          />
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={savingAnsId === q.id || draftNum.trim() === ""}
+                                            onClick={() =>
+                                              saveQAnswer(q, { numericalAnswer: Number(draftNum) })
+                                            }
+                                            className="h-7 px-2.5 text-[11px]"
+                                          >
+                                            {savingAnsId === q.id ? t("Saving…", "सहेज रहे…") : t("Save Answer", "उत्तर सहेजें")}
+                                          </Button>
+                                        </>
+                                      ) : (
+                                        <span className="font-mono text-xs font-bold text-[var(--fg)]">
+                                          {q.numericalAnswer ?? t("Not marked", "अचिह्नित")}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (q.options || []).length > 0 ? (
+                                    <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2">
+                                      {(q.options || []).map((o) => {
+                                        const isMulti = q.type === "MULTIPLE_CHOICE";
+                                        const nextLabels = isMulti
+                                          ? o.isCorrect
+                                            ? correctOpts.filter((l) => l !== o.label)
+                                            : [...correctOpts, o.label]
+                                          : [o.label];
+                                        return (
+                                          <button
+                                            key={o.id}
+                                            type="button"
+                                            disabled={!canMark || savingAnsId === q.id}
+                                            onClick={() => {
+                                              if (!canMark) return;
+                                              if (nextLabels.length === 0) return;
+                                              saveQAnswer(q, { correctOptions: nextLabels });
+                                            }}
+                                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                                              o.isCorrect
+                                                ? "border-emerald-500 bg-emerald-50 font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                                                : canMark
+                                                ? "cursor-pointer border-[var(--border)] bg-[var(--surface-muted)]/30 hover:border-[#1E3A8A]"
+                                                : "border-[var(--border)] bg-[var(--surface-muted)]/20 opacity-85"
+                                            }`}
+                                          >
+                                            <span
+                                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold ${
+                                                o.isCorrect
+                                                  ? "bg-emerald-600 text-white"
+                                                  : "bg-[var(--surface)] text-[var(--fg-muted)]"
+                                              }`}
+                                            >
+                                              {o.label}
+                                            </span>
+                                            <span className="min-w-0 flex-1 truncate">
+                                              <MathText text={o.text} />
+                                            </span>
+                                            {o.isCorrect && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : null}
+                                </div>
+                                {editable && sec.status !== "READY" && (
+                                  <button
+                                    onClick={() => removeQuestion(sec.id, q.id)}
+                                    className="cursor-pointer rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+                                    title="Remove question"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
                                 )}
                               </div>
-                              {editable && sec.status !== "READY" && (
-                                <button
-                                  onClick={() => removeQuestion(sec.id, tq.question.id)}
-                                  className="cursor-pointer rounded-lg p-1.5 text-red-500 hover:bg-red-50"
-                                  title="Remove question"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              )}
-                            </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
                     </Card>
@@ -1026,9 +1247,21 @@ function CombinedTestsInner() {
                   />
                 </div>
                 {qType === "INTEGER" || qType === "NUMERICAL" ? (
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold">{t("Correct Numeric Answer", "सही संख्यात्मक उत्तर")}</label>
-                    <Input type="number" step="any" value={qNum} onChange={(e) => setQNum(e.target.value)} required />
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+                    <label className="mb-1 block text-xs font-semibold text-amber-900 dark:text-amber-300">
+                      {qType === "INTEGER"
+                        ? t("Write Integer Answer Value (No Options) *", "पूर्णांक उत्तर मान लिखें (कोई विकल्प नहीं) *")
+                        : t("Write Numerical Answer Value (No Options) *", "संख्यात्मक उत्तर मान लिखें (कोई विकल्प नहीं) *")}
+                    </label>
+                    <Input
+                      type="number"
+                      step={qType === "INTEGER" ? "1" : "any"}
+                      placeholder={qType === "INTEGER" ? t("e.g. 5", "उदा. 5") : t("e.g. 12.5", "उदा. 12.5")}
+                      value={qNum}
+                      onChange={(e) => setQNum(e.target.value)}
+                      className="max-w-xs bg-[var(--surface)] font-mono font-bold"
+                      required
+                    />
                   </div>
                 ) : (
                   <div className="space-y-2">

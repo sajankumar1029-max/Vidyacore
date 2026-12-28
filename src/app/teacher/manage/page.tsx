@@ -29,7 +29,9 @@ interface QLite {
   imageUrl?: string | null;
   type: string;
   difficulty: string;
+  numericalAnswer?: number | null;
   subject: { name: string };
+  options?: Array<{ id: string; label: string; text: string; isCorrect?: boolean }>;
 }
 
 export default function TeacherManagePage() {
@@ -37,6 +39,8 @@ export default function TeacherManagePage() {
   const [catalog, setCatalog] = useState<Catalog>({ subjects: [], batches: [] });
   const [allowedTracks, setAllowedTracks] = useState<string[]>(["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"]);
   const [questions, setQuestions] = useState<QLite[]>([]);
+  const [inlineNumVals, setInlineNumVals] = useState<Record<string, string>>({});
+  const [savingAnsId, setSavingAnsId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -156,10 +160,71 @@ export default function TeacherManagePage() {
     }
   };
 
+  const isQAnswered = (q: QLite) => {
+    const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
+    if (isNum) {
+      if (q.numericalAnswer === null || q.numericalAnswer === undefined) return false;
+      if (!Number.isFinite(q.numericalAnswer)) return false;
+      if (q.type === "INTEGER" && !Number.isInteger(q.numericalAnswer)) return false;
+      return true;
+    }
+    return Boolean(q.options?.some((o) => o.isCorrect));
+  };
+
+  const saveQAnswer = async (
+    q: QLite,
+    payload: { correctOptions?: string[]; numericalAnswer?: number | null }
+  ) => {
+    setSavingAnsId(q.id);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/questions/${q.id}/answer`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await safeReadJson(res);
+      if (!res.ok) {
+        setErr(String(d.error || "Unable to save answer."));
+        return;
+      }
+      const updated = d.question as QLite | undefined;
+      if (updated) {
+        setQuestions((prev) =>
+          prev.map((item) =>
+            item.id === q.id
+              ? { ...item, numericalAnswer: updated.numericalAnswer, options: updated.options }
+              : item
+          )
+        );
+      }
+      setInlineNumVals((prev) => {
+        const copy = { ...prev };
+        delete copy[q.id];
+        return copy;
+      });
+      setMsg("Answer marked and saved!");
+    } finally {
+      setSavingAnsId(null);
+    }
+  };
+
   const createTest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedQs.length === 0) {
       setErr("Select at least one question from the bank.");
+      return;
+    }
+    const missingAnswers = selectedQs
+      .map((id, i) => {
+        const q = questions.find((x) => x.id === id);
+        return q && !isQAnswered(q) ? `Q${i + 1}` : null;
+      })
+      .filter((x): x is string => Boolean(x));
+    if (missingAnswers.length > 0) {
+      setErr(
+        `Mark the correct answer on ${missingAnswers.join(", ")} before saving & submitting the test for approval.`
+      );
       return;
     }
     setSaving(true);
@@ -523,34 +588,125 @@ export default function TeacherManagePage() {
               <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
                 Select Questions ({selectedQs.length} selected · {selectedQs.length * tPos} total marks · filtered for {tTrack.replace("_", " ")})
               </p>
-              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
                 {questions
                   .filter((q) => isSubjectAllowedForTrack(q.subject.name, tTrack))
                   .map((q) => {
                   const checked = selectedQs.includes(q.id);
+                  const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
+                  const answered = isQAnswered(q);
+                  const correctOpts = (q.options || []).filter((o) => o.isCorrect).map((o) => o.label);
+                  const draftNum =
+                    inlineNumVals[q.id] !== undefined
+                      ? inlineNumVals[q.id]
+                      : q.numericalAnswer !== null && q.numericalAnswer !== undefined
+                      ? String(q.numericalAnswer)
+                      : "";
                   return (
-                    <label key={q.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs ${checked ? "border-[#1E3A8A] bg-blue-50/50 dark:bg-blue-950/30" : "border-[var(--border)]"}`}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => setSelectedQs((prev) => (checked ? prev.filter((id) => id !== q.id) : [...prev, q.id]))}
-                        className="mt-0.5 h-4 w-4 accent-[#1E3A8A]"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="mb-1 flex flex-wrap gap-1.5">
-                          <Badge variant="cobalt">{q.subject.name}</Badge>
-                          <Badge variant="neutral">{q.type}</Badge>
-                          <Badge variant={q.difficulty === "HARD" ? "crimson" : "emerald"}>{q.difficulty}</Badge>
-                          {q.imageUrl && <Badge variant="amber">Attachment</Badge>}
-                        </div>
-                        <p className="line-clamp-2 text-[var(--fg)]"><MathText text={q.prompt} /></p>
-                        {q.imageUrl && (
-                          <div className="mt-1.5 max-w-xs">
-                            <QuestionAttachment url={q.imageUrl} alt="Question preview" compact />
+                    <div
+                      key={q.id}
+                      className={`rounded-xl border p-3 text-xs transition-colors ${
+                        checked
+                          ? answered
+                            ? "border-[#1E3A8A] bg-blue-50/40 dark:bg-blue-950/25"
+                            : "border-amber-400 bg-amber-50/30 dark:bg-amber-950/20"
+                          : "border-[var(--border)]"
+                      }`}
+                    >
+                      <label className="flex cursor-pointer items-start gap-3">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => setSelectedQs((prev) => (checked ? prev.filter((id) => id !== q.id) : [...prev, q.id]))}
+                          className="mt-0.5 h-4 w-4 accent-[#1E3A8A]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-1 flex flex-wrap gap-1.5">
+                            <Badge variant="cobalt">{q.subject.name}</Badge>
+                            <Badge variant="neutral">{q.type}</Badge>
+                            <Badge variant={q.difficulty === "HARD" ? "crimson" : "emerald"}>{q.difficulty}</Badge>
+                            <Badge variant={answered ? "emerald" : "crimson"}>
+                              {answered
+                                ? isNum
+                                  ? `Ans: ${q.numericalAnswer}`
+                                  : `Ans: ${correctOpts.join(", ")}`
+                                : "Mark Answer Required"}
+                            </Badge>
+                            {q.imageUrl && <Badge variant="amber">Attachment</Badge>}
                           </div>
-                        )}
-                      </div>
-                    </label>
+                          <p className="line-clamp-2 text-[var(--fg)]"><MathText text={q.prompt} /></p>
+                          {q.imageUrl && (
+                            <div className="mt-1.5 max-w-xs">
+                              <QuestionAttachment url={q.imageUrl} alt="Question preview" compact />
+                            </div>
+                          )}
+                        </div>
+                      </label>
+
+                      {/* Direct inline answer marking when question is checked */}
+                      {checked && (
+                        <div className="mt-2.5 border-t border-[var(--border)]/70 pt-2 pl-7">
+                          {isNum ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                {q.type === "INTEGER" ? "Integer Value (No Options):" : "Numerical Value (No Options):"}
+                              </span>
+                              <Input
+                                type="number"
+                                step={q.type === "INTEGER" ? "1" : "any"}
+                                value={draftNum}
+                                onChange={(e) => setInlineNumVals((p) => ({ ...p, [q.id]: e.target.value }))}
+                                placeholder={q.type === "INTEGER" ? "e.g. 5" : "e.g. 12.5"}
+                                className="h-7 w-28 bg-[var(--surface)] font-mono text-xs font-bold"
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={savingAnsId === q.id || draftNum.trim() === ""}
+                                onClick={() => saveQAnswer(q, { numericalAnswer: Number(draftNum) })}
+                                className="h-7 px-2.5 text-[11px]"
+                              >
+                                {savingAnsId === q.id ? "Saving…" : "Save Answer"}
+                              </Button>
+                            </div>
+                          ) : (q.options || []).length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="mr-1 text-[10px] font-semibold uppercase text-[var(--fg-muted)]">
+                                Mark Answer:
+                              </span>
+                              {(q.options || []).map((o) => {
+                                const isMulti = q.type === "MULTIPLE_CHOICE";
+                                const nextLabels = isMulti
+                                  ? o.isCorrect
+                                    ? correctOpts.filter((l) => l !== o.label)
+                                    : [...correctOpts, o.label]
+                                  : [o.label];
+                                return (
+                                  <button
+                                    key={o.id}
+                                    type="button"
+                                    disabled={savingAnsId === q.id}
+                                    onClick={() => {
+                                      if (nextLabels.length === 0) return;
+                                      saveQAnswer(q, { correctOptions: nextLabels });
+                                    }}
+                                    className={`h-7 min-w-7 cursor-pointer rounded-lg border px-2 font-mono text-xs font-bold transition-colors ${
+                                      o.isCorrect
+                                        ? "border-emerald-600 bg-emerald-600 text-white"
+                                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:border-[#1E3A8A]"
+                                    }`}
+                                    title={o.text}
+                                  >
+                                    {o.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

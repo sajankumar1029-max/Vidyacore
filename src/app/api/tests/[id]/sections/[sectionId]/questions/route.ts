@@ -192,6 +192,32 @@ export async function POST(
         };
       });
 
+      // Require faculty to mark every answer directly before saving into section
+      const unansweredBatch: string[] = [];
+      for (const p of prepared) {
+        const isNum = p.qType === "INTEGER" || p.qType === "NUMERICAL";
+        if (isNum) {
+          if (p.numericalAnswer === null || !Number.isFinite(p.numericalAnswer)) {
+            unansweredBatch.push(`Q${p.idx + 1}`);
+          } else if (p.qType === "INTEGER" && !Number.isInteger(p.numericalAnswer)) {
+            return NextResponse.json(
+              { error: `Q${p.idx + 1}: Integer-type questions require a whole number.` },
+              { status: 400 }
+            );
+          }
+        } else if (!p.options.some((o: { isCorrect: boolean }) => o.isCorrect)) {
+          unansweredBatch.push(`Q${p.idx + 1}`);
+        }
+      }
+      if (unansweredBatch.length > 0) {
+        return NextResponse.json(
+          {
+            error: `Please mark the correct answer on ${unansweredBatch.join(", ")} before saving.`,
+          },
+          { status: 400 }
+        );
+      }
+
       // ONE batch duplicate lookup
       const hashes = Array.from(new Set(prepared.map((p: { contentHash: string }) => p.contentHash)));
       const existingRows = await prisma.question.findMany({
@@ -301,6 +327,27 @@ export async function POST(
     const posMarks = toFiniteOr(body.positiveMarks, section.positiveMarks);
     const negMarks = toFiniteOr(body.negativeMarks, section.negativeMarks);
     const isNumeric = qType === "INTEGER" || qType === "NUMERICAL";
+    const parsedNum = isNumeric ? toNullableFinite(body.numericalAnswer) : null;
+    if (isNumeric) {
+      if (parsedNum === null) {
+        return NextResponse.json(
+          { error: "Please enter the numeric answer value before saving this question." },
+          { status: 400 }
+        );
+      }
+      if (qType === "INTEGER" && !Number.isInteger(parsedNum)) {
+        return NextResponse.json(
+          { error: "Integer-type questions require a whole number." },
+          { status: 400 }
+        );
+      }
+    } else if (!Array.isArray(body.options) || !body.options.some((o: { isCorrect?: boolean }) => Boolean(o?.isCorrect))) {
+      return NextResponse.json(
+        { error: "Please mark at least one correct option before saving this question." },
+        { status: 400 }
+      );
+    }
+
     const hashSeed = imageUrl ? `${prompt.toLowerCase()}:${imageUrl}` : `${prompt.toLowerCase()}:${section.test.medium}`;
     const contentHash = createHash("sha256").update(hashSeed).digest("hex").slice(0, 24);
 

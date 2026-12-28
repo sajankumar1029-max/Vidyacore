@@ -251,13 +251,34 @@ export async function POST(req: NextRequest) {
     }
     const rawQuestions = await prisma.question.findMany({
       where: { id: { in: d.questionIds } },
-      include: { subject: true },
+      include: { subject: true, options: { select: { isCorrect: true } } },
     });
     const questions = rawQuestions.filter((q) => isSubjectAllowedForTrack(q.subject.name, d.examTrack));
     if (questions.length === 0) {
       return NextResponse.json(
         {
           error: `No valid ${d.examTrack.replace("_", " ")} questions selected. (Biology is excluded from JEE; Mathematics is excluded from NEET.)`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const unansweredQs = questions
+      .map((q, i) => {
+        const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
+        if (isNum) {
+          if (q.numericalAnswer === null || !Number.isFinite(q.numericalAnswer)) return `Q${i + 1}`;
+          if (q.type === "INTEGER" && !Number.isInteger(q.numericalAnswer)) return `Q${i + 1}`;
+          return null;
+        }
+        return q.options.some((o) => o.isCorrect) ? null : `Q${i + 1}`;
+      })
+      .filter((x): x is string => Boolean(x));
+
+    if (unansweredQs.length > 0 && d.publishNow) {
+      return NextResponse.json(
+        {
+          error: `Please mark the correct answer on ${unansweredQs.join(", ")} before submitting the test for approval.`,
         },
         { status: 400 }
       );
