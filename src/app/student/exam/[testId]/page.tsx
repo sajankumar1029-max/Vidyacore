@@ -423,20 +423,74 @@ export default function CBTExamPage() {
               </div>
             )}
 
-            {curQ.imageUrl ? (
-              <div className="space-y-3">
-                <QuestionAttachment url={curQ.imageUrl} alt={t("Question attachment", "प्रश्न संलग्नक")} />
-                {curQ.prompt && (
-                  <p className="whitespace-pre-line text-xs leading-relaxed text-[var(--fg-muted)]">
-                    <MathText text={curQ.prompt} />
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="whitespace-pre-line text-base font-medium leading-relaxed text-[var(--fg)]">
-                <MathText text={curQ.prompt} />
-              </p>
-            )}
+            {(() => {
+              const isPrintedPdfQ =
+                Boolean(curQ.imageUrl) &&
+                /Printed\s+(?:Question\s+)?Paper|मुद्रित\s+प्रश्न-पत्र|Refer\s+to\s+printed\s+PDF/i.test(
+                  curQ.prompt || ""
+                );
+
+              // Collect unique printed PDF page URLs across the whole test in order
+              const uniquePages: Array<{ url: string; label: string }> = [];
+              if (isPrintedPdfQ) {
+                for (const s of sections) {
+                  for (const tq of s.questions) {
+                    const u = tq.question.imageUrl;
+                    if (u && !uniquePages.some((p) => p.url === u)) {
+                      const pm = /(?:Page|पृष्ठ)\s*(\d+)/i.exec(tq.question.prompt || "");
+                      uniquePages.push({
+                        url: u,
+                        label: pm
+                          ? t(`Page ${pm[1]}`, `पृष्ठ ${pm[1]}`)
+                          : t(`Page ${uniquePages.length + 1}`, `पृष्ठ ${uniquePages.length + 1}`),
+                      });
+                    }
+                  }
+                }
+              }
+
+              return curQ.imageUrl ? (
+                <div className="space-y-3">
+                  {isPrintedPdfQ && uniquePages.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/50 px-2.5 py-1.5">
+                      <span className="mr-1 text-[11px] font-semibold text-[var(--fg-muted)]">
+                        {t("Printed Pages:", "मूल पृष्ठ:")}
+                      </span>
+                      {uniquePages.map((pg, i) => (
+                        <a
+                          key={pg.url}
+                          href={pg.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                            pg.url === curQ.imageUrl
+                              ? "bg-[#1E3A8A] text-white"
+                              : "border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                          }`}
+                          title={pg.url === curQ.imageUrl ? `Current page (${pg.label})` : `Open ${pg.label}`}
+                        >
+                          {pg.label || `P${i + 1}`}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  <QuestionAttachment
+                    url={curQ.imageUrl}
+                    alt={t("Printed question paper", "मुद्रित प्रश्न-पत्र")}
+                    zoomable
+                  />
+                  {!isPrintedPdfQ && curQ.prompt && (
+                    <p className="whitespace-pre-line text-xs leading-relaxed text-[var(--fg-muted)]">
+                      <MathText text={curQ.prompt} />
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="whitespace-pre-line text-base font-medium leading-relaxed text-[var(--fg)]">
+                  <MathText text={curQ.prompt} />
+                </p>
+              );
+            })()}
 
             {Array.isArray(curQ.matchPairs) && curQ.matchPairs.length > 0 && (
               <div className="mt-4 overflow-hidden rounded-xl border border-[var(--border)]">
@@ -474,6 +528,34 @@ export default function CBTExamPage() {
                   <Button size="sm" variant="secondary" className="mt-2" onClick={() => saveAnswerRemote(curQ.id, state)}>
                     {t("Save Value", "उत्तर सहेजें")}
                   </Button>
+                </div>
+              ) : Boolean(curQ.imageUrl) &&
+                curQ.options.every((o) => !o.text || o.text.trim().toUpperCase() === o.label.toUpperCase() || /^(Option|विकल्प)\s+[A-D]$/i.test(o.text.trim())) ? (
+                <div>
+                  <p className="mb-2 text-xs font-semibold text-[var(--fg-muted)]">
+                    {curQ.type === "MULTIPLE_CHOICE"
+                      ? t("Mark all correct option(s) for this question:", "इस प्रश्न के सभी सही विकल्प चुनें:")
+                      : t("Select your answer option (OMR):", "अपना सही विकल्प चुनें (OMR):")}
+                  </p>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {curQ.options.map((opt) => {
+                      const selected = state.selectedOptions.includes(opt.label);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleOptionToggle(opt.label)}
+                          className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border-2 text-sm font-bold transition-all ${
+                            selected
+                              ? "border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-sm dark:border-blue-500 dark:bg-blue-600"
+                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg)] hover:border-[#1E3A8A]/60 hover:bg-blue-50/40 dark:hover:bg-blue-950/30"
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-2.5">

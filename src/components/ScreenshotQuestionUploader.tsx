@@ -17,6 +17,11 @@ import { useLang } from "./LanguageContext";
 import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
 import { sortQuestionsForExam } from "@/lib/question-parser";
+import {
+  PrintedPdfPaperBuilder,
+  PrintedQuestionRow,
+  UploadedPdfPage,
+} from "./PrintedPdfPaperBuilder";
 
 export interface ScreenshotDraftItem {
   imageUrl?: string;
@@ -113,7 +118,12 @@ export function ScreenshotQuestionUploader({
   const [drafts, setDrafts] = useState<ScreenshotDraftItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
-  const [pdfMode, setPdfMode] = useState<"text" | "visual">("text");
+  const [pdfMode, setPdfMode] = useState<"exact" | "visual" | "text">("exact");
+  const [printedPdf, setPrintedPdf] = useState<{
+    fileName: string;
+    pages: UploadedPdfPage[];
+    initialRows: PrintedQuestionRow[];
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -206,11 +216,111 @@ export function ScreenshotQuestionUploader({
     setInfo(null);
     setOcrHint(null);
     try {
+      const incomingPdfs = fileList.filter(
+        (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
+      );
+
+      // 0. Exact Printed PDF Mode (renders every page verbatim — zero OCR loss!)
+      if (pdfMode === "exact" && incomingPdfs.length > 0) {
+        const pdfFile = incomingPdfs[0];
+        const { renderPdfPagesExact } = await import("@/lib/pdf-page-renderer");
+        const rendered = await renderPdfPagesExact(pdfFile, (label) => setUploadStatus(label));
+
+        if (rendered.pages.length === 0) {
+          setError(
+            t(
+              "Could not render pages from this PDF. Try another PDF file.",
+              "इस PDF के पृष्ठ लोड नहीं हो सके। कृपया दूसरी PDF फ़ाइल चुनें।"
+            )
+          );
+          return;
+        }
+
+        const uploadedPages: UploadedPdfPage[] = [];
+        const BATCH = 2;
+        for (let i = 0; i < rendered.pages.length; i += BATCH) {
+          const slice = rendered.pages.slice(i, i + BATCH);
+          setUploadStatus(
+            t(
+              `Uploading printed pages (${Math.min(i + BATCH, rendered.pages.length)} of ${rendered.pages.length})…`,
+              `मूल पृष्ठ अपलोड हो रहे हैं (${Math.min(i + BATCH, rendered.pages.length)} / ${rendered.pages.length})…`
+            )
+          );
+          const batchRes = await Promise.all(
+            slice.map(async (p) => {
+              let imageUrl = p.previewDataUrl;
+              try {
+                imageUrl = await uploadCroppedImage(p.blob, p.ext, `printed_p${p.pageNumber}_${Date.now()}`);
+              } catch {
+                // Keep data URL fallback only if storage upload fails
+              }
+              return {
+                pageNumber: p.pageNumber,
+                imageUrl,
+                previewDataUrl: p.previewDataUrl,
+                detectedQNums: p.detectedQNums,
+              };
+            })
+          );
+          uploadedPages.push(...batchRes);
+        }
+
+        const fallbackSubj =
+          subjects.find((s) => s.id === defaultSubjectId) || subjects[0];
+
+        let initialRows: PrintedQuestionRow[];
+        if (rendered.detectedQuestions.length > 0) {
+          initialRows = rendered.detectedQuestions.map((dq, idx) => {
+            const matchedSubj = dq.subjectHint
+              ? subjects.find((s) =>
+                  s.name.toLowerCase().includes(dq.subjectHint.toLowerCase())
+                ) || fallbackSubj
+              : fallbackSubj;
+            const validType: PrintedQuestionRow["type"] =
+              dq.typeHint === "MULTIPLE_CHOICE" ||
+              dq.typeHint === "INTEGER" ||
+              dq.typeHint === "NUMERICAL"
+                ? dq.typeHint
+                : "SINGLE_CHOICE";
+            return {
+              qNum: idx + 1,
+              pageNumber: dq.pageNumber,
+              type: validType,
+              selectedOptions: [],
+              numericalAnswer: "",
+              subjectId: matchedSubj?.id || "",
+            };
+          });
+        } else {
+          // Scanned / image-only PDF: default to 5 Qs per page (capped at 25 initially; easy to change)
+          const initialCount = Math.min(25, Math.max(5, uploadedPages.length * 4));
+          initialRows = Array.from({ length: initialCount }, (_, idx) => ({
+            qNum: idx + 1,
+            pageNumber: uploadedPages[Math.min(uploadedPages.length - 1, Math.floor((idx * uploadedPages.length) / initialCount))]?.pageNumber || 1,
+            type: "SINGLE_CHOICE" as const,
+            selectedOptions: [],
+            numericalAnswer: "",
+            subjectId: fallbackSubj?.id || "",
+          }));
+        }
+
+        setPrintedPdf({
+          fileName: pdfFile.name,
+          pages: uploadedPages,
+          initialRows,
+        });
+        setInfo(
+          t(
+            `Rendered ${uploadedPages.length} exact printed page(s)${rendered.truncated ? ` (first 25 of ${rendered.totalPagesInPdf})` : ""}. Mark the answer key below and click Save!`,
+            `${uploadedPages.length} मूल PDF पृष्ठ तैयार। नीचे सही उत्तर चिह्नित करें और सहेजें!`
+          )
+        );
+        return;
+      }
+
       const pdfFiles =
         pdfMode === "visual"
-          ? fileList.filter(
-              (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
-            )
+          ? incomingPdfs
           : [];
       const otherFiles =
         pdfMode === "visual"
@@ -534,6 +644,27 @@ export function ScreenshotQuestionUploader({
 
   return (
     <div className="space-y-4" onPaste={handlePaste}>
+      {printedPdf ? (
+        <PrintedPdfPaperBuilder
+          fileName={printedPdf.fileName}
+          pages={printedPdf.pages}
+          initialRows={printedPdf.initialRows}
+          subjects={subjects}
+          defaultSubjectId={defaultSubjectId}
+          defaultMedium={resolvedDefaultMedium}
+          saveLabel={saveLabel}
+          onReset={() => {
+            setPrintedPdf(null);
+            setInfo(null);
+            setError(null);
+          }}
+          onSave={async (items) => {
+            await onSave(items);
+            setPrintedPdf(null);
+          }}
+        />
+      ) : (
+      <>
       {/* Universal Dropzone / Camera / Paste Area */}
       <div
         onDragOver={(e) => {
@@ -570,18 +701,18 @@ export function ScreenshotQuestionUploader({
           )}
         </p>
 
-        {/* PDF Extraction Mode Switch — Clean Text default (no screenshot attached) */}
-        <div className="mt-3 inline-flex flex-wrap justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
+        {/* PDF Mode Switch — Exact Printed PDF default (keeps formulas, shapes & layout 100% verbatim!) */}
+        <div className="mt-3 inline-flex flex-wrap justify-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
           <button
             type="button"
-            onClick={() => setPdfMode("text")}
+            onClick={() => setPdfMode("exact")}
             className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
-              pdfMode === "text"
+              pdfMode === "exact"
                 ? "bg-[#1E3A8A] text-white"
                 : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
             }`}
           >
-            {t("Clean Text + Options (No Screenshot)", "साफ़ टेक्स्ट + अलग विकल्प (बिना स्क्रीनशॉट)")}
+            {t("As Printed in PDF (Exact Pages)", "बिल्कुल PDF जैसा (मूल पृष्ठ)")}
           </button>
           <button
             type="button"
@@ -592,7 +723,18 @@ export function ScreenshotQuestionUploader({
                 : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
             }`}
           >
-            {t("Optional: Attach PDF Crop (Diagrams)", "वैकल्पिक: PDF क्रॉप जोड़ें (चित्रों हेतु)")}
+            {t("Crop Each Question", "प्रत्येक प्रश्न क्रॉप करें")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPdfMode("text")}
+            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
+              pdfMode === "text"
+                ? "bg-[#1E3A8A] text-white"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            {t("Extract Text Only", "केवल टेक्स्ट निकालें")}
           </button>
         </div>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -1007,6 +1149,8 @@ export function ScreenshotQuestionUploader({
             );
           })()}
         </div>
+      )}
+      </>
       )}
     </div>
   );

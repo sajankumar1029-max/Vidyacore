@@ -1,30 +1,96 @@
 "use client";
 
-import React from "react";
-import { FileText, ExternalLink, Download } from "lucide-react";
+import React, { useState } from "react";
+import { FileText, ExternalLink, Download, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
 
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp)(\?|$)/i;
+const DATA_IMAGE_RE = /^data:image\//i;
 const PDF_RE = /\.pdf(\?|$)/i;
 
 export function QuestionAttachment({
   url,
   alt = "Question attachment",
   compact = false,
+  zoomable = false,
 }: {
   url: string;
   alt?: string;
   compact?: boolean;
+  zoomable?: boolean;
 }) {
+  const [zoom, setZoom] = useState(100);
+
   if (!url) return null;
 
-  if (IMAGE_RE.test(url)) {
+  if (IMAGE_RE.test(url) || DATA_IMAGE_RE.test(url)) {
+    if (zoomable && !compact) {
+      return (
+        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-2xs dark:border-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800/80">
+            <span className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+              <FileText className="h-3.5 w-3.5 text-[#1E3A8A] dark:text-blue-400" />
+              Exact Printed Question Paper
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(60, z - 20))}
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                title="Zoom out"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[42px] text-center font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                {zoom}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(240, z + 20))}
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                title="Zoom in"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              {zoom !== 100 && (
+                <button
+                  type="button"
+                  onClick={() => setZoom(100)}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                  title="Reset zoom"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+              <a
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-1 inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50 dark:border-slate-600 dark:bg-slate-900 dark:text-blue-300"
+                title="Open full size"
+              >
+                <ExternalLink className="h-3 w-3" /> Full
+              </a>
+            </div>
+          </div>
+          <div className="max-h-[72vh] overflow-auto bg-slate-100 p-2 dark:bg-slate-900">
+            <img
+              src={url}
+              alt={alt}
+              style={{ width: `${zoom}%`, maxWidth: "none" }}
+              className="mx-auto block h-auto rounded-lg bg-white shadow-sm"
+            />
+          </div>
+        </div>
+      );
+    }
+
     return (
       <a href={url} target="_blank" rel="noreferrer" className="block" title="Tap to open full-size image">
         <img
           src={url}
           alt={alt}
           className={`rounded-xl border border-[var(--border)] bg-white object-contain p-1.5 shadow-2xs ${
-            compact ? "max-h-44 w-full" : "max-h-[520px] w-auto max-w-full"
+            compact ? "max-h-44 w-full" : "max-h-[560px] w-auto max-w-full"
           }`}
         />
       </a>
