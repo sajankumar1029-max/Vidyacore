@@ -35,6 +35,7 @@ export default function AdminUsersPage() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("STUDENT");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
+  const [teachingMedium, setTeachingMedium] = useState<"ENGLISH" | "HINDI" | "BOTH">("ENGLISH");
   const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
   const [batchId, setBatchId] = useState("");
 
@@ -83,7 +84,7 @@ export default function AdminUsersPage() {
         role,
         batchId,
         ...(role === "STUDENT" ? { medium } : {}),
-        ...(role === "TEACHER" ? { teachingSections } : {}),
+        ...(role === "TEACHER" ? { teachingSections, teachingMedium } : {}),
       }),
     });
     const d = await res.json();
@@ -92,6 +93,7 @@ export default function AdminUsersPage() {
       setFullName("");
       setEmail("");
       setMedium("ENGLISH");
+      setTeachingMedium("ENGLISH");
       setTeachingSections({});
       load();
     } else alert(d.error);
@@ -177,6 +179,8 @@ export default function AdminUsersPage() {
                 compact
                 value={teachingSections}
                 onChange={setTeachingSections}
+                medium={teachingMedium}
+                onMediumChange={setTeachingMedium}
               />
             )}
             <Button type="submit" size="sm" className="w-full">Create Account</Button>

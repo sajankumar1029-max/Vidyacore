@@ -70,6 +70,7 @@ export default function LoginPage() {
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
   const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
+  const [teachingMedium, setTeachingMedium] = useState<"ENGLISH" | "HINDI" | "BOTH">("ENGLISH");
   const [childRows, setChildRows] = useState<
     Array<{
       studentName: string;
@@ -276,7 +277,7 @@ export default function LoginPage() {
             role,
             targetExam,
             medium,
-            ...(role === "TEACHER" ? { teachingSections } : {}),
+            ...(role === "TEACHER" ? { teachingSections, teachingMedium } : {}),
             ...(role === "PARENT"
               ? {
                   children: childRows
@@ -494,6 +495,8 @@ export default function LoginPage() {
                       <TeacherTrackSubjectPicker
                         value={teachingSections}
                         onChange={setTeachingSections}
+                        medium={teachingMedium}
+                        onMediumChange={setTeachingMedium}
                       />
                     </div>
                   )}

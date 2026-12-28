@@ -3,7 +3,9 @@
 import React from "react";
 import { Check } from "lucide-react";
 import {
+  TEACHER_MEDIUM_OPTIONS,
   TEACHER_SECTION_CONFIG,
+  TeacherMedium,
   TeacherSectionKey,
   formatTeachingSpecialization,
 } from "@/lib/exam-tracks";
@@ -13,10 +15,14 @@ export type TeachingSectionsMap = Partial<Record<TeacherSectionKey, string[]>>;
 export function TeacherTrackSubjectPicker({
   value,
   onChange,
+  medium = "ENGLISH",
+  onMediumChange,
   compact = false,
 }: {
   value: TeachingSectionsMap;
   onChange: (next: TeachingSectionsMap) => void;
+  medium?: TeacherMedium;
+  onMediumChange?: (m: TeacherMedium) => void;
   compact?: boolean;
 }) {
   const toggleSection = (key: TeacherSectionKey) => {
@@ -48,13 +54,45 @@ export function TeacherTrackSubjectPicker({
       .map(([section, subjects]) => ({
         section: section as TeacherSectionKey,
         subjects: subjects || [],
-      }))
+      })),
+    onMediumChange ? medium : undefined
   );
 
   const selectedKeys = TEACHER_SECTION_CONFIG.filter((c) => c.key in value);
 
   return (
     <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/35 p-3">
+      {onMediumChange && (
+        <div>
+          <label className="block text-xs font-semibold text-[var(--fg)]">
+            Teaching Medium / शिक्षण माध्यम <span className="text-red-500">*</span>
+          </label>
+          <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+            {TEACHER_MEDIUM_OPTIONS.map((opt) => {
+              const active = medium === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onMediumChange(opt.value)}
+                  className={`cursor-pointer rounded-xl border px-2 py-2 text-center text-[11px] font-semibold transition-all ${
+                    active
+                      ? opt.value === "HINDI"
+                        ? "border-orange-500 bg-orange-50 text-orange-800 dark:border-orange-500 dark:bg-orange-950/50 dark:text-orange-200"
+                        : opt.value === "BOTH"
+                        ? "border-teal-600 bg-teal-50 text-teal-800 dark:border-teal-500 dark:bg-teal-950/50 dark:text-teal-200"
+                        : "border-[#1E3A8A] bg-blue-50 text-[#1E3A8A] dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200"
+                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:border-slate-300"
+                  }`}
+                >
+                  {compact ? opt.labelShort : opt.labelShort}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div>
         <label className="block text-xs font-semibold text-[var(--fg)]">
           Teaching Classes / Exams <span className="text-red-500">*</span>

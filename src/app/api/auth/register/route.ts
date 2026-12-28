@@ -19,6 +19,7 @@ const registerSchema = z.object({
   medium: z.enum(["ENGLISH", "HINDI"]).default("ENGLISH"),
   batchId: z.string().optional(),
   teachingSections: z.record(z.string(), z.array(z.string())).optional(),
+  teachingMedium: z.enum(["ENGLISH", "HINDI", "BOTH"]).default("ENGLISH"),
   children: z
     .array(
       z.object({
@@ -57,7 +58,10 @@ export async function POST(req: NextRequest) {
     const selectedSubjectNames = new Set<string>();
     if (parsed.data.role === "TEACHER") {
       const sectionsMap = parsed.data.teachingSections || {};
-      formattedSpecialization = formatTeachingSpecialization(sectionsMap);
+      formattedSpecialization = formatTeachingSpecialization(
+        sectionsMap,
+        parsed.data.teachingMedium
+      );
       if (!formattedSpecialization) {
         return NextResponse.json(
           { error: "Please select at least one class/exam section and one subject." },
@@ -223,6 +227,8 @@ export async function POST(req: NextRequest) {
         ? parsed.data.medium === "HINDI"
           ? "HINDI"
           : "ENGLISH"
+        : parsed.data.role === "TEACHER"
+        ? parsed.data.teachingMedium
         : "ENGLISH";
 
     const res = NextResponse.json({

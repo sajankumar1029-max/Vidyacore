@@ -153,8 +153,28 @@ export const TEACHER_SECTION_CONFIG: Array<{
   },
 ];
 
+export type TeacherMedium = "ENGLISH" | "HINDI" | "BOTH";
+
+export const TEACHER_MEDIUM_OPTIONS: Array<{
+  value: TeacherMedium;
+  label: string;
+  labelShort: string;
+}> = [
+  { value: "ENGLISH", label: "English Medium", labelShort: "English" },
+  { value: "HINDI", label: "हिंदी माध्यम (Hindi)", labelShort: "Hindi" },
+  { value: "BOTH", label: "Both (English & Hindi)", labelShort: "Both (EN & HI)" },
+];
+
+export function teacherMediumLabel(medium?: string | null): string {
+  const m = String(medium || "").toUpperCase();
+  if (m === "HINDI") return "Hindi";
+  if (m === "BOTH" || m === "BILINGUAL") return "Both (English & Hindi)";
+  return "English";
+}
+
 export function formatTeachingSpecialization(
-  selections: Record<string, string[]> | TeacherSectionSelection[]
+  selections: Record<string, string[]> | TeacherSectionSelection[],
+  teachingMedium?: TeacherMedium | null
 ): string {
   const entries: Array<{ key: string; subjects: string[] }> = Array.isArray(selections)
     ? selections.map((s) => ({ key: s.section, subjects: s.subjects }))
@@ -168,6 +188,10 @@ export function formatTeachingSpecialization(
     if (valid.length > 0) {
       parts.push(`${cfg.label}: ${valid.join(", ")}`);
     }
+  }
+  if (parts.length === 0) return "";
+  if (teachingMedium) {
+    return `Medium: ${teacherMediumLabel(teachingMedium)} | ${parts.join(" | ")}`;
   }
   return parts.join(" | ");
 }

@@ -114,7 +114,9 @@ export async function POST(req: NextRequest) {
         body.teachingSections && typeof body.teachingSections === "object"
           ? body.teachingSections
           : {};
-      const formattedSpec = formatTeachingSpecialization(sectionsMap);
+      const rawMed = String(body.teachingMedium || "ENGLISH").toUpperCase();
+      const tMedium = rawMed === "HINDI" || rawMed === "BOTH" ? rawMed : "ENGLISH";
+      const formattedSpec = formatTeachingSpecialization(sectionsMap, tMedium);
       const teacher = await prisma.teacher.create({
         data: {
           userId: newUser.id,
