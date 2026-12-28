@@ -37,6 +37,7 @@ export interface AuthUser {
   phone: string | null;
   state: string | null;
   avatarUrl: string | null;
+  medium: string;
   studentId: string | null;
   teacherId: string | null;
   parentId: string | null;
@@ -139,7 +140,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
         user: {
           include: {
             institute: { select: { name: true } },
-            studentProfile: { select: { id: true } },
+            studentProfile: { select: { id: true, medium: true } },
             teacherProfile: { select: { id: true } },
             parentProfile: { select: { id: true } },
           },
@@ -162,6 +163,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
       phone: u.phone,
       state: u.state,
       avatarUrl: u.avatarUrl,
+      medium: u.studentProfile?.medium || "ENGLISH",
       studentId: u.studentProfile?.id ?? null,
       teacherId: u.teacherProfile?.id ?? null,
       parentId: u.parentProfile?.id ?? null,

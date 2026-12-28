@@ -6,7 +6,7 @@ export async function GET(req: NextRequest) {
   const { user, error } = await requireApiUser(["PARENT", "SUPER_ADMIN", "INSTITUTE_ADMIN"]);
   if (error) return error;
 
-  let linkedStudents: Array<{ id: string; relationship: string; fullName: string; rollNumber: string; targetExam: string; batchName: string; courseName: string }> = [];
+  let linkedStudents: Array<{ id: string; relationship: string; fullName: string; rollNumber: string; targetExam: string; medium: string; batchName: string; courseName: string }> = [];
 
   if (user.parentId) {
     const rels = await prisma.parentStudentRelation.findMany({
@@ -26,6 +26,7 @@ export async function GET(req: NextRequest) {
       fullName: r.student.user.fullName,
       rollNumber: r.student.rollNumber,
       targetExam: r.student.targetExam,
+      medium: r.student.medium || r.student.enrollments[0]?.batch.medium || "ENGLISH",
       batchName: r.student.enrollments[0]?.batch.name ?? "—",
       courseName: r.student.enrollments[0]?.batch.course.name ?? "—",
     }));
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
       fullName: s.user.fullName,
       rollNumber: s.rollNumber,
       targetExam: s.targetExam,
+      medium: s.medium || s.enrollments[0]?.batch.medium || "ENGLISH",
       batchName: s.enrollments[0]?.batch.name ?? "—",
       courseName: s.enrollments[0]?.batch.course.name ?? "—",
     }));

@@ -374,6 +374,7 @@ model Student {
   admissionDate   DateTime @default(now())
   classLevelId    String?
   targetExam      ExamTrack @default(JEE_MAIN)
+  medium          String   @default("ENGLISH") // ENGLISH, HINDI
   state           String?
   city            String?
   dateOfBirth     DateTime?
@@ -414,6 +415,7 @@ model Teacher {
   assignments         TeacherAssignment[]
   questionsCreated    Question[]
   testsCreated        Test[]
+  assignedSections    TestSection[]
   homeworksCreated    Homework[]
   corrections         HomeworkCorrection[]
   timetables          Timetable[]
@@ -614,6 +616,7 @@ model Test {
   durationMinutes   Int
   totalMarks        Float
   isAllIndia        Boolean        @default(false)
+  isCombined        Boolean        @default(false)
   shuffleQuestions  Boolean        @default(false)
   shuffleOptions    Boolean        @default(false)
   publishResultsAt  DateTime?
@@ -652,28 +655,34 @@ model TestBatch {
 }
 
 model TestSection {
-  id              String   @id @default(cuid())
-  testId          String
-  subjectId       String?
-  name            String
-  instructions    String?
-  durationMinutes Int?
-  positiveMarks   Float    @default(4)
-  negativeMarks   Float    @default(1)
-  orderIndex      Int      @default(0)
+  id                String   @id @default(cuid())
+  testId            String
+  subjectId         String?
+  assignedTeacherId String?
+  name              String
+  instructions      String?
+  durationMinutes   Int?
+  targetQuestions   Int      @default(10)
+  status            String   @default("OPEN") // OPEN, READY
+  positiveMarks     Float    @default(4)
+  negativeMarks     Float    @default(1)
+  orderIndex        Int      @default(0)
+  updatedAt         DateTime @default(now()) @updatedAt
 
-  test      Test           @relation(fields: [testId], references: [id], onDelete: Cascade)
-  subject   Subject?       @relation(fields: [subjectId], references: [id], onDelete: SetNull)
-  questions TestQuestion[]
+  test            Test           @relation(fields: [testId], references: [id], onDelete: Cascade)
+  subject         Subject?       @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  assignedTeacher Teacher?       @relation(fields: [assignedTeacherId], references: [id], onDelete: SetNull)
+  questions       TestQuestion[]
 }
 
 model TestQuestion {
-  id            String @id @default(cuid())
-  sectionId     String
-  questionId    String
-  orderIndex    Int    @default(0)
-  positiveMarks Float  @default(4)
-  negativeMarks Float  @default(1)
+  id               String  @id @default(cuid())
+  sectionId        String
+  questionId       String
+  addedByTeacherId String?
+  orderIndex       Int     @default(0)
+  positiveMarks    Float   @default(4)
+  negativeMarks    Float   @default(1)
 
   section  TestSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
   question Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)

@@ -1,0 +1,55 @@
+import { NextResponse } from "next/server";
+import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+
+export async function GET() {
+  const { user, error } = await requireApiUser([...ADMIN_ROLES, "TEACHER"]);
+  if (error) return error;
+
+  const where: Record<string, unknown> = {
+    instituteId: user.role === "SUPER_ADMIN" ? undefined : user.instituteId,
+    isCombined: true,
+  };
+
+  const tests = await prisma.test.findMany({
+    where,
+    include: {
+      createdBy: { include: { user: { select: { id: true, fullName: true, avatarUrl: true } } } },
+      batchLinks: { include: { batch: { select: { id: true, name: true, medium: true } } } },
+      sections: {
+        orderBy: { orderIndex: "asc" },
+        include: {
+          subject: { select: { id: true, name: true, color: true } },
+          assignedTeacher: {
+            include: { user: { select: { id: true, fullName: true, email: true, avatarUrl: true } } },
+          },
+          questions: {
+            orderBy: { orderIndex: "asc" },
+            include: {
+              question: {
+                select: {
+                  id: true,
+                  prompt: true,
+                  type: true,
+                  difficulty: true,
+                  medium: true,
+                  positiveMarks: true,
+                  negativeMarks: true,
+                  subject: { select: { id: true, name: true } },
+                  chapter: { select: { id: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  return NextResponse.json({
+    tests,
+    currentTeacherId: user.teacherId,
+    isAdmin: ADMIN_ROLES.includes(user.role),
+  });
+}

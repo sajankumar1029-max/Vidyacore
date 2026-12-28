@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, ClipboardList, FileCheck2 } from "lucide-react";
+import Link from "next/link";
+import { CheckCircle2, ClipboardList, FileCheck2, Users } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Badge, Button, Card, Input, PageHeader, Select, Textarea } from "@/components/ui";
 
@@ -32,12 +33,14 @@ export default function TeacherManagePage() {
   const [hwChap, setHwChap] = useState("");
   const [hwBatch, setHwBatch] = useState("");
   const [hwMarks, setHwMarks] = useState(20);
+  const [hwMedium, setHwMedium] = useState("ENGLISH");
   const [hwDue, setHwDue] = useState(() => new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10));
 
   // Test form
   const [tTitle, setTTitle] = useState("");
   const [tTrack, setTTrack] = useState("JEE_MAIN");
   const [tCat, setTCat] = useState("WEEKLY");
+  const [tMedium, setTMedium] = useState("ENGLISH");
   const [tDur, setTDur] = useState(30);
   const [tBatch, setTBatch] = useState("");
   const [tPos, setTPos] = useState(4);
@@ -78,6 +81,7 @@ export default function TeacherManagePage() {
           subjectId: hwSubj,
           chapterId: hwChap || undefined,
           batchId: hwBatch || undefined,
+          medium: hwMedium,
           maxMarks: Number(hwMarks),
           dueDate: hwDue,
         }),
@@ -111,6 +115,7 @@ export default function TeacherManagePage() {
           title: tTitle,
           examTrack: tTrack,
           category: tCat,
+          medium: tMedium,
           durationMinutes: Number(tDur),
           batchIds: tBatch ? [tBatch] : [],
           questionIds: selectedQs,
@@ -138,13 +143,20 @@ export default function TeacherManagePage() {
         title="Create Homework & Online Tests"
         description="Assign subjective homework to batches or assemble CBT examinations directly from the centralized question bank."
         actions={
-          <div className="flex rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-semibold">
-            <button onClick={() => setTab("homework")} className={`cursor-pointer rounded-lg px-4 py-1.5 ${tab === "homework" ? "bg-[var(--surface)] shadow-xs" : "text-[var(--fg-muted)]"}`}>
-              <ClipboardList className="mr-1.5 inline h-3.5 w-3.5" /> Homework
-            </button>
-            <button onClick={() => setTab("test")} className={`cursor-pointer rounded-lg px-4 py-1.5 ${tab === "test" ? "bg-[var(--surface)] shadow-xs" : "text-[var(--fg-muted)]"}`}>
-              <FileCheck2 className="mr-1.5 inline h-3.5 w-3.5" /> CBT Test
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/teacher/combined-tests">
+              <Button variant="outline" size="sm">
+                <Users className="h-3.5 w-3.5" /> Combined Paper (Multi-Teacher)
+              </Button>
+            </Link>
+            <div className="flex rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-semibold">
+              <button onClick={() => setTab("homework")} className={`cursor-pointer rounded-lg px-4 py-1.5 ${tab === "homework" ? "bg-[var(--surface)] shadow-xs" : "text-[var(--fg-muted)]"}`}>
+                <ClipboardList className="mr-1.5 inline h-3.5 w-3.5" /> Homework
+              </button>
+              <button onClick={() => setTab("test")} className={`cursor-pointer rounded-lg px-4 py-1.5 ${tab === "test" ? "bg-[var(--surface)] shadow-xs" : "text-[var(--fg-muted)]"}`}>
+                <FileCheck2 className="mr-1.5 inline h-3.5 w-3.5" /> CBT Test
+              </button>
+            </div>
           </div>
         }
       />
@@ -186,7 +198,7 @@ export default function TeacherManagePage() {
                 </Select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold">Max Marks</label>
                 <Input type="number" min={1} value={hwMarks} onChange={(e) => setHwMarks(Number(e.target.value))} />
@@ -194,6 +206,14 @@ export default function TeacherManagePage() {
               <div>
                 <label className="mb-1.5 block text-xs font-semibold">Submission Deadline</label>
                 <Input type="date" value={hwDue} onChange={(e) => setHwDue(e.target.value)} />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold">Medium</label>
+                <Select value={hwMedium} onChange={(e) => setHwMedium(e.target.value)}>
+                  <option value="ENGLISH">English Medium</option>
+                  <option value="HINDI">हिंदी माध्यम (Hindi)</option>
+                  <option value="BILINGUAL">Bilingual (HI + EN)</option>
+                </Select>
               </div>
             </div>
             <div>
@@ -219,7 +239,7 @@ export default function TeacherManagePage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-6">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold">Track</label>
                 <Select value={tTrack} onChange={(e) => setTTrack(e.target.value)}>
@@ -237,6 +257,14 @@ export default function TeacherManagePage() {
                   <option value="CHAPTER_WISE">Chapter-wise</option>
                   <option value="FULL_SYLLABUS">Full Syllabus</option>
                   <option value="ALL_INDIA">All India</option>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold">Medium</label>
+                <Select value={tMedium} onChange={(e) => setTMedium(e.target.value)}>
+                  <option value="ENGLISH">English</option>
+                  <option value="HINDI">हिंदी (Hindi)</option>
+                  <option value="BILINGUAL">Bilingual</option>
                 </Select>
               </div>
               <div>

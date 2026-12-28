@@ -3,7 +3,9 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { Video, Send, Eraser, Play, ExternalLink, HelpCircle, Plus } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { useLang } from "@/components/LanguageContext";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select } from "@/components/ui";
+import { localizeMediumBadge, localizeStatus } from "@/lib/i18n";
 import { shortDateTime } from "@/lib/utils";
 
 interface LiveClassItem {
@@ -41,6 +43,15 @@ interface RecordedItem {
 }
 
 export default function ClassroomPage() {
+  return (
+    <AppShell>
+      <ClassroomInner />
+    </AppShell>
+  );
+}
+
+function ClassroomInner() {
+  const { lang, t } = useLang();
   const [liveClasses, setLiveClasses] = useState<LiveClassItem[]>([]);
   const [recorded, setRecorded] = useState<RecordedItem[]>([]);
   const [activeClass, setActiveClass] = useState<LiveClassItem | null>(null);
@@ -174,14 +185,17 @@ export default function ClassroomPage() {
   const canTeach = ["TEACHER", "SUPER_ADMIN", "INSTITUTE_ADMIN", "ACADEMIC_COORDINATOR"].includes(userRole);
 
   return (
-    <AppShell>
+    <>
       <PageHeader
-        title="Live Online Classroom & Whiteboard"
-        description="Launch Jitsi video rooms, collaborate on the interactive stylus whiteboard, raise live doubts, or watch recorded lectures."
+        title={t("Live Online Classroom & Whiteboard", "लाइव ऑनलाइन क्लासरूम एवं व्हाइटबोर्ड")}
+        description={t(
+          "Launch Jitsi video rooms, collaborate on the interactive stylus whiteboard, raise live doubts, or watch recorded lectures.",
+          "लाइव वीडियो कक्षा, इंटरएक्टिव व्हाइटबोर्ड, लाइव डाउट चैट और रिकॉर्ड की गई कक्षाएँ देखें।"
+        )}
         actions={
           canTeach && (
             <Button size="sm" onClick={() => setShowSchedule(!showSchedule)}>
-              <Plus className="h-4 w-4" /> Schedule / Start Live Class
+              <Plus className="h-4 w-4" /> {t("Schedule / Start Live Class", "लाइव कक्षा निर्धारित करें")}
             </Button>
           )
         }
@@ -326,7 +340,7 @@ export default function ClassroomPage() {
             {/* Right: Schedule Selector + Live Doubt Chat */}
             <div className="flex flex-col gap-5 xl:col-span-4">
               <Card className="p-4">
-                <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">Sessions</p>
+                <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">{t("Sessions", "कक्षाएँ")}</p>
                 <div className="space-y-2">
                   {liveClasses.map((lc) => (
                     <button
@@ -338,22 +352,24 @@ export default function ClassroomPage() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-xs font-bold">{lc.title}</span>
-                        <Badge variant={lc.status === "LIVE" ? "crimson" : "neutral"}>{lc.status}</Badge>
+                        <Badge variant={lc.status === "LIVE" ? "crimson" : "neutral"}>{localizeStatus(lc.status, lang)}</Badge>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">{lc.subject.name} · {lc.batch.name}</p>
+                      <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                        {lc.subject.name} · {lc.batch.name} {lc.medium ? `· ${localizeMediumBadge(lc.medium, lang)}` : ""}
+                      </p>
                     </button>
                   ))}
                 </div>
               </Card>
 
               <Card className="flex flex-1 flex-col p-4">
-                <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">Live Chat &amp; Doubt Queue</p>
+                <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">{t("Live Chat & Doubt Queue", "लाइव चैट एवं प्रश्न/डाउट")}</p>
                 <div className="mb-3 max-h-60 flex-1 space-y-2 overflow-y-auto pr-1">
                   {messages.map((m) => (
                     <div key={m.id} className={`rounded-xl p-2.5 text-xs ${m.isDoubt ? "border border-amber-300 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/30" : "bg-[var(--surface-muted)]/60"}`}>
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-[var(--fg)]">{m.user.fullName}</span>
-                        {m.isDoubt && <Badge variant="amber"><HelpCircle className="h-3 w-3" /> Doubt</Badge>}
+                        {m.isDoubt && <Badge variant="amber"><HelpCircle className="h-3 w-3" /> {t("Doubt", "डाउट")}</Badge>}
                       </div>
                       <p className="mt-0.5 text-[var(--fg-muted)]">{m.content}</p>
                     </div>
@@ -361,12 +377,12 @@ export default function ClassroomPage() {
                 </div>
                 <form onSubmit={sendChat} className="space-y-2">
                   <div className="flex gap-2">
-                    <Input value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder="Ask a question or post a note…" className="h-9 text-xs" />
+                    <Input value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder={t("Ask a question or post a note…", "प्रश्न पूछें या संदेश लिखें…")} className="h-9 text-xs" />
                     <Button type="submit" size="sm"><Send className="h-3.5 w-3.5" /></Button>
                   </div>
                   <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--fg-muted)]">
                     <input type="checkbox" checked={isDoubt} onChange={(e) => setIsDoubt(e.target.checked)} className="h-3.5 w-3.5 accent-amber-500" />
-                    <span>Mark as academic doubt</span>
+                    <span>{t("Mark as academic doubt", "इसे डाउट के रूप में चिह्नित करें")}</span>
                   </label>
                 </form>
               </Card>
@@ -375,7 +391,7 @@ export default function ClassroomPage() {
 
           {/* Recorded Lecture Library */}
           <div className="mt-8">
-            <h2 className="mb-4 font-display text-lg font-bold text-[var(--fg)]">Recorded Lecture Library</h2>
+            <h2 className="mb-4 font-display text-lg font-bold text-[var(--fg)]">{t("Recorded Lecture Library", "रिकॉर्ड की गई कक्षाएँ")}</h2>
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
               {recorded.map((rec) => (
                 <Card key={rec.id} className="overflow-hidden">
@@ -387,10 +403,10 @@ export default function ClassroomPage() {
                   <div className="p-4">
                     <div className="flex items-center justify-between">
                       <Badge variant="cobalt">{rec.subject.name}</Badge>
-                      <span className="flex items-center gap-1 text-[11px] text-[var(--fg-muted)]"><Play className="h-3 w-3" /> {rec.durationMin} min</span>
+                      <span className="flex items-center gap-1 text-[11px] text-[var(--fg-muted)]"><Play className="h-3 w-3" /> {rec.durationMin} {t("min", "मिनट")}</span>
                     </div>
                     <h3 className="mt-2 text-sm font-bold">{rec.title}</h3>
-                    <p className="mt-1 text-xs text-[var(--fg-muted)]">{rec.teacher?.user.fullName ?? "Faculty"} · {rec.description}</p>
+                    <p className="mt-1 text-xs text-[var(--fg-muted)]">{rec.teacher?.user.fullName ?? t("Faculty", "शिक्षक")} · {rec.description}</p>
                   </div>
                 </Card>
               ))}
@@ -398,6 +414,6 @@ export default function ClassroomPage() {
           </div>
         </>
       )}
-    </AppShell>
+    </>
   );
 }

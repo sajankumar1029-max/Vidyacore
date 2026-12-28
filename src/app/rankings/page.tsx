@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from "react";
 import { Trophy, Medal } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { useLang } from "@/components/LanguageContext";
 import { Badge, Card, EmptyState, LoadingState, PageHeader, Select } from "@/components/ui";
-import { formatDuration, trackLabel } from "@/lib/utils";
+import { localizeTrack } from "@/lib/i18n";
+import { formatDuration } from "@/lib/utils";
 
 interface RankRow {
   rank: number;
@@ -18,7 +20,8 @@ interface RankRow {
   totalTimeSec: number;
 }
 
-export default function RankingsPage() {
+function RankingsInner() {
+  const { lang, t } = useLang();
   const [tests, setTests] = useState<Array<{ id: string; title: string; examTrack: string; totalMarks: number }>>([]);
   const [testId, setTestId] = useState("");
   const [scope, setScope] = useState("ALL_INDIA");
@@ -40,27 +43,30 @@ export default function RankingsPage() {
   }, [testId, scope]);
 
   return (
-    <AppShell>
+    <>
       <PageHeader
-        title="All India Test Series & Rankings"
-        description="Compare performance nationwide, by institute, batch, or state with transparent accuracy & time tie-breaking."
+        title={t("All India Test Series & Rankings", "अखिल भारतीय टेस्ट सीरीज़ एवं रैंकिंग")}
+        description={t(
+          "Compare performance nationwide, by institute, batch, or state with transparent accuracy & time tie-breaking.",
+          "सटीकता व समय टाई-ब्रेकिंग के साथ राष्ट्रीय, संस्थान, बैच एवं राज्य स्तर पर अपना प्रदर्शन देखें।"
+        )}
         actions={
           <Select value={testId} onChange={(e) => setTestId(e.target.value)} className="w-72 text-xs font-semibold">
-            {tests.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} ({trackLabel(t.examTrack)})
+            {tests.map((tst) => (
+              <option key={tst.id} value={tst.id}>
+                {tst.title} ({localizeTrack(tst.examTrack, lang)})
               </option>
             ))}
           </Select>
         }
       />
 
-      <div className="mb-5 flex flex-wrap gap-2 rounded-xl bg-[var(--surface-muted)] p-1 w-fit">
+      <div className="mb-5 flex w-fit flex-wrap gap-2 rounded-xl bg-[var(--surface-muted)] p-1">
         {[
-          { key: "ALL_INDIA", label: "All India (AIR)" },
-          { key: "INSTITUTE", label: "Institute" },
-          { key: "BATCH", label: "Batch" },
-          { key: "STATE", label: "State-wise" },
+          { key: "ALL_INDIA", label: t("All India (AIR)", "अखिल भारतीय (AIR)") },
+          { key: "INSTITUTE", label: t("Institute", "संस्थान") },
+          { key: "BATCH", label: t("Batch", "बैच") },
+          { key: "STATE", label: t("State-wise", "राज्य-वार") },
         ].map((s) => (
           <button
             key={s.key}
@@ -75,24 +81,28 @@ export default function RankingsPage() {
       </div>
 
       {loading ? (
-        <LoadingState />
+        <LoadingState label={t("Loading rankings…", "रैंकिंग लोड हो रही है…")} />
       ) : rows.length === 0 ? (
-        <EmptyState icon={<Trophy className="h-5 w-5" />} title="No rankings recorded yet" description="Once students submit this test, rankings compute automatically." />
+        <EmptyState
+          icon={<Trophy className="h-5 w-5" />}
+          title={t("No rankings recorded yet", "अभी कोई रैंकिंग उपलब्ध नहीं है")}
+          description={t("Once students submit this test, rankings compute automatically.", "विद्यार्थियों द्वारा परीक्षा जमा करने के बाद रैंक स्वतः तैयार होगी।")}
+        />
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-[var(--surface-muted)]/70 text-[11px] uppercase tracking-wider text-[var(--fg-muted)]">
                 <tr>
-                  <th className="px-5 py-3">Rank</th>
-                  <th className="px-5 py-3">Student</th>
-                  <th className="px-5 py-3">Institute</th>
-                  <th className="px-5 py-3">Batch</th>
-                  <th className="px-5 py-3">State</th>
-                  <th className="px-5 py-3 text-right">Score</th>
-                  <th className="px-5 py-3 text-right">Accuracy</th>
-                  <th className="px-5 py-3 text-right">Percentile</th>
-                  <th className="px-5 py-3 text-right">Time</th>
+                  <th className="px-5 py-3">{t("Rank", "रैंक")}</th>
+                  <th className="px-5 py-3">{t("Student", "विद्यार्थी")}</th>
+                  <th className="px-5 py-3">{t("Institute", "संस्थान")}</th>
+                  <th className="px-5 py-3">{t("Batch", "बैच")}</th>
+                  <th className="px-5 py-3">{t("State", "राज्य")}</th>
+                  <th className="px-5 py-3 text-right">{t("Score", "अंक")}</th>
+                  <th className="px-5 py-3 text-right">{t("Accuracy", "सटीकता")}</th>
+                  <th className="px-5 py-3 text-right">{t("Percentile", "पर्सेंटाइल")}</th>
+                  <th className="px-5 py-3 text-right">{t("Time", "समय")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
@@ -119,6 +129,14 @@ export default function RankingsPage() {
           </div>
         </Card>
       )}
+    </>
+  );
+}
+
+export default function RankingsPage() {
+  return (
+    <AppShell>
+      <RankingsInner />
     </AppShell>
   );
 }

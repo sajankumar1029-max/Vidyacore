@@ -33,7 +33,8 @@ export async function GET(req: NextRequest) {
           id: true,
           rollNumber: true,
           targetExam: true,
-          enrollments: { include: { batch: { select: { id: true, name: true } } } },
+          medium: true,
+          enrollments: { include: { batch: { select: { id: true, name: true, medium: true } } } },
           parentRelations: { include: { parent: { include: { user: { select: { fullName: true } } } } } },
         },
       },
@@ -100,6 +101,7 @@ export async function POST(req: NextRequest) {
           userId: newUser.id,
           rollNumber: `VC27-${Math.floor(3000 + Math.random() * 6999)}`,
           targetExam: (body.targetExam || "JEE_MAIN") as ExamTrack,
+          medium: String(body.medium || "ENGLISH").toUpperCase() === "HINDI" ? "HINDI" : "ENGLISH",
           state: body.state || "Rajasthan",
         },
       });

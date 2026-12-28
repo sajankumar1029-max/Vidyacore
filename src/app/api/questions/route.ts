@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import { z } from "zod";
 import { Difficulty, ExamTrack, QuestionType } from "@prisma/client";
 import { requireApiUser, isAdminRole } from "@/lib/auth";
+import { mediumFilterForUser, normalizeMedium } from "@/lib/medium";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
@@ -15,6 +16,7 @@ export async function GET(req: NextRequest) {
   const difficulty = sp.get("difficulty");
   const examTrack = sp.get("examTrack");
   const type = sp.get("type");
+  const mediumParam = sp.get("medium");
   const pyqOnly = sp.get("pyqOnly") === "true";
   const bookmarked = sp.get("bookmarked") === "true";
   const q = sp.get("q")?.trim();
@@ -27,6 +29,9 @@ export async function GET(req: NextRequest) {
   if (type && type !== "ALL") where.type = type;
   if (pyqOnly) where.isPyq = true;
   if (q) where.prompt = { contains: q, mode: "insensitive" };
+
+  const mf = mediumFilterForUser(user, mediumParam);
+  if (mf) where.medium = mf;
 
   if (user.role === "STUDENT") {
     where.approvalStatus = "APPROVED";
@@ -74,6 +79,7 @@ const createQSchema = z.object({
   subjectId: z.string(),
   chapterId: z.string(),
   examTrack: z.nativeEnum(ExamTrack),
+  medium: z.enum(["ENGLISH", "HINDI", "BILINGUAL"]).default("ENGLISH"),
   type: z.nativeEnum(QuestionType),
   difficulty: z.nativeEnum(Difficulty),
   prompt: z.string().min(5),
@@ -113,6 +119,7 @@ export async function POST(req: NextRequest) {
       chapterId: d.chapterId,
       createdById: user.teacherId ?? undefined,
       examTrack: d.examTrack,
+      medium: normalizeMedium(d.medium),
       type: d.type,
       difficulty: d.difficulty,
       prompt: d.prompt,

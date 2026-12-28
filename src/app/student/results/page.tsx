@@ -14,10 +14,12 @@ import {
 } from "recharts";
 import { Trophy, CheckCircle2, XCircle, MinusCircle, Download, Clock } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { useLang } from "@/components/LanguageContext";
 import { Badge, Button, Card, EmptyState, LoadingState, PageHeader, StatCard } from "@/components/ui";
 import { formatDuration, formatPercent } from "@/lib/utils";
 
 function ResultsInner() {
+  const { t } = useLang();
   const sp = useSearchParams();
   const attemptIdParam = sp.get("attemptId");
   const [recentResults, setRecentResults] = useState<Array<{ attemptId: string; test: { title: string }; totalMarks: number; maxMarks: number; percentage: number; airRank: number | null }>>([]);
@@ -90,13 +92,13 @@ function ResultsInner() {
       .finally(() => setLoading(false));
   }, [activeAttemptId]);
 
-  if (loading) return <LoadingState label="Generating detailed test analytics…" />;
+  if (loading) return <LoadingState label={t("Generating detailed test analytics…", "विस्तृत परीक्षा विश्लेषण तैयार हो रहा है…")} />;
   if (!detail) {
     return (
       <EmptyState
-        title="No evaluated test attempts yet"
-        description="Launch a mock test from the Test Series center to unlock AIR rankings and solutions."
-        action={<Link href="/student/tests"><Button>Browse Tests</Button></Link>}
+        title={t("No evaluated test attempts yet", "अभी कोई मूल्यांकित परीक्षा नहीं है")}
+        description={t("Launch a mock test from the Test Series center to unlock AIR rankings and solutions.", "AIR रैंक और विस्तृत हल देखने के लिए एक मॉक टेस्ट दें।")}
+        action={<Link href="/student/tests"><Button>{t("Browse Tests", "परीक्षाएँ देखें")}</Button></Link>}
       />
     );
   }
@@ -109,15 +111,15 @@ function ResultsInner() {
     max: v.max,
   }));
   const compChart = [
-    { label: "Your Score", score: r.totalMarks },
-    { label: "Batch Avg", score: detail.comparison.batchAverage },
-    { label: "Topper", score: detail.comparison.topperScore },
+    { label: t("Your Score", "आपका स्कोर"), score: r.totalMarks },
+    { label: t("Batch Avg", "बैच औसत"), score: detail.comparison.batchAverage },
+    { label: t("Topper", "टॉपर"), score: detail.comparison.topperScore },
   ];
 
   return (
     <>
       <PageHeader
-        title="Test Result & Detailed Solutions"
+        title={t("Test Result & Detailed Solutions", "परीक्षा परिणाम एवं विस्तृत हल")}
         description={detail.attempt.test.title}
         actions={
           <div className="flex flex-wrap gap-2">
@@ -136,7 +138,7 @@ function ResultsInner() {
             )}
             <a href={`/api/reports/export?type=student&format=xlsx&studentId=${detail.attempt.studentId}`}>
               <Button variant="outline" size="sm">
-                <Download className="h-4 w-4" /> Export Excel
+                <Download className="h-4 w-4" /> {t("Export Excel", "एक्सेल डाउनलोड")}
               </Button>
             </a>
           </div>
@@ -144,16 +146,16 @@ function ResultsInner() {
       />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <StatCard label="Score" value={`${r.totalMarks}/${r.maxMarks}`} sublabel={formatPercent(r.percentage)} tone="cobalt" />
-        <StatCard label="All India Rank" value={`#${r.airRank ?? "—"}`} sublabel={`${r.percentile ?? 0} percentile`} icon={<Trophy className="h-5 w-5" />} tone="amber" />
-        <StatCard label="Batch Rank" value={`#${r.batchRank ?? "—"}`} sublabel={`${detail.comparison.participants} participants`} tone="teal" />
-        <StatCard label="Accuracy" value={formatPercent(r.accuracy)} sublabel={`${r.correctCount} right · ${r.incorrectCount} wrong`} tone="emerald" />
-        <StatCard label="Time Used" value={formatDuration(r.totalTimeSec)} sublabel={`${r.unattemptedCount} unattempted`} icon={<Clock className="h-5 w-5" />} />
+        <StatCard label={t("Score", "अंक")} value={`${r.totalMarks}/${r.maxMarks}`} sublabel={formatPercent(r.percentage)} tone="cobalt" />
+        <StatCard label={t("All India Rank", "अखिल भारतीय रैंक")} value={`#${r.airRank ?? "—"}`} sublabel={`${r.percentile ?? 0} ${t("percentile", "पर्सेंटाइल")}`} icon={<Trophy className="h-5 w-5" />} tone="amber" />
+        <StatCard label={t("Batch Rank", "बैच रैंक")} value={`#${r.batchRank ?? "—"}`} sublabel={`${detail.comparison.participants} ${t("participants", "प्रतिभागी")}`} tone="teal" />
+        <StatCard label={t("Accuracy", "सटीकता")} value={formatPercent(r.accuracy)} sublabel={t(`${r.correctCount} right · ${r.incorrectCount} wrong`, `${r.correctCount} सही · ${r.incorrectCount} गलत`)} tone="emerald" />
+        <StatCard label={t("Time Used", "लिया गया समय")} value={formatDuration(r.totalTimeSec)} sublabel={`${r.unattemptedCount} ${t("unattempted", "छोड़े गए")}`} icon={<Clock className="h-5 w-5" />} />
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="p-5">
-          <h3 className="mb-3 text-sm font-bold">Subject-wise Marks</h3>
+          <h3 className="mb-3 text-sm font-bold">{t("Subject-wise Marks", "विषय-वार अंक")}</h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={subjChart}>
@@ -161,15 +163,15 @@ function ResultsInner() {
                 <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Bar dataKey="obtained" name="Obtained" fill="#1E3A8A" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="max" name="Max Marks" fill="#CBD5E1" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="obtained" name={t("Obtained", "प्राप्तांक")} fill="#1E3A8A" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="max" name={t("Max Marks", "पूर्णांक")} fill="#CBD5E1" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </Card>
 
         <Card className="p-5">
-          <h3 className="mb-3 text-sm font-bold">Peer &amp; Topper Benchmark</h3>
+          <h3 className="mb-3 text-sm font-bold">{t("Peer & Topper Benchmark", "बैच औसत व टॉपर तुलना")}</h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={compChart}>
@@ -177,7 +179,7 @@ function ResultsInner() {
                 <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Bar dataKey="score" name="Marks" fill="#0D9488" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="score" name={t("Marks", "अंक")} fill="#0D9488" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -186,7 +188,7 @@ function ResultsInner() {
 
       {/* Step-by-step solutions */}
       <Card className="mt-6 p-5">
-        <h2 className="mb-4 text-base font-bold">Question-wise Review &amp; Solutions</h2>
+        <h2 className="mb-4 text-base font-bold">{t("Question-wise Review & Solutions", "प्रश्न-वार समीक्षा एवं विस्तृत हल")}</h2>
         <div className="space-y-4">
           {detail.attempt.test.sections.flatMap((sec) => sec.questions).map((tq, idx) => {
             const q = tq.question;
@@ -199,15 +201,15 @@ function ResultsInner() {
                     <span className="font-mono text-xs font-bold">Q{idx + 1}.</span>
                     <Badge variant="neutral">{q.subject.name} · {q.chapter.name}</Badge>
                     <Badge variant={status === "RIGHT" ? "emerald" : status === "WRONG" ? "crimson" : "neutral"}>
-                      {status === "RIGHT" ? <><CheckCircle2 className="h-3 w-3" /> Correct (+{a?.marksAwarded})</> : status === "WRONG" ? <><XCircle className="h-3 w-3" /> Incorrect ({a?.marksAwarded})</> : <><MinusCircle className="h-3 w-3" /> Unattempted</>}
+                      {status === "RIGHT" ? <><CheckCircle2 className="h-3 w-3" /> {t("Correct", "सही")} (+{a?.marksAwarded})</> : status === "WRONG" ? <><XCircle className="h-3 w-3" /> {t("Incorrect", "गलत")} ({a?.marksAwarded})</> : <><MinusCircle className="h-3 w-3" /> {t("Unattempted", "छोड़ा गया")}</>}
                     </Badge>
                   </div>
-                  <span className="text-[11px] font-mono text-[var(--fg-muted)]">{a?.timeSpentSec ?? 0}s spent</span>
+                  <span className="text-[11px] font-mono text-[var(--fg-muted)]">{a?.timeSpentSec ?? 0}s</span>
                 </div>
                 <p className="mt-2 whitespace-pre-line text-sm font-medium text-[var(--fg)]">{q.prompt}</p>
                 {q.type === "INTEGER" || q.type === "NUMERICAL" ? (
                   <p className="mt-2 text-xs">
-                    Your answer: <span className="font-mono font-bold">{a?.numericAnswer ?? "—"}</span> · Correct: <span className="font-mono font-bold text-emerald-600">{q.numericalAnswer}</span>
+                    {t("Your answer", "आपका उत्तर")}: <span className="font-mono font-bold">{a?.numericAnswer ?? "—"}</span> · {t("Correct", "सही उत्तर")}: <span className="font-mono font-bold text-emerald-600">{q.numericalAnswer}</span>
                   </p>
                 ) : (
                   <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -232,7 +234,7 @@ function ResultsInner() {
                 )}
                 {q.solution && (
                   <div className="mt-3 rounded-lg bg-[var(--surface-muted)]/60 p-3 text-xs leading-relaxed text-[var(--fg)]">
-                    <span className="font-bold text-[#1E3A8A] dark:text-blue-300">Solution: </span>
+                    <span className="font-bold text-[#1E3A8A] dark:text-blue-300">{t("Solution", "हल")}: </span>
                     {q.solution.solutionText}
                   </div>
                 )}

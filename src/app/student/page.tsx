@@ -26,8 +26,10 @@ import {
   Megaphone,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { useLang } from "@/components/LanguageContext";
 import { Badge, Button, Card, LoadingState, PageHeader, StatCard } from "@/components/ui";
-import { formatMarks, formatPercent, shortDate, shortDateTime, trackLabel } from "@/lib/utils";
+import { localizeStatus, localizeTrack } from "@/lib/i18n";
+import { formatMarks, formatPercent, shortDate, shortDateTime } from "@/lib/utils";
 
 interface DashboardData {
   student: {
@@ -62,6 +64,15 @@ interface DashboardData {
 }
 
 export default function StudentDashboardPage() {
+  return (
+    <AppShell>
+      <StudentDashboardInner />
+    </AppShell>
+  );
+}
+
+function StudentDashboardInner() {
+  const { lang, t } = useLang();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshingAI, setRefreshingAI] = useState(false);
@@ -94,23 +105,23 @@ export default function StudentDashboardPage() {
     }
   };
 
+  if (loading || !data) {
+    return <LoadingState label={t("Syncing your academic profile…", "आपकी शैक्षणिक प्रोफ़ाइल लोड हो रही है…")} />;
+  }
+
   return (
-    <AppShell>
-      {loading || !data ? (
-        <LoadingState label="Syncing your academic profile…" />
-      ) : (
-        <>
+    <>
           <PageHeader
-            title={`Welcome back, ${data.student.fullName.split(" ")[0]}`}
-            description={`${data.student.rollNumber} · ${data.student.batchName} · ${trackLabel(data.student.targetExam)}`}
+            title={t(`Welcome back, ${data.student.fullName.split(" ")[0]}`, `स्वागत है, ${data.student.fullName.split(" ")[0]}`)}
+            description={`${data.student.rollNumber} · ${data.student.batchName} · ${localizeTrack(data.student.targetExam, lang)}`}
             actions={
               <>
                 <Link href="/practice">
-                  <Button variant="outline">Practice Bank</Button>
+                  <Button variant="outline">{t("Practice Bank", "प्रश्न बैंक अभ्यास")}</Button>
                 </Link>
                 <Link href="/student/tests">
                   <Button>
-                    Launch CBT Test <ArrowRight className="h-4 w-4" />
+                    {t("Launch CBT Test", "ऑनलाइन परीक्षा दें")} <ArrowRight className="h-4 w-4" />
                   </Button>
                 </Link>
               </>
@@ -120,30 +131,34 @@ export default function StudentDashboardPage() {
           {/* Top KPI Grid */}
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard
-              label="Current AIR"
+              label={t("Current AIR", "वर्तमान AIR")}
               value={data.kpis.currentAir ? `#${data.kpis.currentAir}` : "—"}
-              sublabel={data.kpis.percentile !== null ? `${data.kpis.percentile} percentile · Batch #${data.kpis.batchRank ?? "—"}` : "Attempt a mock to rank"}
+              sublabel={
+                data.kpis.percentile !== null
+                  ? t(`${data.kpis.percentile} percentile · Batch #${data.kpis.batchRank ?? "—"}`, `${data.kpis.percentile} पर्सेंटाइल · बैच #${data.kpis.batchRank ?? "—"}`)
+                  : t("Attempt a mock to rank", "रैंक के लिए मॉक टेस्ट दें")
+              }
               icon={<Trophy className="h-5 w-5" />}
               tone="amber"
             />
             <StatCard
-              label="Avg. Score"
+              label={t("Avg. Score", "औसत अंक")}
               value={formatPercent(data.kpis.averagePercent)}
-              sublabel={`${data.kpis.totalTestsAttempted} tests · High ${formatMarks(data.kpis.highestMarks)}`}
+              sublabel={t(`${data.kpis.totalTestsAttempted} tests · High ${formatMarks(data.kpis.highestMarks)}`, `${data.kpis.totalTestsAttempted} टेस्ट · उच्चतम ${formatMarks(data.kpis.highestMarks)}`)}
               icon={<TrendingUp className="h-5 w-5" />}
               tone="cobalt"
             />
             <StatCard
-              label="Accuracy"
+              label={t("Accuracy", "सटीकता")}
               value={formatPercent(data.kpis.overallAccuracy)}
-              sublabel="Across attempted exam items"
+              sublabel={t("Across attempted exam items", "हल किए गए सभी प्रश्नों में")}
               icon={<Target className="h-5 w-5" />}
               tone="emerald"
             />
             <StatCard
-              label="Attendance / HW"
+              label={t("Attendance / HW", "उपस्थिति / गृहकार्य")}
               value={`${data.kpis.attendancePercentage}%`}
-              sublabel={`HW completion ${data.kpis.homeworkCompletionPercentage}% (${data.kpis.pendingCount} pending)`}
+              sublabel={t(`HW completion ${data.kpis.homeworkCompletionPercentage}% (${data.kpis.pendingCount} pending)`, `गृहकार्य पूर्ण ${data.kpis.homeworkCompletionPercentage}% (${data.kpis.pendingCount} लंबित)`)}
               icon={<CheckCircle2 className="h-5 w-5" />}
               tone="teal"
             />
@@ -154,11 +169,11 @@ export default function StudentDashboardPage() {
             <Card className="p-5 lg:col-span-7">
               <div className="mb-4 flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[var(--fg)]">Performance Improvement Trend</h2>
-                  <p className="text-xs text-[var(--fg-muted)]">Score percentage and accuracy across recent examinations</p>
+                  <h2 className="text-base font-bold text-[var(--fg)]">{t("Performance Improvement Trend", "प्रदर्शन प्रगति ग्राफ़")}</h2>
+                  <p className="text-xs text-[var(--fg-muted)]">{t("Score percentage and accuracy across recent examinations", "हाल की परीक्षाओं में अंक प्रतिशत एवं सटीकता")}</p>
                 </div>
                 <Link href="/student/results" className="text-xs font-semibold text-blue-600 hover:underline">
-                  Full Analysis
+                  {t("Full Analysis", "पूर्ण विश्लेषण")}
                 </Link>
               </div>
               <div className="h-64">
@@ -181,8 +196,8 @@ export default function StudentDashboardPage() {
                         fontSize: "12px",
                       }}
                     />
-                    <Area type="monotone" dataKey="percentage" name="Score %" stroke="#2563EB" strokeWidth={2.5} fill="url(#scoreGrad)" />
-                    <Area type="monotone" dataKey="accuracy" name="Accuracy %" stroke="#059669" strokeWidth={2} fill="transparent" />
+                    <Area type="monotone" dataKey="percentage" name={t("Score %", "अंक %")} stroke="#2563EB" strokeWidth={2.5} fill="url(#scoreGrad)" />
+                    <Area type="monotone" dataKey="accuracy" name={t("Accuracy %", "सटीकता %")} stroke="#059669" strokeWidth={2} fill="transparent" />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
@@ -190,8 +205,8 @@ export default function StudentDashboardPage() {
 
             <Card className="p-5 lg:col-span-5">
               <div className="mb-4">
-                <h2 className="text-base font-bold text-[var(--fg)]">Subject-wise Mastery</h2>
-                <p className="text-xs text-[var(--fg-muted)]">Score percentage vs. accuracy per subject</p>
+                <h2 className="text-base font-bold text-[var(--fg)]">{t("Subject-wise Mastery", "विषय-वार प्रदर्शन")}</h2>
+                <p className="text-xs text-[var(--fg-muted)]">{t("Score percentage vs. accuracy per subject", "प्रत्येक विषय में अंक प्रतिशत बनाम सटीकता")}</p>
               </div>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -207,8 +222,8 @@ export default function StudentDashboardPage() {
                         fontSize: "12px",
                       }}
                     />
-                    <Bar dataKey="percent" name="Score %" fill="#1E3A8A" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="accuracy" name="Accuracy %" fill="#0D9488" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="percent" name={t("Score %", "अंक %")} fill="#1E3A8A" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="accuracy" name={t("Accuracy %", "सटीकता %")} fill="#0D9488" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -221,10 +236,10 @@ export default function StudentDashboardPage() {
               <div className="mb-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4.5 w-4.5 text-amber-500" />
-                  <h2 className="text-base font-bold text-[var(--fg)]">AI Personalized Study Plan</h2>
+                  <h2 className="text-base font-bold text-[var(--fg)]">{t("AI Personalized Study Plan", "AI व्यक्तिगत अध्ययन योजना")}</h2>
                 </div>
                 <Button variant="ghost" size="sm" onClick={refreshAI} loading={refreshingAI}>
-                  <RefreshCw className="h-3.5 w-3.5" /> Re-analyze
+                  <RefreshCw className="h-3.5 w-3.5" /> {t("Re-analyze", "पुनः विश्लेषण")}
                 </Button>
               </div>
               <div className="space-y-3">
@@ -236,7 +251,7 @@ export default function StudentDashboardPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-sm font-semibold text-[var(--fg)]">{rec.title}</p>
                       <Badge variant={rec.priority === "HIGH" ? "crimson" : rec.priority === "MEDIUM" ? "amber" : "emerald"}>
-                        {rec.priority}
+                        {localizeStatus(rec.priority, lang)}
                       </Badge>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-[var(--fg-muted)]">{rec.summary}</p>
@@ -257,12 +272,12 @@ export default function StudentDashboardPage() {
 
             <Card className="p-5 lg:col-span-5">
               <div className="mb-4">
-                <h2 className="text-base font-bold text-[var(--fg)]">Chapter-wise Diagnostics</h2>
-                <p className="text-xs text-[var(--fg-muted)]">Lowest-accuracy chapters flagged for priority revision</p>
+                <h2 className="text-base font-bold text-[var(--fg)]">{t("Chapter-wise Diagnostics", "अध्याय-वार विश्लेषण")}</h2>
+                <p className="text-xs text-[var(--fg-muted)]">{t("Lowest-accuracy chapters flagged for priority revision", "कम सटीकता वाले अध्याय प्राथमिक पुनरावलोकन हेतु")}</p>
               </div>
               <div className="space-y-3">
                 {data.chapterPerformance.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-[var(--fg-muted)]">Complete a test to unlock chapter insights.</p>
+                  <p className="py-8 text-center text-xs text-[var(--fg-muted)]">{t("Complete a test to unlock chapter insights.", "अध्याय-वार विश्लेषण देखने के लिए कोई टेस्ट दें।")}</p>
                 ) : (
                   data.chapterPerformance.slice(0, 6).map((ch) => (
                     <div key={ch.chapter}>
@@ -291,31 +306,31 @@ export default function StudentDashboardPage() {
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-[var(--fg)]">Active &amp; Upcoming Tests</h3>
+                <h3 className="text-sm font-bold text-[var(--fg)]">{t("Active & Upcoming Tests", "सक्रिय एवं आगामी परीक्षाएँ")}</h3>
                 <Link href="/student/tests" className="text-xs font-medium text-blue-600 hover:underline">
-                  View all
+                  {t("View all", "सभी देखें")}
                 </Link>
               </div>
               <div className="space-y-2.5">
-                {data.upcomingTests.slice(0, 4).map((t) => {
-                  const att = t.attempts?.[0];
+                {data.upcomingTests.slice(0, 4).map((tst) => {
+                  const att = tst.attempts?.[0];
                   return (
-                    <div key={t.id} className="rounded-xl border border-[var(--border)] p-3">
+                    <div key={tst.id} className="rounded-xl border border-[var(--border)] p-3">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs font-semibold text-[var(--fg)]">{t.title}</p>
-                        {t.isAllIndia && <Badge variant="amber">AIR</Badge>}
+                        <p className="text-xs font-semibold text-[var(--fg)]">{tst.title}</p>
+                        {tst.isAllIndia && <Badge variant="amber">AIR</Badge>}
                       </div>
                       <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
-                        {trackLabel(t.examTrack)} · {t.durationMinutes} min · {t.totalMarks} marks
+                        {localizeTrack(tst.examTrack, lang)} · {tst.durationMinutes} {t("min", "मिनट")} · {tst.totalMarks} {t("marks", "अंक")}
                       </p>
                       <div className="mt-2.5">
                         {att && att.status === "EVALUATED" ? (
                           <Link href={`/student/results?attemptId=${att.id}`}>
-                            <Button size="sm" variant="outline" className="w-full">View Result</Button>
+                            <Button size="sm" variant="outline" className="w-full">{t("View Result", "परिणाम देखें")}</Button>
                           </Link>
                         ) : (
-                          <Link href={`/student/exam/${t.id}`}>
-                            <Button size="sm" className="w-full">{att ? "Resume Test" : "Attempt CBT"}</Button>
+                          <Link href={`/student/exam/${tst.id}`}>
+                            <Button size="sm" className="w-full">{att ? t("Resume Test", "परीक्षा जारी रखें") : t("Attempt CBT", "परीक्षा शुरू करें")}</Button>
                           </Link>
                         )}
                       </div>
@@ -329,10 +344,10 @@ export default function StudentDashboardPage() {
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Video className="h-4 w-4 text-teal-600" />
-                  <h3 className="text-sm font-bold text-[var(--fg)]">Live Classes &amp; Homework</h3>
+                  <h3 className="text-sm font-bold text-[var(--fg)]">{t("Live Classes & Homework", "लाइव कक्षाएँ एवं गृहकार्य")}</h3>
                 </div>
                 <Link href="/classroom" className="text-xs font-medium text-blue-600 hover:underline">
-                  Classroom
+                  {t("Classroom", "क्लासरूम")}
                 </Link>
               </div>
               <div className="space-y-2.5">
@@ -340,7 +355,7 @@ export default function StudentDashboardPage() {
                   <Link key={lc.id} href="/classroom" className="block rounded-xl border border-[var(--border)] p-3 hover:bg-[var(--surface-muted)]/50">
                     <div className="flex items-center justify-between gap-2">
                       <p className="truncate text-xs font-semibold text-[var(--fg)]">{lc.title}</p>
-                      <Badge variant={lc.status === "LIVE" ? "crimson" : "teal"}>{lc.status}</Badge>
+                      <Badge variant={lc.status === "LIVE" ? "crimson" : "teal"}>{localizeStatus(lc.status, lang)}</Badge>
                     </div>
                     <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
                       {lc.teacher.user.fullName} · {shortDateTime(lc.scheduledAt)}
@@ -354,7 +369,7 @@ export default function StudentDashboardPage() {
                       <p className="truncate text-xs font-semibold text-[var(--fg)]">{hw.title}</p>
                     </div>
                     <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
-                      {hw.subject.name} · Due {shortDate(hw.dueDate)} · {hw.maxMarks} marks
+                      {hw.subject.name} · {t("Due", "अंतिम तिथि")} {shortDate(hw.dueDate)} · {hw.maxMarks} {t("marks", "अंक")}
                     </p>
                   </Link>
                 ))}
@@ -364,7 +379,7 @@ export default function StudentDashboardPage() {
             <Card className="p-5">
               <div className="mb-3 flex items-center gap-2">
                 <Megaphone className="h-4 w-4 text-blue-600" />
-                <h3 className="text-sm font-bold text-[var(--fg)]">Announcements &amp; Remarks</h3>
+                <h3 className="text-sm font-bold text-[var(--fg)]">{t("Announcements & Remarks", "सूचनाएँ एवं शिक्षक टिप्पणी")}</h3>
               </div>
               <div className="space-y-2.5">
                 {data.announcements.slice(0, 2).map((a) => (
@@ -376,7 +391,7 @@ export default function StudentDashboardPage() {
                 {data.teacherRemarks.slice(0, 2).map((rm) => (
                   <div key={rm.id} className="rounded-xl bg-blue-50/50 p-3 dark:bg-blue-950/30">
                     <p className="text-[11px] font-semibold text-[#1E3A8A] dark:text-blue-300">
-                      {rm.author?.fullName ?? "Faculty"} · {rm.subject ?? "General"}
+                      {rm.author?.fullName ?? t("Faculty", "शिक्षक")} · {rm.subject ?? t("General", "सामान्य")}
                     </p>
                     <p className="mt-1 text-xs text-[var(--fg)]">{rm.remark}</p>
                   </div>
@@ -384,8 +399,6 @@ export default function StudentDashboardPage() {
               </div>
             </Card>
           </div>
-        </>
-      )}
-    </AppShell>
+    </>
   );
 }

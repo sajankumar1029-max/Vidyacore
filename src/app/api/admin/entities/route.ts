@@ -35,6 +35,9 @@ export async function POST(req: NextRequest) {
           courseId: body.courseId,
           name: body.name,
           code: String(body.code || `B-${Date.now().toString(36).toUpperCase().slice(-5)}`),
+          medium: ["ENGLISH", "HINDI", "BILINGUAL"].includes(String(body.medium || "").toUpperCase())
+            ? String(body.medium).toUpperCase()
+            : "ENGLISH",
           capacity: Number(body.capacity) || 60,
         },
       });

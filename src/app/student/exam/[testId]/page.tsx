@@ -14,7 +14,8 @@ import {
   Save,
 } from "lucide-react";
 import { Badge, Button, Card, Input, LoadingState } from "@/components/ui";
-import { formatDuration, questionTypeLabel, trackLabel } from "@/lib/utils";
+import { localizeDifficulty, localizeQuestionType, localizeTrack } from "@/lib/i18n";
+import { formatDuration } from "@/lib/utils";
 
 interface CBTQuestion {
   id: string;
@@ -40,6 +41,7 @@ interface CBTTest {
   id: string;
   title: string;
   examTrack: string;
+  medium?: string;
   durationMinutes: number;
   totalMarks: number;
   instructions: string | null;
@@ -186,24 +188,37 @@ export default function CBTExamPage() {
     }
   };
 
+  let cachedHindi = false;
+  if (typeof window !== "undefined") {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem("vc_user_cache") || "{}");
+      cachedHindi = String(cached?.medium || "").toUpperCase() === "HINDI";
+    } catch {}
+  }
+  const isHindi = test ? String(test.medium || "").toUpperCase() === "HINDI" || cachedHindi : cachedHindi;
+  const lang = isHindi ? "HI" : "EN";
+  const t = (en: string, hi: string) => (isHindi ? hi : en);
+
   if (error) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6">
         <Card className="max-w-md p-6 text-center">
           <AlertTriangle className="mx-auto h-8 w-8 text-red-600" />
           <p className="mt-3 text-sm font-semibold">{error}</p>
-          <Button className="mt-4" onClick={() => router.push("/student/tests")}>Back to Test Series</Button>
+          <Button className="mt-4" onClick={() => router.push("/student/tests")}>
+            {t("Back to Test Series", "टेस्ट सीरीज़ पर वापस जाएँ")}
+          </Button>
         </Card>
       </div>
     );
   }
 
   if (phase === "loading" || !test) {
-    return <div className="min-h-screen bg-[var(--bg)] p-8"><LoadingState label="Preparing secure examination room…" /></div>;
+    return <div className="min-h-screen bg-[var(--bg)] p-8"><LoadingState label={t("Preparing secure examination room…", "सुरक्षित परीक्षा कक्ष तैयार हो रहा है…")} /></div>;
   }
 
   if (phase === "submitting") {
-    return <div className="min-h-screen bg-[var(--bg)] p-8"><LoadingState label="Evaluating responses & calculating All India Rank…" /></div>;
+    return <div className="min-h-screen bg-[var(--bg)] p-8"><LoadingState label={t("Evaluating responses & calculating All India Rank…", "उत्तरों की जाँच और अखिल भारतीय रैंक की गणना हो रही है…")} /></div>;
   }
 
   const sections = test.sections;
@@ -216,40 +231,47 @@ export default function CBTExamPage() {
     return (
       <div className="min-h-screen bg-[var(--bg)] p-6 sm:p-10">
         <Card className="mx-auto max-w-3xl p-8">
-          <Badge variant="cobalt">{trackLabel(test.examTrack)} · Computer-Based Test</Badge>
+          <Badge variant="cobalt">
+            {localizeTrack(test.examTrack, lang)} · {t("Computer-Based Test", "ऑनलाइन परीक्षा (CBT)")}
+          </Badge>
           <h1 className="mt-3 font-display text-2xl font-bold text-[var(--fg)]">{test.title}</h1>
           <div className="mt-4 grid grid-cols-3 gap-3 text-center">
             <div className="rounded-xl bg-[var(--surface-muted)] p-3">
-              <p className="text-[11px] uppercase text-[var(--fg-muted)]">Duration</p>
-              <p className="mt-1 font-mono text-lg font-bold">{test.durationMinutes} min</p>
+              <p className="text-[11px] uppercase text-[var(--fg-muted)]">{t("Duration", "समय अवधि")}</p>
+              <p className="mt-1 font-mono text-lg font-bold">{test.durationMinutes} {t("min", "मिनट")}</p>
             </div>
             <div className="rounded-xl bg-[var(--surface-muted)] p-3">
-              <p className="text-[11px] uppercase text-[var(--fg-muted)]">Questions</p>
+              <p className="text-[11px] uppercase text-[var(--fg-muted)]">{t("Questions", "कुल प्रश्न")}</p>
               <p className="mt-1 font-mono text-lg font-bold">{totalQ}</p>
             </div>
             <div className="rounded-xl bg-[var(--surface-muted)] p-3">
-              <p className="text-[11px] uppercase text-[var(--fg-muted)]">Total Marks</p>
+              <p className="text-[11px] uppercase text-[var(--fg-muted)]">{t("Total Marks", "पूर्णांक")}</p>
               <p className="mt-1 font-mono text-lg font-bold">{test.totalMarks}</p>
             </div>
           </div>
 
           <div className="mt-6 space-y-2 text-sm text-[var(--fg-muted)]">
-            <h2 className="font-bold text-[var(--fg)]">General Instructions</h2>
-            <p>1. {test.instructions || "Standard negative marking applies to MCQ items."}</p>
-            <p>2. Every selection is automatically saved to the server. In case of interruption, reopen the test to resume.</p>
-            <p>3. Question palette colors: <span className="font-semibold text-emerald-600">Green</span> = Answered, <span className="font-semibold text-amber-600">Amber</span> = Marked for Review, <span className="font-semibold text-slate-500">Slate</span> = Unanswered.</p>
-            <p>4. The examination submits automatically when the countdown timer reaches <span className="font-mono font-bold">00:00</span>.</p>
+            <h2 className="font-bold text-[var(--fg)]">{t("General Instructions", "सामान्य निर्देश")}</h2>
+            <p>1. {test.instructions || t("Standard negative marking applies to MCQ items.", "MCQ प्रश्नों पर मानक नकारात्मक अंकन लागू होगा।")}</p>
+            <p>2. {t("Every selection is automatically saved to the server. In case of interruption, reopen the test to resume.", "प्रत्येक उत्तर स्वतः सर्वर पर सहेजा जाता है। नेटवर्क बाधा होने पर परीक्षा पुनः खोलें।")}</p>
+            <p>
+              3. {t("Question palette colors:", "प्रश्न पैलेट के रंग:")}{" "}
+              <span className="font-semibold text-emerald-600">{t("Green", "हरा")}</span> = {t("Answered", "उत्तर दिया")}, {" "}
+              <span className="font-semibold text-amber-600">{t("Amber", "नारंगी")}</span> = {t("Marked for Review", "पुनर्विचार हेतु")}, {" "}
+              <span className="font-semibold text-slate-500">{t("Slate", "ग्रे")}</span> = {t("Unanswered", "अनुत्तरित")}.
+            </p>
+            <p>4. {t("The examination submits automatically when the countdown timer reaches", "समय समाप्त होते ही परीक्षा स्वतः जमा हो जाएगी")} <span className="font-mono font-bold">00:00</span>.</p>
           </div>
 
           <label className="mt-6 flex cursor-pointer items-center gap-3 rounded-xl border border-[var(--border)] p-3.5 text-sm">
             <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="h-4 w-4 accent-[#1E3A8A]" />
-            <span>I have read and understood all examination rules and marking schemes.</span>
+            <span>{t("I have read and understood all examination rules and marking schemes.", "मैंने परीक्षा के सभी निर्देश और अंकन योजना ध्यानपूर्वक पढ़ ली हैं।")}</span>
           </label>
 
           <div className="mt-6 flex justify-between gap-3">
-            <Button variant="outline" onClick={() => router.push("/student/tests")}>Cancel</Button>
+            <Button variant="outline" onClick={() => router.push("/student/tests")}>{t("Cancel", "रद्द करें")}</Button>
             <Button size="lg" disabled={!agree} onClick={() => setPhase("exam")}>
-              Begin Examination
+              {t("Begin Examination", "परीक्षा शुरू करें")}
             </Button>
           </div>
         </Card>
@@ -313,8 +335,8 @@ export default function CBTExamPage() {
         <div className="min-w-0">
           <p className="truncate font-display text-sm font-bold text-[var(--fg)]">{test.title}</p>
           <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
-            <span className="flex items-center gap-1 text-emerald-600"><Save className="h-3 w-3" /> {savedLabel}</span>
-            {tabWarnings > 0 && <span className="text-amber-600 font-semibold">Tab switches: {tabWarnings}</span>}
+            <span className="flex items-center gap-1 text-emerald-600"><Save className="h-3 w-3" /> {savedLabel === "Synced" ? t("Synced", "सहेजा गया") : savedLabel}</span>
+            {tabWarnings > 0 && <span className="text-amber-600 font-semibold">{t("Tab switches", "टैब बदले गए")}: {tabWarnings}</span>}
           </div>
         </div>
 
@@ -338,12 +360,18 @@ export default function CBTExamPage() {
             variant="danger"
             size="sm"
             onClick={() => {
-              if (confirm(`Submit test now? You have answered ${answeredCount} questions.`)) {
+              if (
+                confirm(
+                  isHindi
+                    ? `क्या आप परीक्षा जमा करना चाहते हैं? आपने ${answeredCount} प्रश्नों के उत्तर दिए हैं।`
+                    : `Submit test now? You have answered ${answeredCount} questions.`
+                )
+              ) {
                 submitExam(false);
               }
             }}
           >
-            Submit Test
+            {t("Submit Test", "जमा करें")}
           </Button>
         </div>
       </header>
@@ -370,11 +398,11 @@ export default function CBTExamPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-sm font-bold text-[#1E3A8A] dark:text-blue-400">
-                Question {activeQIdx + 1} of {curSection.questions.length}
+                {t(`Question ${activeQIdx + 1} of ${curSection.questions.length}`, `प्रश्न ${activeQIdx + 1} / ${curSection.questions.length}`)}
               </span>
-              <Badge variant="neutral">{questionTypeLabel(curQ.type)}</Badge>
+              <Badge variant="neutral">{localizeQuestionType(curQ.type, lang)}</Badge>
               <Badge variant={curQ.difficulty === "HARD" ? "crimson" : curQ.difficulty === "MEDIUM" ? "amber" : "emerald"}>
-                {curQ.difficulty}
+                {localizeDifficulty(curQ.difficulty, lang)}
               </Badge>
             </div>
             <div className="text-xs font-semibold tabular-nums">
@@ -387,7 +415,7 @@ export default function CBTExamPage() {
           <div className="flex-1 py-5">
             {curQ.paragraphText && (
               <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50/50 p-4 text-sm leading-relaxed text-[var(--fg)] dark:border-blue-900 dark:bg-blue-950/30">
-                <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">Comprehension Passage</p>
+                <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">{t("Comprehension Passage", "गद्यांश")}</p>
                 {curQ.paragraphText}
               </div>
             )}
@@ -400,7 +428,7 @@ export default function CBTExamPage() {
               <div className="mt-4 overflow-hidden rounded-xl border border-[var(--border)]">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-[var(--surface-muted)] text-xs uppercase text-[var(--fg-muted)]">
-                    <tr><th className="px-4 py-2">Column I</th><th className="px-4 py-2">Column II</th></tr>
+                    <tr><th className="px-4 py-2">{t("Column I", "स्तंभ I")}</th><th className="px-4 py-2">{t("Column II", "स्तंभ II")}</th></tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border)]">
                     {curQ.matchPairs.map((pair, i) => (
@@ -418,19 +446,19 @@ export default function CBTExamPage() {
               {isNumeric ? (
                 <div className="max-w-xs">
                   <label className="mb-2 block text-xs font-semibold text-[var(--fg-muted)]">
-                    Enter {curQ.type === "INTEGER" ? "Integer" : "Numerical"} Answer
+                    {t(`Enter ${curQ.type === "INTEGER" ? "Integer" : "Numerical"} Answer`, "संख्यात्मक उत्तर दर्ज करें")}
                   </label>
                   <Input
                     type="number"
                     step="any"
-                    placeholder="Type value…"
+                    placeholder={t("Type value…", "उत्तर लिखें…")}
                     value={state.numericAnswer}
                     onChange={(e) => updateCurrent({ numericAnswer: e.target.value }, false)}
                     onBlur={() => saveAnswerRemote(curQ.id, state)}
                     className="font-mono text-lg font-bold"
                   />
                   <Button size="sm" variant="secondary" className="mt-2" onClick={() => saveAnswerRemote(curQ.id, state)}>
-                    Save Value
+                    {t("Save Value", "उत्तर सहेजें")}
                   </Button>
                 </div>
               ) : (
@@ -468,15 +496,15 @@ export default function CBTExamPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-4">
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={() => updateCurrent({ markedForReview: !state.markedForReview })}>
-                <Flag className="h-3.5 w-3.5" /> {state.markedForReview ? "Unmark Review" : "Mark for Review"}
+                <Flag className="h-3.5 w-3.5" /> {state.markedForReview ? t("Unmark Review", "समीक्षा हटाएँ") : t("Mark for Review", "पुनर्विचार हेतु चिह्नित")}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => updateCurrent({ selectedOptions: [], numericAnswer: "" })}>
-                Clear Response
+                {t("Clear Response", "उत्तर साफ़ करें")}
               </Button>
             </div>
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={goPrev} disabled={activeSecIdx === 0 && activeQIdx === 0}>
-                <ChevronLeft className="h-4 w-4" /> Prev
+                <ChevronLeft className="h-4 w-4" /> {t("Prev", "पिछला")}
               </Button>
               <Button
                 size="sm"
@@ -485,7 +513,7 @@ export default function CBTExamPage() {
                   goNext();
                 }}
               >
-                Save &amp; Next <ChevronRight className="h-4 w-4" />
+                {t("Save & Next", "सहेजें व अगला")} <ChevronRight className="h-4 w-4" />
               </Button>
             </div>
           </div>
@@ -493,16 +521,16 @@ export default function CBTExamPage() {
 
         {/* Right Question Palette */}
         <Card className="p-5 lg:col-span-4">
-          <h3 className="text-sm font-bold text-[var(--fg)]">Question Palette</h3>
+          <h3 className="text-sm font-bold text-[var(--fg)]">{t("Question Palette", "प्रश्न पैलेट")}</h3>
           <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[11px]">
             <div className="rounded-lg bg-emerald-50 p-2 font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-              {answeredCount} Answered
+              {answeredCount} {t("Answered", "उत्तरित")}
             </div>
             <div className="rounded-lg bg-amber-50 p-2 font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-              {reviewCount} Review
+              {reviewCount} {t("Review", "पुनर्विचार")}
             </div>
             <div className="rounded-lg bg-[var(--surface-muted)] p-2 font-semibold text-[var(--fg-muted)]">
-              {sections.reduce((s, x) => s + x.questions.length, 0) - answeredCount} Left
+              {sections.reduce((s, x) => s + x.questions.length, 0) - answeredCount} {t("Left", "शेष")}
             </div>
           </div>
 
@@ -534,15 +562,20 @@ export default function CBTExamPage() {
 
           <div className="mt-6 border-t border-[var(--border)] pt-4">
             <p className="text-xs text-[var(--fg-muted)]">
-              Ready to finish? Click below to evaluate immediately and generate your AIR &amp; chapter diagnostics.
+              {t(
+                "Ready to finish? Click below to evaluate immediately and generate your AIR & chapter diagnostics.",
+                "क्या आप परीक्षा समाप्त करने के लिए तैयार हैं? तुरंत परिणाम व रैंक देखने के लिए नीचे क्लिक करें।"
+              )}
             </p>
             <Button
               className="mt-3 w-full"
               onClick={() => {
-                if (confirm("Submit examination and view results?")) submitExam(false);
+                if (confirm(isHindi ? "परीक्षा जमा करें और परिणाम देखें?" : "Submit examination and view results?")) {
+                  submitExam(false);
+                }
               }}
             >
-              Finish &amp; Submit Exam
+              {t("Finish & Submit Exam", "परीक्षा समाप्त कर जमा करें")}
             </Button>
           </div>
         </Card>

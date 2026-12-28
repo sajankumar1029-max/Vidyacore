@@ -14,6 +14,7 @@ const registerSchema = z.object({
   state: z.string().optional(),
   role: z.enum(["STUDENT", "PARENT"]).default("STUDENT"),
   targetExam: z.nativeEnum(ExamTrack).optional(),
+  medium: z.enum(["ENGLISH", "HINDI"]).default("ENGLISH"),
   batchId: z.string().optional(),
 });
 
@@ -51,17 +52,20 @@ export async function POST(req: NextRequest) {
 
     if (parsed.data.role === "STUDENT") {
       const roll = `VC27-${Math.floor(2000 + Math.random() * 7999)}`;
+      const medium = parsed.data.medium === "HINDI" ? "HINDI" : "ENGLISH";
       const student = await prisma.student.create({
         data: {
           userId: user.id,
           rollNumber: roll,
           targetExam: parsed.data.targetExam ?? ExamTrack.JEE_MAIN,
+          medium,
           state: parsed.data.state || "Rajasthan",
         },
       });
       const batch = parsed.data.batchId
         ? await prisma.batch.findUnique({ where: { id: parsed.data.batchId } })
-        : await prisma.batch.findFirst({ where: { instituteId: defaultInstitute.id, isActive: true } });
+        : (await prisma.batch.findFirst({ where: { instituteId: defaultInstitute.id, isActive: true, medium } })) ??
+          (await prisma.batch.findFirst({ where: { instituteId: defaultInstitute.id, isActive: true } }));
       if (batch) {
         await prisma.batchEnrollment.create({
           data: { batchId: batch.id, studentId: student.id },

@@ -51,7 +51,20 @@ export async function POST(
   });
 
   if (!test || test.approvalStatus !== "PUBLISHED") {
-    return NextResponse.json({ error: "Test is not available." }, { status: 404 });
+    return NextResponse.json({ error: user.medium === "HINDI" ? "यह परीक्षा उपलब्ध नहीं है।" : "Test is not available." }, { status: 404 });
+  }
+  const testMedium = String(test.medium || "ENGLISH").toUpperCase();
+  const studentMedium = String(user.medium || "ENGLISH").toUpperCase();
+  if (testMedium !== "BILINGUAL" && testMedium !== studentMedium) {
+    return NextResponse.json(
+      {
+        error:
+          studentMedium === "HINDI"
+            ? "यह परीक्षा केवल अंग्रेज़ी माध्यम विद्यार्थियों के लिए है।"
+            : "This test is only for Hindi medium students.",
+      },
+      { status: 403 }
+    );
   }
 
   let attempt = await prisma.testAttempt.findUnique({

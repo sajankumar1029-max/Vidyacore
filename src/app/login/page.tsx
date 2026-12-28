@@ -16,13 +16,22 @@ import { Button, Input } from "@/components/ui";
 
 const DEMO_ROLES = [
   {
-    label: "Student",
+    label: "Student (EN)",
     name: "Aarav Sharma",
     email: "aarav@vidyacore.in",
     phone: "9829012345",
-    desc: "JEE-2027 Alpha · Tests, CBT, AI Plan",
+    desc: "JEE-2027 Alpha · English Medium",
     icon: BookOpen,
     color: "hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-950/30",
+  },
+  {
+    label: "विद्यार्थी (हिंदी)",
+    name: "रोहन कुमार (कक्षा 12)",
+    email: "rohan.hindi@vidyacore.in",
+    phone: "9829012399",
+    desc: "कक्षा 12 हिंदी माध्यम · बोर्ड 2027",
+    icon: BookOpen,
+    color: "hover:border-orange-500 hover:bg-orange-50/50 dark:hover:bg-orange-950/30",
   },
   {
     label: "Teacher",
@@ -63,6 +72,7 @@ export default function LoginPage() {
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<"STUDENT" | "PARENT">("STUDENT");
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
+  const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [info, setInfo] = useState<string | null>(null);
@@ -174,6 +184,7 @@ export default function LoginPage() {
             phone: phone.trim(),
             role,
             targetExam,
+            medium,
           }),
         });
         const data = await readJsonSafe(res);
@@ -367,19 +378,50 @@ export default function LoginPage() {
                     </select>
                   </div>
                   {role === "STUDENT" && (
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Target Exam</label>
-                      <select
-                        value={targetExam}
-                        onChange={(e) => setTargetExam(e.target.value)}
-                        className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
-                      >
-                        <option value="JEE_MAIN">JEE Main</option>
-                        <option value="JEE_ADVANCED">JEE Advanced</option>
-                        <option value="NEET">NEET UG</option>
-                        <option value="CBSE">CBSE 6–12</option>
-                      </select>
-                    </div>
+                    <>
+                      <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Target Exam</label>
+                        <select
+                          value={targetExam}
+                          onChange={(e) => setTargetExam(e.target.value)}
+                          className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
+                        >
+                          <option value="JEE_MAIN">JEE Main</option>
+                          <option value="JEE_ADVANCED">JEE Advanced</option>
+                          <option value="NEET">NEET UG</option>
+                          <option value="CBSE">CBSE 6–12</option>
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">
+                          Study Medium / अध्ययन माध्यम <span className="text-red-500">*</span>
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setMedium("ENGLISH")}
+                            className={`cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition-all ${
+                              medium === "ENGLISH"
+                                ? "border-[#1E3A8A] bg-blue-50 text-[#1E3A8A] dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200"
+                                : "border-[var(--border)] text-[var(--fg-muted)]"
+                            }`}
+                          >
+                            English Medium
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMedium("HINDI")}
+                            className={`cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition-all ${
+                              medium === "HINDI"
+                                ? "border-orange-500 bg-orange-50 text-orange-800 dark:border-orange-500 dark:bg-orange-950/50 dark:text-orange-200"
+                                : "border-[var(--border)] text-[var(--fg-muted)]"
+                            }`}
+                          >
+                            हिंदी माध्यम (Hindi)
+                          </button>
+                        </div>
+                      </div>
+                    </>
                   )}
                 </div>
               </>

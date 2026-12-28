@@ -4,8 +4,9 @@ import React, { useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { Bookmark, Sparkles, Upload, CheckCircle2, XCircle, BookOpenCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { useLang } from "@/components/LanguageContext";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select } from "@/components/ui";
-import { questionTypeLabel, trackLabel } from "@/lib/utils";
+import { localizeDifficulty, localizeQuestionType, localizeTrack } from "@/lib/i18n";
 
 interface QItem {
   id: string;
@@ -13,6 +14,7 @@ interface QItem {
   type: string;
   difficulty: string;
   examTrack: string;
+  medium?: string;
   isPyq: boolean;
   yearAsked: number | null;
   subject: { id: string; name: string };
@@ -32,6 +34,7 @@ interface DraftQ {
 }
 
 function PracticeInner() {
+  const { lang, t } = useLang();
   const sp = useSearchParams();
   const [tab, setTab] = useState<"practice" | "ai" | "import">(sp.get("tab") === "ai" ? "ai" : "practice");
   const [questions, setQuestions] = useState<QItem[]>([]);
@@ -183,20 +186,23 @@ function PracticeInner() {
   return (
     <>
       <PageHeader
-        title="Question Bank & Chapter Practice"
-        description="Filter JEE/NEET/CBSE questions by subject, difficulty & PYQs. Teachers can bulk-import Excel/CSV or draft questions with AI."
+        title={t("Question Bank & Chapter Practice", "प्रश्न बैंक एवं अध्याय-वार अभ्यास")}
+        description={t(
+          "Filter JEE/NEET/CBSE questions by subject, difficulty & PYQs. Teachers can bulk-import Excel/CSV or draft questions with AI.",
+          "विषय, कठिनाई और PYQs के अनुसार प्रश्न खोजें व अभ्यास करें। शिक्षक थोक में प्रश्न अपलोड कर सकते हैं।"
+        )}
         actions={
           <div className="flex rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-semibold">
             <button onClick={() => setTab("practice")} className={`cursor-pointer rounded-lg px-3.5 py-1.5 ${tab === "practice" ? "bg-[var(--surface)] shadow-xs" : "text-[var(--fg-muted)]"}`}>
-              <BookOpenCheck className="mr-1 inline h-3.5 w-3.5" /> Practice
+              <BookOpenCheck className="mr-1 inline h-3.5 w-3.5" /> {t("Practice", "अभ्यास")}
             </button>
             {canAuthor && (
               <>
                 <button onClick={() => setTab("ai")} className={`cursor-pointer rounded-lg px-3.5 py-1.5 ${tab === "ai" ? "bg-[var(--surface)] shadow-xs" : "text-[var(--fg-muted)]"}`}>
-                  <Sparkles className="mr-1 inline h-3.5 w-3.5 text-amber-500" /> AI Assistant
+                  <Sparkles className="mr-1 inline h-3.5 w-3.5 text-amber-500" /> {t("AI Assistant", "AI सहायक")}
                 </button>
                 <button onClick={() => setTab("import")} className={`cursor-pointer rounded-lg px-3.5 py-1.5 ${tab === "import" ? "bg-[var(--surface)] shadow-xs" : "text-[var(--fg-muted)]"}`}>
-                  <Upload className="mr-1 inline h-3.5 w-3.5" /> Bulk Import
+                  <Upload className="mr-1 inline h-3.5 w-3.5" /> {t("Bulk Import", "थोक आयात")}
                 </button>
               </>
             )}
@@ -207,25 +213,25 @@ function PracticeInner() {
       {tab === "practice" && (
         <>
           <Card className="mb-5 flex flex-wrap items-center gap-3 p-4">
-            <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-44 h-9 text-xs">
-              <option value="ALL">All Subjects</option>
+            <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="h-9 w-44 text-xs">
+              <option value="ALL">{t("All Subjects", "सभी विषय")}</option>
               {catalog.subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </Select>
-            <Select value={difficulty} onChange={(e) => setDifficulty(e.target.value)} className="w-36 h-9 text-xs">
-              <option value="ALL">All Levels</option>
-              <option value="EASY">Easy</option>
-              <option value="MEDIUM">Medium</option>
-              <option value="HARD">Hard</option>
+            <Select value={difficulty} onChange={(e) => setDifficulty(e.target.value)} className="h-9 w-36 text-xs">
+              <option value="ALL">{t("All Levels", "सभी स्तर")}</option>
+              <option value="EASY">{t("Easy", "आसान")}</option>
+              <option value="MEDIUM">{t("Medium", "मध्यम")}</option>
+              <option value="HARD">{t("Hard", "कठिन")}</option>
             </Select>
             <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
               <input type="checkbox" checked={pyqOnly} onChange={(e) => setPyqOnly(e.target.checked)} className="h-4 w-4 accent-[#1E3A8A]" />
-              PYQs Only
+              {t("PYQs Only", "केवल PYQs")}
             </label>
-            <span className="ml-auto text-xs text-[var(--fg-muted)]">{questions.length} questions</span>
+            <span className="ml-auto text-xs text-[var(--fg-muted)]">{questions.length} {t("questions", "प्रश्न")}</span>
           </Card>
 
           {loading ? (
-            <LoadingState />
+            <LoadingState label={t("Loading questions…", "प्रश्न लोड हो रहे हैं…")} />
           ) : (
             <div className="space-y-4">
               {questions.map((q, idx) => {
@@ -239,9 +245,9 @@ function PracticeInner() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono text-xs font-bold">Q{idx + 1}</span>
                         <Badge variant="cobalt">{q.subject.name} · {q.chapter.name}</Badge>
-                        <Badge variant="neutral">{questionTypeLabel(q.type)}</Badge>
-                        <Badge variant={q.difficulty === "HARD" ? "crimson" : q.difficulty === "MEDIUM" ? "amber" : "emerald"}>{q.difficulty}</Badge>
-                        {q.isPyq && <Badge variant="teal">{trackLabel(q.examTrack)} {q.yearAsked}</Badge>}
+                        <Badge variant="neutral">{localizeQuestionType(q.type, lang)}</Badge>
+                        <Badge variant={q.difficulty === "HARD" ? "crimson" : q.difficulty === "MEDIUM" ? "amber" : "emerald"}>{localizeDifficulty(q.difficulty, lang)}</Badge>
+                        {q.isPyq && <Badge variant="teal">{localizeTrack(q.examTrack, lang)} {q.yearAsked}</Badge>}
                       </div>
                       {userRole === "STUDENT" && (
                         <button onClick={() => toggleBookmark(q.id)} className={`cursor-pointer rounded-lg p-1.5 ${bookmarked ? "text-amber-500" : "text-[var(--fg-muted)] hover:text-amber-500"}`}>
@@ -257,7 +263,7 @@ function PracticeInner() {
                         <Input
                           type="number"
                           step="any"
-                          placeholder="Enter numeric value…"
+                          placeholder={t("Enter numeric value…", "संख्यात्मक उत्तर लिखें…")}
                           value={sel.num}
                           onChange={(e) => setSelections((p) => ({ ...p, [q.id]: { ...sel, num: e.target.value } }))}
                           className="max-w-xs font-mono"
@@ -294,17 +300,21 @@ function PracticeInner() {
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-center gap-3">
-                      <Button size="sm" onClick={() => checkAnswer(q)}>Check Answer &amp; Solution</Button>
+                      <Button size="sm" onClick={() => checkAnswer(q)}>{t("Check Answer & Solution", "उत्तर और हल जाँचें")}</Button>
                       {res && (
                         <Badge variant={res.isCorrect ? "emerald" : "crimson"}>
-                          {res.isCorrect ? <><CheckCircle2 className="h-3 w-3" /> Correct</> : <><XCircle className="h-3 w-3" /> Incorrect · Ans: {res.correctOptions.join(", ") || res.numericalAnswer}</>}
+                          {res.isCorrect ? (
+                            <><CheckCircle2 className="h-3 w-3" /> {t("Correct", "सही")}</>
+                          ) : (
+                            <><XCircle className="h-3 w-3" /> {t("Incorrect", "गलत")} · {t("Ans", "उत्तर")}: {res.correctOptions.join(", ") || res.numericalAnswer}</>
+                          )}
                         </Badge>
                       )}
                     </div>
 
                     {res?.solution && (
                       <div className="mt-3 rounded-xl bg-[var(--surface-muted)]/70 p-3.5 text-xs leading-relaxed">
-                        <span className="font-bold text-[#1E3A8A] dark:text-blue-300">Solution: </span>
+                        <span className="font-bold text-[#1E3A8A] dark:text-blue-300">{t("Solution", "हल")}: </span>
                         {res.solution.solutionText}
                       </div>
                     )}

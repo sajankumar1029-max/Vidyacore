@@ -32,15 +32,21 @@ export async function GET() {
   }
 
   const batchIds = student.enrollments.map((e) => e.batchId);
+  const studentMedium = student.medium || student.enrollments[0]?.batch.medium || "ENGLISH";
+  const allowedMediums =
+    studentMedium === "HINDI" ? ["HINDI", "BILINGUAL"] : ["ENGLISH", "BILINGUAL"];
 
   const results = await prisma.testResult.findMany({
     where: { studentId: student.id },
-    include: { test: { select: { title: true, examTrack: true, category: true, isAllIndia: true, totalMarks: true } } },
+    include: { test: { select: { title: true, examTrack: true, category: true, isAllIndia: true, totalMarks: true, medium: true } } },
     orderBy: { evaluatedAt: "asc" },
   });
   const attendance = await prisma.attendance.findMany({ where: { studentId: student.id }, orderBy: { date: "desc" }, take: 30 });
   const homeworks = await prisma.homework.findMany({
-    where: { OR: [{ batchId: { in: batchIds } }, { targets: { some: { studentId: student.id } } }] },
+    where: {
+      medium: { in: allowedMediums },
+      OR: [{ batchId: { in: batchIds } }, { targets: { some: { studentId: student.id } } }],
+    },
     include: {
       subject: { select: { name: true, color: true } },
       chapter: { select: { name: true } },
@@ -52,6 +58,7 @@ export async function GET() {
   const upcomingTests = await prisma.test.findMany({
     where: {
       approvalStatus: "PUBLISHED",
+      medium: { in: allowedMediums },
       OR: [{ isAllIndia: true }, { batchLinks: { some: { batchId: { in: batchIds } } } }],
     },
     include: {
@@ -62,7 +69,10 @@ export async function GET() {
     take: 8,
   });
   const liveClasses = await prisma.liveClass.findMany({
-    where: { batchId: { in: batchIds } },
+    where: {
+      batchId: { in: batchIds },
+      medium: { in: allowedMediums },
+    },
     include: {
       subject: { select: { name: true, color: true } },
       teacher: { include: { user: { select: { fullName: true } } } },
@@ -134,6 +144,7 @@ export async function GET() {
       fullName: student.user.fullName,
       rollNumber: student.rollNumber,
       targetExam: student.targetExam,
+      medium: studentMedium,
       state: student.state,
       batchName: student.enrollments[0]?.batch.name ?? "Unassigned",
       courseName: student.enrollments[0]?.batch.course.name ?? "General",

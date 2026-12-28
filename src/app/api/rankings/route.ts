@@ -1,18 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { mediumFilterForUser } from "@/lib/medium";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireApiUser();
+  const { user, error } = await requireApiUser();
   if (error) return error;
 
   const testId = req.nextUrl.searchParams.get("testId");
   const scope = req.nextUrl.searchParams.get("scope") || "ALL_INDIA";
+  const mf = mediumFilterForUser(user, req.nextUrl.searchParams.get("medium"));
 
   const publishedTests = await prisma.test.findMany({
-    where: { resultsPublished: true, rankingsVisible: true },
+    where: {
+      resultsPublished: true,
+      rankingsVisible: true,
+      ...(mf ? { medium: mf } : {}),
+    },
     orderBy: { createdAt: "desc" },
-    select: { id: true, title: true, examTrack: true, isAllIndia: true, totalMarks: true, _count: { select: { results: true } } },
+    select: { id: true, title: true, examTrack: true, medium: true, isAllIndia: true, totalMarks: true, _count: { select: { results: true } } },
   });
 
   const sortedByParticipants = [...publishedTests].sort(

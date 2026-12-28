@@ -1,0 +1,940 @@
+"use client";
+
+import React, { useCallback, useEffect, useState, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  Plus,
+  Users,
+  CheckCircle2,
+  Trash2,
+  BookOpen,
+  PenLine,
+  Send,
+  Lock,
+  Unlock,
+  Layers,
+  X,
+} from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { useLang } from "@/components/LanguageContext";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  LoadingState,
+  PageHeader,
+  Select,
+  Textarea,
+} from "@/components/ui";
+import {
+  localizeDifficulty,
+  localizeMediumBadge,
+  localizeQuestionType,
+  localizeStatus,
+  localizeTrack,
+} from "@/lib/i18n";
+
+interface Catalog {
+  subjects: Array<{ id: string; name: string; chapters: Array<{ id: string; name: string }> }>;
+  batches: Array<{ id: string; name: string; medium?: string }>;
+  teachers: Array<{ id: string; specialization: string | null; user: { id: string; fullName: string } }>;
+}
+
+interface CombinedQuestion {
+  id: string;
+  positiveMarks: number;
+  negativeMarks: number;
+  question: {
+    id: string;
+    prompt: string;
+    type: string;
+    difficulty: string;
+    medium: string;
+    subject: { id: string; name: string };
+    chapter: { id: string; name: string };
+  };
+}
+
+interface CombinedSection {
+  id: string;
+  name: string;
+  subjectId: string | null;
+  assignedTeacherId: string | null;
+  targetQuestions: number;
+  status: string;
+  positiveMarks: number;
+  negativeMarks: number;
+  subject: { id: string; name: string } | null;
+  assignedTeacher: { id: string; user: { id: string; fullName: string; avatarUrl: string | null } } | null;
+  questions: CombinedQuestion[];
+}
+
+interface CombinedTest {
+  id: string;
+  title: string;
+  code: string;
+  examTrack: string;
+  category: string;
+  medium: string;
+  durationMinutes: number;
+  totalMarks: number;
+  approvalStatus: string;
+  isAllIndia: boolean;
+  createdById: string | null;
+  createdBy?: { user: { fullName: string } } | null;
+  batchLinks: Array<{ batch: { id: string; name: string } }>;
+  sections: CombinedSection[];
+}
+
+interface BankQ {
+  id: string;
+  prompt: string;
+  type: string;
+  difficulty: string;
+  medium: string;
+  subject: { id: string; name: string };
+  chapter: { id: string; name: string };
+}
+
+function CombinedTestsInner() {
+  const sp = useSearchParams();
+  const initialTestId = sp.get("testId");
+  const { lang, t } = useLang();
+
+  const [catalog, setCatalog] = useState<Catalog>({ subjects: [], batches: [], teachers: [] });
+  const [tests, setTests] = useState<CombinedTest[]>([]);
+  const [currentTeacherId, setCurrentTeacherId] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(initialTestId);
+  const [loading, setLoading] = useState(true);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  // Create combined paper form
+  const [showCreate, setShowCreate] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newTrack, setNewTrack] = useState("JEE_MAIN");
+  const [newCat, setNewCat] = useState("MOCK");
+  const [newMedium, setNewMedium] = useState<"ENGLISH" | "HINDI" | "BILINGUAL">("ENGLISH");
+  const [newDur, setNewDur] = useState(180);
+  const [newBatchId, setNewBatchId] = useState("");
+  const [newAllIndia, setNewAllIndia] = useState(false);
+  const [draftSections, setDraftSections] = useState<
+    Array<{ name: string; subjectId: string; assignedTeacherId: string; targetQuestions: number; positiveMarks: number; negativeMarks: number }>
+  >([]);
+  const [creating, setCreating] = useState(false);
+
+  // Section modal: pick from bank or write new question
+  const [modalSec, setModalSec] = useState<{ sec: CombinedSection; mode: "bank" | "write" } | null>(null);
+  const [bankQs, setBankQs] = useState<BankQ[]>([]);
+  const [bankSearch, setBankSearch] = useState("");
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [savingQ, setSavingQ] = useState(false);
+
+  // New inline question fields
+  const [qPrompt, setQPrompt] = useState("");
+  const [qChapterId, setQChapterId] = useState("");
+  const [qType, setQType] = useState("SINGLE_CHOICE");
+  const [qDiff, setQDiff] = useState("MEDIUM");
+  const [qNum, setQNum] = useState("");
+  const [qOpts, setQOpts] = useState([
+    { label: "A", text: "", isCorrect: true },
+    { label: "B", text: "", isCorrect: false },
+    { label: "C", text: "", isCorrect: false },
+    { label: "D", text: "", isCorrect: false },
+  ]);
+  const [qSol, setQSol] = useState("");
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [cRes, tRes] = await Promise.all([
+        fetch("/api/catalog").then((r) => r.json()),
+        fetch("/api/tests/combined").then((r) => r.json()),
+      ]);
+      const cat: Catalog = {
+        subjects: cRes.subjects || [],
+        batches: cRes.batches || [],
+        teachers: cRes.teachers || [],
+      };
+      setCatalog(cat);
+      const list: CombinedTest[] = tRes.tests || [];
+      setTests(list);
+      setCurrentTeacherId(tRes.currentTeacherId || null);
+      setIsAdmin(!!tRes.isAdmin);
+      setActiveId((prev) => {
+        if (prev && list.some((x) => x.id === prev)) return prev;
+        return list[0]?.id || null;
+      });
+      if (cat.batches[0] && !newBatchId) setNewBatchId(cat.batches[0].id);
+      if (draftSections.length === 0 && cat.subjects.length > 0) {
+        setDraftSections(
+          cat.subjects.slice(0, 3).map((s, idx) => ({
+            name: s.name,
+            subjectId: s.id,
+            assignedTeacherId: cat.teachers[idx % Math.max(1, cat.teachers.length)]?.id || "",
+            targetQuestions: 5,
+            positiveMarks: 4,
+            negativeMarks: 1,
+          }))
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [draftSections.length, newBatchId]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const activeTest = tests.find((x) => x.id === activeId) || null;
+
+  const canEditSection = (sec: CombinedSection, paper: CombinedTest) => {
+    if (isAdmin) return true;
+    if (currentTeacherId && paper.createdById === currentTeacherId) return true;
+    if (currentTeacherId && sec.assignedTeacherId === currentTeacherId) return true;
+    return false;
+  };
+
+  const openBankModal = async (sec: CombinedSection, paper: CombinedTest) => {
+    setModalSec({ sec, mode: "bank" });
+    setPickedIds([]);
+    setBankSearch("");
+    const qs = new URLSearchParams();
+    if (sec.subjectId) qs.set("subjectId", sec.subjectId);
+    if (paper.medium !== "BILINGUAL") qs.set("medium", paper.medium);
+    const res = await fetch(`/api/questions?${qs.toString()}`).then((r) => r.json());
+    setBankQs(res.questions || []);
+  };
+
+  const openWriteModal = (sec: CombinedSection) => {
+    setModalSec({ sec, mode: "write" });
+    setQPrompt("");
+    setQSol("");
+    setQNum("");
+    const subj = catalog.subjects.find((s) => s.id === sec.subjectId);
+    setQChapterId(subj?.chapters[0]?.id || "");
+    setQOpts([
+      { label: "A", text: "", isCorrect: true },
+      { label: "B", text: "", isCorrect: false },
+      { label: "C", text: "", isCorrect: false },
+      { label: "D", text: "", isCorrect: false },
+    ]);
+  };
+
+  const handleCreatePaper = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreating(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/tests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: newTitle,
+          examTrack: newTrack,
+          category: newCat,
+          medium: newMedium,
+          durationMinutes: Number(newDur),
+          isAllIndia: newAllIndia,
+          isCombined: true,
+          batchIds: newBatchId ? [newBatchId] : [],
+          sections: draftSections.filter((s) => s.name.trim().length >= 2),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setErr(d.error || "Failed to create combined paper.");
+      } else {
+        setMsg(
+          t(
+            `Combined paper "${d.test.title}" created! Assigned teachers have been notified to add questions to their sections.`,
+            `संयुक्त प्रश्न-पत्र "${d.test.title}" तैयार हो गया! सभी शिक्षकों को उनके अनुभाग में प्रश्न जोड़ने की सूचना भेज दी गई है।`
+          )
+        );
+        setNewTitle("");
+        setShowCreate(false);
+        setActiveId(d.test.id);
+        await loadAll();
+      }
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const addSelectedFromBank = async () => {
+    if (!modalSec || !activeTest || pickedIds.length === 0) return;
+    setSavingQ(true);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/tests/${activeTest.id}/sections/${modalSec.sec.id}/questions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionIds: pickedIds,
+          positiveMarks: modalSec.sec.positiveMarks,
+          negativeMarks: modalSec.sec.negativeMarks,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) setErr(d.error || "Unable to add questions");
+      else {
+        setMsg(t(`Added ${d.added} question(s) to ${modalSec.sec.name}.`, `${modalSec.sec.name} में ${d.added} प्रश्न जोड़े गए।`));
+        setModalSec(null);
+        await loadAll();
+      }
+    } finally {
+      setSavingQ(false);
+    }
+  };
+
+  const saveNewInlineQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalSec || !activeTest) return;
+    setSavingQ(true);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/tests/${activeTest.id}/sections/${modalSec.sec.id}/questions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: qPrompt,
+          subjectId: modalSec.sec.subjectId,
+          chapterId: qChapterId || undefined,
+          type: qType,
+          difficulty: qDiff,
+          numericalAnswer: qType === "INTEGER" || qType === "NUMERICAL" ? Number(qNum) : null,
+          options: qType === "INTEGER" || qType === "NUMERICAL" ? [] : qOpts.filter((o) => o.text.trim()),
+          solutionText: qSol || undefined,
+          positiveMarks: modalSec.sec.positiveMarks,
+          negativeMarks: modalSec.sec.negativeMarks,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) setErr(d.error || "Unable to save question");
+      else {
+        setMsg(t(`New question added directly to ${modalSec.sec.name}.`, `${modalSec.sec.name} में नया प्रश्न जोड़ा गया।`));
+        setModalSec(null);
+        await loadAll();
+      }
+    } finally {
+      setSavingQ(false);
+    }
+  };
+
+  const removeQuestion = async (secId: string, questionId: string) => {
+    if (!activeTest) return;
+    const res = await fetch(`/api/tests/${activeTest.id}/sections/${secId}/questions?questionId=${questionId}`, {
+      method: "DELETE",
+    });
+    if (res.ok) await loadAll();
+  };
+
+  const toggleSectionStatus = async (sec: CombinedSection) => {
+    if (!activeTest) return;
+    const next = sec.status === "READY" ? "OPEN" : "READY";
+    const res = await fetch(`/api/tests/${activeTest.id}/sections/${sec.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: next }),
+    });
+    if (res.ok) {
+      setMsg(
+        next === "READY"
+          ? t(`"${sec.name}" marked Ready!`, `"${sec.name}" तैयार चिह्नित किया गया!`)
+          : t(`"${sec.name}" reopened for editing.`, `"${sec.name}" फिर से संपादन के लिए खोला गया।`)
+      );
+      await loadAll();
+    }
+  };
+
+  const publishOrSubmit = async (approvalStatus: "PENDING_APPROVAL" | "PUBLISHED") => {
+    if (!activeTest) return;
+    const res = await fetch(`/api/tests/${activeTest.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approvalStatus }),
+    });
+    if (res.ok) {
+      setMsg(
+        approvalStatus === "PUBLISHED"
+          ? t(`Combined paper "${activeTest.title}" published to students!`, `"${activeTest.title}" विद्यार्थियों के लिए प्रकाशित हो गया!`)
+          : t(`Submitted "${activeTest.title}" for admin approval.`, `"${activeTest.title}" एडमिन अनुमोदन के लिए भेजा गया।`)
+      );
+      await loadAll();
+    }
+  };
+
+  const totalQs = activeTest ? activeTest.sections.reduce((s, sec) => s + sec.questions.length, 0) : 0;
+  const readyCount = activeTest ? activeTest.sections.filter((s) => s.status === "READY").length : 0;
+
+  return (
+    <AppShell>
+      <PageHeader
+        title={t("Combined Multi-Teacher Test Papers", "संयुक्त प्रश्न-पत्र (बहु-शिक्षक)")}
+        description={t(
+          "Multiple teachers collaborate on one exam paper — each teacher adds and manages questions inside their own subject section.",
+          "कई शिक्षक मिलकर एक ही परीक्षा प्रश्न-पत्र तैयार करें — प्रत्येक शिक्षक अपने विषय के अनुभाग में प्रश्न जोड़ सकता है।"
+        )}
+        actions={
+          <Button onClick={() => setShowCreate(!showCreate)}>
+            <Plus className="h-4 w-4" /> {t("New Combined Paper", "नया संयुक्त पेपर")}
+          </Button>
+        }
+      />
+
+      {msg && (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {msg}
+        </div>
+      )}
+      {err && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">{err}</div>
+      )}
+
+      {/* Create Combined Paper Form */}
+      {showCreate && (
+        <Card className="mb-6 p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-base font-bold text-[var(--fg)]">
+              {t("Create Collaborative Test Paper", "नया संयुक्त प्रश्न-पत्र बनाएँ")}
+            </h2>
+            <button onClick={() => setShowCreate(false)} className="cursor-pointer rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <form onSubmit={handleCreatePaper} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="md:col-span-2">
+                <label className="mb-1 block text-xs font-semibold">{t("Paper Title", "प्रश्न-पत्र शीर्षक")}</label>
+                <Input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={t("e.g. AITS Combined Mock Test #3 (PCM)", "उदा. कक्षा 12 संयुक्त बोर्ड मॉक टेस्ट #1")} required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">{t("Medium", "माध्यम")}</label>
+                <Select value={newMedium} onChange={(e) => setNewMedium(e.target.value as "ENGLISH" | "HINDI" | "BILINGUAL")}>
+                  <option value="ENGLISH">English Medium</option>
+                  <option value="HINDI">हिंदी माध्यम (Hindi)</option>
+                  <option value="BILINGUAL">Bilingual (HI + EN)</option>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">{t("Exam Track", "परीक्षा")}</label>
+                <Select value={newTrack} onChange={(e) => setNewTrack(e.target.value)}>
+                  <option value="JEE_MAIN">JEE Main</option>
+                  <option value="JEE_ADVANCED">JEE Advanced</option>
+                  <option value="NEET">NEET UG</option>
+                  <option value="CBSE">CBSE</option>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">{t("Category", "प्रकार")}</label>
+                <Select value={newCat} onChange={(e) => setNewCat(e.target.value)}>
+                  <option value="MOCK">Mock Test</option>
+                  <option value="WEEKLY">Weekly</option>
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="FULL_SYLLABUS">Full Syllabus</option>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">{t("Duration (min)", "समय (मिनट)")}</label>
+                <Input type="number" min={10} max={360} value={newDur} onChange={(e) => setNewDur(Number(e.target.value))} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">{t("Target Batch", "बैच")}</label>
+                <Select value={newBatchId} onChange={(e) => setNewBatchId(e.target.value)}>
+                  <option value="">All / Optional</option>
+                  {catalog.batches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <input type="checkbox" checked={newAllIndia} onChange={(e) => setNewAllIndia(e.target.checked)} />
+              {t("Publish as All India Test Series paper (visible to matching medium students)", "अखिल भारतीय टेस्ट सीरीज़ के रूप में साझा करें")}
+            </label>
+
+            {/* Section Assignments */}
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                  {t("Sections & Assigned Teachers", "अनुभाग एवं संबंधित शिक्षक")}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setDraftSections((prev) => [
+                      ...prev,
+                      {
+                        name: `Section ${prev.length + 1}`,
+                        subjectId: catalog.subjects[0]?.id || "",
+                        assignedTeacherId: catalog.teachers[0]?.id || "",
+                        targetQuestions: 5,
+                        positiveMarks: 4,
+                        negativeMarks: 1,
+                      },
+                    ])
+                  }
+                >
+                  <Plus className="h-3.5 w-3.5" /> {t("Add Section", "अनुभाग जोड़ें")}
+                </Button>
+              </div>
+              <div className="space-y-3">
+                {draftSections.map((sec, idx) => (
+                  <div key={idx} className="grid grid-cols-1 gap-2 rounded-xl bg-[var(--surface)] p-3 md:grid-cols-12">
+                    <div className="md:col-span-3">
+                      <Input
+                        value={sec.name}
+                        onChange={(e) => setDraftSections((p) => p.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
+                        placeholder={t("Section name", "अनुभाग का नाम")}
+                        required
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <Select
+                        value={sec.subjectId}
+                        onChange={(e) => {
+                          const sObj = catalog.subjects.find((s) => s.id === e.target.value);
+                          setDraftSections((p) => p.map((x, i) => (i === idx ? { ...x, subjectId: e.target.value, name: sObj ? sObj.name : x.name } : x)));
+                        }}
+                      >
+                        {catalog.subjects.map((s) => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div className="md:col-span-3">
+                      <Select
+                        value={sec.assignedTeacherId}
+                        onChange={(e) => setDraftSections((p) => p.map((x, i) => (i === idx ? { ...x, assignedTeacherId: e.target.value } : x)))}
+                      >
+                        <option value="">{t("Any Teacher", "कोई भी शिक्षक")}</option>
+                        {catalog.teachers.map((tc) => (
+                          <option key={tc.id} value={tc.id}>{tc.user.fullName}</option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div className="flex items-center gap-2 md:col-span-3">
+                      <Input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={sec.targetQuestions}
+                        onChange={(e) => setDraftSections((p) => p.map((x, i) => (i === idx ? { ...x, targetQuestions: Number(e.target.value) } : x)))}
+                        title="Target questions"
+                      />
+                      <Input
+                        type="number"
+                        step="0.5"
+                        value={sec.positiveMarks}
+                        onChange={(e) => setDraftSections((p) => p.map((x, i) => (i === idx ? { ...x, positiveMarks: Number(e.target.value) } : x)))}
+                        title="+Marks"
+                      />
+                      {draftSections.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setDraftSections((p) => p.filter((_, i) => i !== idx))}
+                          className="cursor-pointer rounded-lg p-2 text-red-500 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setShowCreate(false)}>
+                {t("Cancel", "रद्द करें")}
+              </Button>
+              <Button type="submit" disabled={creating}>
+                <Layers className="h-4 w-4" /> {creating ? t("Creating…", "बन रहा है…") : t("Create Paper & Notify Teachers", "पेपर बनाएँ और शिक्षकों को सूचित करें")}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {loading ? (
+        <LoadingState label={t("Loading combined test papers…", "संयुक्त प्रश्न-पत्र लोड हो रहे हैं…")} />
+      ) : tests.length === 0 ? (
+        <EmptyState
+          icon={<Users className="h-5 w-5" />}
+          title={t("No combined test papers yet", "अभी कोई संयुक्त प्रश्न-पत्र नहीं है")}
+          description={t(
+            "Create a combined paper with sections for Physics, Chemistry, Mathematics or Biology, and assign each teacher to their section.",
+            "भौतिकी, रसायन, गणित या जीव विज्ञान के अलग-अलग अनुभागों के साथ एक संयुक्त पेपर बनाएँ।"
+          )}
+          action={
+            <Button onClick={() => setShowCreate(true)}>
+              <Plus className="h-4 w-4" /> {t("Create First Combined Paper", "पहला संयुक्त पेपर बनाएँ")}
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Paper List */}
+          <div className="space-y-3 lg:col-span-4">
+            {tests.map((paper) => {
+              const pQs = paper.sections.reduce((s, x) => s + x.questions.length, 0);
+              const pTarget = paper.sections.reduce((s, x) => s + x.targetQuestions, 0);
+              const pReady = paper.sections.filter((s) => s.status === "READY").length;
+              const selected = paper.id === activeId;
+              return (
+                <button
+                  key={paper.id}
+                  onClick={() => setActiveId(paper.id)}
+                  className={`w-full cursor-pointer rounded-2xl border p-4 text-left transition-all ${
+                    selected
+                      ? "border-[#1E3A8A] bg-blue-50/50 shadow-xs dark:border-blue-500 dark:bg-blue-950/30"
+                      : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]/50"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Badge variant={paper.medium === "HINDI" ? "amber" : paper.medium === "BILINGUAL" ? "teal" : "cobalt"}>
+                      {localizeMediumBadge(paper.medium, lang)}
+                    </Badge>
+                    <Badge variant={paper.approvalStatus === "PUBLISHED" ? "emerald" : paper.approvalStatus === "PENDING_APPROVAL" ? "amber" : "neutral"}>
+                      {localizeStatus(paper.approvalStatus, lang)}
+                    </Badge>
+                  </div>
+                  <h3 className="mt-2 text-sm font-bold text-[var(--fg)]">{paper.title}</h3>
+                  <p className="mt-1 text-xs text-[var(--fg-muted)]">
+                    {localizeTrack(paper.examTrack, lang)} · {pQs}/{pTarget} Qs · {paper.totalMarks} {t("marks", "अंक")} · {pReady}/{paper.sections.length} {t("Ready", "तैयार")}
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {paper.sections.map((s) => (
+                      <span
+                        key={s.id}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                          s.status === "READY"
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                            : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        }`}
+                      >
+                        {s.name}: {s.questions.length}/{s.targetQuestions}
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Combined Paper Workspace */}
+          <div className="space-y-4 lg:col-span-8">
+            {activeTest && (
+              <>
+                <Card className="p-5">
+                  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="cobalt">{activeTest.code}</Badge>
+                        <Badge variant={activeTest.medium === "HINDI" ? "amber" : "teal"}>
+                          {localizeMediumBadge(activeTest.medium, lang)}
+                        </Badge>
+                        <Badge variant={activeTest.approvalStatus === "PUBLISHED" ? "emerald" : "neutral"}>
+                          {localizeStatus(activeTest.approvalStatus, lang)}
+                        </Badge>
+                      </div>
+                      <h2 className="mt-2 text-lg font-bold text-[var(--fg)]">{activeTest.title}</h2>
+                      <p className="mt-1 text-xs text-[var(--fg-muted)]">
+                        {localizeTrack(activeTest.examTrack, lang)} · {activeTest.durationMinutes} min · {totalQs} {t("questions added", "प्रश्न जोड़े गए")} · {activeTest.totalMarks} {t("total marks", "कुल अंक")} · {readyCount}/{activeTest.sections.length} {t("sections ready", "अनुभाग तैयार")}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {activeTest.approvalStatus !== "PUBLISHED" && totalQs > 0 && (
+                        isAdmin ? (
+                          <Button onClick={() => publishOrSubmit("PUBLISHED")}>
+                            <Send className="h-4 w-4" /> {t("Publish Paper", "पेपर प्रकाशित करें")}
+                          </Button>
+                        ) : (
+                          <Button onClick={() => publishOrSubmit("PENDING_APPROVAL")}>
+                            <Send className="h-4 w-4" /> {t("Submit for Approval", "अनुमोदन के लिए भेजें")}
+                          </Button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                </Card>
+
+                {/* Sections */}
+                {activeTest.sections.map((sec) => {
+                  const editable = canEditSection(sec, activeTest);
+                  const isMine = !!currentTeacherId && sec.assignedTeacherId === currentTeacherId;
+                  const pct = Math.min(100, Math.round((sec.questions.length / Math.max(1, sec.targetQuestions)) * 100));
+                  return (
+                    <Card key={sec.id} className="p-5">
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-bold text-[var(--fg)]">{sec.name}</h3>
+                            {isMine && <Badge variant="emerald">{t("Your Section", "आपका अनुभाग")}</Badge>}
+                            <Badge variant={sec.status === "READY" ? "emerald" : "amber"}>
+                              {sec.status === "READY" ? t("READY", "तैयार") : t("OPEN", "खुला")}
+                            </Badge>
+                            <span className="font-mono text-[11px] text-[var(--fg-muted)]">
+                              +{sec.positiveMarks} / -{sec.negativeMarks}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-[var(--fg-muted)]">
+                            {t("Assigned to", "शिक्षक")}: <strong>{sec.assignedTeacher?.user.fullName || t("Unassigned", "अनियत")}</strong> · {sec.questions.length}/{sec.targetQuestions} {t("questions", "प्रश्न")}
+                          </p>
+                          <div className="mt-2 h-1.5 w-48 overflow-hidden rounded-full bg-[var(--surface-muted)]">
+                            <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+
+                        {editable && (
+                          <div className="flex flex-wrap gap-2">
+                            {sec.status !== "READY" && (
+                              <>
+                                <Button size="sm" variant="outline" onClick={() => openBankModal(sec, activeTest)}>
+                                  <BookOpen className="h-3.5 w-3.5" /> {t("Add from Bank", "बैंक से जोड़ें")}
+                                </Button>
+                                <Button size="sm" onClick={() => openWriteModal(sec)}>
+                                  <PenLine className="h-3.5 w-3.5" /> {t("Write Question", "नया प्रश्न लिखें")}
+                                </Button>
+                              </>
+                            )}
+                            <Button size="sm" variant={sec.status === "READY" ? "outline" : "ghost"} onClick={() => toggleSectionStatus(sec)}>
+                              {sec.status === "READY" ? (
+                                <><Unlock className="h-3.5 w-3.5" /> {t("Reopen", "फिर खोलें")}</>
+                              ) : (
+                                <><Lock className="h-3.5 w-3.5" /> {t("Mark Ready", "तैयार करें")}</>
+                              )}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Questions inside this section */}
+                      <div className="mt-4 space-y-2">
+                        {sec.questions.length === 0 ? (
+                          <p className="rounded-xl border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--fg-muted)]">
+                            {editable
+                              ? t("No questions yet. Add from the Question Bank or write a new question for this section.", "अभी कोई प्रश्न नहीं है। प्रश्न बैंक से जोड़ें या नया प्रश्न लिखें।")
+                              : t("Waiting for assigned teacher to add questions to this section.", "संबंधित शिक्षक द्वारा प्रश्न जोड़ने की प्रतीक्षा है।")}
+                          </p>
+                        ) : (
+                          sec.questions.map((tq, qIdx) => (
+                            <div
+                              key={tq.id}
+                              className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border)] p-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono text-xs font-bold text-[#1E3A8A] dark:text-blue-400">
+                                    Q{qIdx + 1}.
+                                  </span>
+                                  <Badge variant="neutral">{localizeQuestionType(tq.question.type, lang)}</Badge>
+                                  <Badge variant="neutral">{localizeDifficulty(tq.question.difficulty, lang)}</Badge>
+                                  <span className="text-[10px] text-[var(--fg-muted)]">{tq.question.chapter.name}</span>
+                                </div>
+                                <p className="mt-1 text-xs text-[var(--fg)]">{tq.question.prompt}</p>
+                              </div>
+                              {editable && sec.status !== "READY" && (
+                                <button
+                                  onClick={() => removeQuestion(sec.id, tq.question.id)}
+                                  className="cursor-pointer rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+                                  title="Remove question"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </Card>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Pick from Question Bank OR Write New Question */}
+      {modalSec && activeTest && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[var(--fg)]">
+                  {modalSec.mode === "bank"
+                    ? t(`Add Questions to ${modalSec.sec.name}`, `${modalSec.sec.name} में प्रश्न जोड़ें`)
+                    : t(`Write New Question — ${modalSec.sec.name}`, `नया प्रश्न लिखें — ${modalSec.sec.name}`)}
+                </h3>
+                <p className="text-xs text-[var(--fg-muted)]">
+                  {activeTest.title} · {localizeMediumBadge(activeTest.medium, lang)}
+                </p>
+              </div>
+              <button onClick={() => setModalSec(null)} className="cursor-pointer rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {modalSec.mode === "bank" ? (
+              <div className="space-y-4">
+                <Input
+                  value={bankSearch}
+                  onChange={(e) => setBankSearch(e.target.value)}
+                  placeholder={t("Search questions…", "प्रश्न खोजें…")}
+                />
+                <div className="max-h-80 space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] p-3">
+                  {bankQs
+                    .filter((q) => !bankSearch.trim() || q.prompt.toLowerCase().includes(bankSearch.toLowerCase()))
+                    .map((q) => {
+                      const already = modalSec.sec.questions.some((x) => x.question.id === q.id);
+                      const checked = pickedIds.includes(q.id);
+                      return (
+                        <label
+                          key={q.id}
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-lg p-2.5 text-xs hover:bg-[var(--surface-muted)] ${already ? "opacity-50" : ""}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={already}
+                            checked={checked || already}
+                            onChange={(e) =>
+                              setPickedIds((p) => (e.target.checked ? [...p, q.id] : p.filter((x) => x !== q.id)))
+                            }
+                            className="mt-0.5"
+                          />
+                          <div>
+                            <div className="flex flex-wrap gap-1.5">
+                              <Badge variant="neutral">{q.subject.name}</Badge>
+                              <Badge variant="neutral">{localizeDifficulty(q.difficulty, lang)}</Badge>
+                              {already && <Badge variant="emerald">{t("Already added", "जोड़ा गया")}</Badge>}
+                            </div>
+                            <p className="mt-1 text-[var(--fg)]">{q.prompt}</p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  {bankQs.length === 0 && (
+                    <p className="p-4 text-center text-xs text-[var(--fg-muted)]">
+                      {t("No matching questions in bank yet. Use 'Write Question' to create one!", "बैंक में अभी कोई मेल खाने वाला प्रश्न नहीं है। नया प्रश्न लिखें!")}
+                    </p>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" onClick={() => setModalSec(null)}>{t("Cancel", "रद्द करें")}</Button>
+                  <Button disabled={savingQ || pickedIds.length === 0} onClick={addSelectedFromBank}>
+                    {savingQ ? t("Adding…", "जोड़ रहे हैं…") : t(`Add ${pickedIds.length} Selected`, `${pickedIds.length} प्रश्न जोड़ें`)}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={saveNewInlineQuestion} className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">{t("Chapter", "अध्याय")}</label>
+                    <Select value={qChapterId} onChange={(e) => setQChapterId(e.target.value)}>
+                      {(catalog.subjects.find((s) => s.id === modalSec.sec.subjectId)?.chapters || []).map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">{t("Type", "प्रकार")}</label>
+                    <Select value={qType} onChange={(e) => setQType(e.target.value)}>
+                      <option value="SINGLE_CHOICE">Single Choice MCQ</option>
+                      <option value="MULTIPLE_CHOICE">Multiple Choice MCQ</option>
+                      <option value="INTEGER">Integer</option>
+                      <option value="NUMERICAL">Numerical</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">{t("Difficulty", "कठिनाई")}</label>
+                    <Select value={qDiff} onChange={(e) => setQDiff(e.target.value)}>
+                      <option value="EASY">Easy</option>
+                      <option value="MEDIUM">Medium</option>
+                      <option value="HARD">Hard</option>
+                    </Select>
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">{t("Question Text", "प्रश्न लिखें")}</label>
+                  <Textarea
+                    rows={3}
+                    value={qPrompt}
+                    onChange={(e) => setQPrompt(e.target.value)}
+                    placeholder={activeTest.medium === "HINDI" ? "यहाँ हिंदी में प्रश्न लिखें…" : "Write the question prompt…"}
+                    required
+                  />
+                </div>
+                {qType === "INTEGER" || qType === "NUMERICAL" ? (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">{t("Correct Numeric Answer", "सही संख्यात्मक उत्तर")}</label>
+                    <Input type="number" step="any" value={qNum} onChange={(e) => setQNum(e.target.value)} required />
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold">{t("Options (tick correct)", "विकल्प (सही उत्तर चुनें)")}</label>
+                    {qOpts.map((o, idx) => (
+                      <div key={o.label} className="flex items-center gap-2">
+                        <input
+                          type={qType === "MULTIPLE_CHOICE" ? "checkbox" : "radio"}
+                          name="correctOpt"
+                          checked={o.isCorrect}
+                          onChange={() =>
+                            setQOpts((prev) =>
+                              prev.map((x, i) =>
+                                qType === "MULTIPLE_CHOICE"
+                                  ? i === idx ? { ...x, isCorrect: !x.isCorrect } : x
+                                  : { ...x, isCorrect: i === idx }
+                              )
+                            )
+                          }
+                        />
+                        <span className="w-5 text-xs font-bold">{o.label}.</span>
+                        <Input
+                          value={o.text}
+                          onChange={(e) => setQOpts((p) => p.map((x, i) => (i === idx ? { ...x, text: e.target.value } : x)))}
+                          placeholder={`Option ${o.label}`}
+                          required
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">{t("Detailed Solution (optional)", "विस्तृत हल (वैकल्पिक)")}</label>
+                  <Textarea rows={2} value={qSol} onChange={(e) => setQSol(e.target.value)} />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="outline" onClick={() => setModalSec(null)}>{t("Cancel", "रद्द करें")}</Button>
+                  <Button type="submit" disabled={savingQ}>
+                    {savingQ ? t("Saving…", "सहेजा जा रहा है…") : t("Save & Add to Section", "सहेजें और अनुभाग में जोड़ें")}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
+
+export default function CombinedTestsPage() {
+  return (
+    <Suspense fallback={<LoadingState label="Loading combined papers…" />}>
+      <CombinedTestsInner />
+    </Suspense>
+  );
+}

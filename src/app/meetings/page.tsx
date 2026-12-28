@@ -3,7 +3,9 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Video, CalendarClock, ExternalLink, Plus, CheckCircle2, Copy, XCircle } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { useLang } from "@/components/LanguageContext";
 import { Badge, Button, Card, EmptyState, Input, LoadingState, PageHeader, Select, Textarea } from "@/components/ui";
+import { localizeStatus } from "@/lib/i18n";
 import { shortDateTime } from "@/lib/utils";
 
 interface MeetingItem {
@@ -22,6 +24,15 @@ interface MeetingItem {
 }
 
 export default function MeetingsPage() {
+  return (
+    <AppShell>
+      <MeetingsInner />
+    </AppShell>
+  );
+}
+
+function MeetingsInner() {
+  const { lang, t } = useLang();
   const [meetings, setMeetings] = useState<MeetingItem[]>([]);
   const [teachers, setTeachers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [parents, setParents] = useState<Array<{ id: string; fullName: string; children: Array<{ id: string; fullName: string }> }>>([]);
@@ -122,14 +133,17 @@ export default function MeetingsPage() {
   const selectedParent = parents.find((p) => p.id === parentId);
 
   return (
-    <AppShell>
+    <>
       <PageHeader
-        title="Scheduled Parent-Teacher Meetings (PTM)"
-        description="Schedule video meetings between parents and faculty with instant Jitsi Meet links (or custom Google Meet / Zoom URLs)."
+        title={t("Scheduled Parent-Teacher Meetings (PTM)", "शिक्षक-अभिभावक बैठक (PTM)")}
+        description={t(
+          "Schedule video meetings between parents and faculty with instant Jitsi Meet links (or custom Google Meet / Zoom URLs).",
+          "अभिभावकों और शिक्षकों के लिए वीडियो मीटिंग लिंक यहाँ देखें और जुड़ें।"
+        )}
         actions={
           canSchedule && (
             <Button size="sm" onClick={() => setShowForm(!showForm)}>
-              <Plus className="h-4 w-4" /> Schedule Meeting
+              <Plus className="h-4 w-4" /> {t("Schedule Meeting", "बैठक निर्धारित करें")}
             </Button>
           )
         }
@@ -217,12 +231,16 @@ export default function MeetingsPage() {
       )}
 
       {loading ? (
-        <LoadingState label="Loading scheduled meetings…" />
+        <LoadingState label={t("Loading scheduled meetings…", "निर्धारित बैठकें लोड हो रही हैं…")} />
       ) : meetings.length === 0 ? (
         <EmptyState
           icon={<CalendarClock className="h-5 w-5" />}
-          title="No parent-teacher meetings scheduled yet"
-          description={canSchedule ? "Click 'Schedule Meeting' above to create a video meeting link." : "Your child's teachers will post upcoming meeting links here."}
+          title={t("No parent-teacher meetings scheduled yet", "अभी कोई शिक्षक-अभिभावक बैठक निर्धारित नहीं है")}
+          description={
+            canSchedule
+              ? t("Click 'Schedule Meeting' above to create a video meeting link.", "वीडियो मीटिंग लिंक बनाने के लिए ऊपर 'बैठक निर्धारित करें' पर क्लिक करें।")
+              : t("Your child's teachers will post upcoming meeting links here.", "शिक्षक आगामी बैठक के लिंक यहाँ साझा करेंगे।")
+          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -231,19 +249,24 @@ export default function MeetingsPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5">
                   <Badge variant={m.status === "LIVE" ? "crimson" : m.status === "COMPLETED" ? "emerald" : m.status === "CANCELLED" ? "neutral" : "cobalt"}>
-                    {m.status}
+                    {localizeStatus(m.status, lang)}
                   </Badge>
                   {m.batch && <Badge variant="neutral">{m.batch.name}</Badge>}
                 </div>
-                <span className="font-mono text-[11px] text-[var(--fg-muted)]">{m.durationMin} min</span>
+                <span className="font-mono text-[11px] text-[var(--fg-muted)]">{m.durationMin} {t("min", "मिनट")}</span>
               </div>
 
               <h3 className="mt-2.5 text-base font-bold text-[var(--fg)]">{m.title}</h3>
               {m.agenda && <p className="mt-1 text-xs text-[var(--fg-muted)]">{m.agenda}</p>}
 
               <div className="mt-3 space-y-1 text-xs text-[var(--fg-muted)]">
-                <p><strong className="text-[var(--fg)]">Teacher:</strong> {m.teacher.user.fullName}</p>
-                {m.parent && <p><strong className="text-[var(--fg)]">Parent:</strong> {m.parent.user.fullName}{m.student ? ` (Student: ${m.student.user.fullName})` : ""}</p>}
+                <p><strong className="text-[var(--fg)]">{t("Teacher", "शिक्षक")}:</strong> {m.teacher.user.fullName}</p>
+                {m.parent && (
+                  <p>
+                    <strong className="text-[var(--fg)]">{t("Parent", "अभिभावक")}:</strong> {m.parent.user.fullName}
+                    {m.student ? ` (${t("Student", "विद्यार्थी")}: ${m.student.user.fullName})` : ""}
+                  </p>
+                )}
                 <p className="flex items-center gap-1.5 font-mono text-[11px]"><CalendarClock className="h-3.5 w-3.5 text-blue-600" /> {shortDateTime(m.scheduledAt)}</p>
               </div>
 
@@ -251,22 +274,22 @@ export default function MeetingsPage() {
                 {m.status !== "CANCELLED" && (
                   <a href={m.meetingUrl} target="_blank" rel="noreferrer" className="flex-1">
                     <Button size="sm" className="w-full">
-                      <Video className="h-4 w-4" /> Join Meeting <ExternalLink className="h-3.5 w-3.5" />
+                      <Video className="h-4 w-4" /> {t("Join Meeting", "बैठक में जुड़ें")} <ExternalLink className="h-3.5 w-3.5" />
                     </Button>
                   </a>
                 )}
                 <Button size="sm" variant="outline" onClick={() => copyLink(m)}>
-                  <Copy className="h-3.5 w-3.5" /> {copiedId === m.id ? "Copied!" : "Copy Link"}
+                  <Copy className="h-3.5 w-3.5" /> {copiedId === m.id ? t("Copied!", "कॉपी हो गया!") : t("Copy Link", "लिंक कॉपी करें")}
                 </Button>
               </div>
 
               {canSchedule && m.status !== "COMPLETED" && m.status !== "CANCELLED" && (
                 <div className="mt-3 flex gap-2 border-t border-[var(--border)] pt-3">
                   <Button size="sm" variant="secondary" onClick={() => updateStatus(m.id, "COMPLETED")}>
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Mark Completed
+                    <CheckCircle2 className="h-3.5 w-3.5" /> {t("Mark Completed", "पूर्ण चिह्नित करें")}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => updateStatus(m.id, "CANCELLED")}>
-                    <XCircle className="h-3.5 w-3.5" /> Cancel
+                    <XCircle className="h-3.5 w-3.5" /> {t("Cancel", "रद्द करें")}
                   </Button>
                 </div>
               )}
@@ -274,6 +297,6 @@ export default function MeetingsPage() {
           ))}
         </div>
       )}
-    </AppShell>
+    </>
   );
 }

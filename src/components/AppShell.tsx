@@ -32,8 +32,12 @@ import {
   CalendarClock,
   Camera,
   Upload,
+  Layers,
 } from "lucide-react";
-import { cn, roleLabel, shortDateTime } from "@/lib/utils";
+import { cn, shortDateTime } from "@/lib/utils";
+import { LanguageProvider, useLang } from "./LanguageContext";
+import { localizeRole, tx } from "@/lib/i18n";
+import { UILang } from "@/lib/medium";
 
 interface SessionUser {
   id: string;
@@ -42,6 +46,7 @@ interface SessionUser {
   role: string;
   instituteName: string;
   avatarUrl?: string | null;
+  medium?: string;
 }
 
 interface NotificationItem {
@@ -59,62 +64,73 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-function getNavForRole(role: string): { primary: NavItem[]; shared: NavItem[] } {
-  const shared: NavItem[] = [
-    { label: "Live Classroom", href: "/classroom", icon: Video },
-    { label: "हिंदी माध्यम (10 & 12)", href: "/hindi-medium", icon: Languages },
-    { label: "PTM Meetings", href: "/meetings", icon: CalendarClock },
-    { label: "All India Rankings", href: "/rankings", icon: Trophy },
-    { label: "Question Bank", href: "/practice", icon: BookOpenCheck },
-    { label: "Timetable & Notes", href: "/timetable", icon: CalendarDays },
+function getNavForRole(role: string, lang: UILang): { primary: NavItem[]; shared: NavItem[] } {
+  const sharedBase: NavItem[] = [
+    { label: tx(lang, "Live Classroom", "लाइव कक्षाएँ"), href: "/classroom", icon: Video },
+    { label: tx(lang, "PTM Meetings", "शिक्षक-अभिभावक बैठक"), href: "/meetings", icon: CalendarClock },
+    { label: tx(lang, "All India Rankings", "अखिल भारतीय रैंकिंग"), href: "/rankings", icon: Trophy },
+    { label: tx(lang, "Question Bank", "प्रश्न बैंक"), href: "/practice", icon: BookOpenCheck },
+    { label: tx(lang, "Timetable & Notes", "समय-सारिणी एवं नोट्स"), href: "/timetable", icon: CalendarDays },
   ];
+
+  // Show Hindi Medium Portal link for Hindi students, Teachers, Admins, and Parents (not English-only students)
+  const sharedWithHindi: NavItem[] =
+    role === "STUDENT" && lang === "EN"
+      ? sharedBase
+      : [
+          sharedBase[0],
+          { label: tx(lang, "Hindi Medium (10 & 12)", "हिंदी माध्यम (10 एवं 12)"), href: "/hindi-medium", icon: Languages },
+          ...sharedBase.slice(1),
+        ];
 
   if (role === "STUDENT") {
     return {
       primary: [
-        { label: "Overview", href: "/student", icon: LayoutDashboard },
-        { label: "Test Series & CBT", href: "/student/tests", icon: FileCheck2 },
-        { label: "Results & Analysis", href: "/student/results", icon: BarChart3 },
-        { label: "Homework", href: "/student/homework", icon: ClipboardList },
+        { label: tx(lang, "Overview", "मुख्य पृष्ठ"), href: "/student", icon: LayoutDashboard },
+        { label: tx(lang, "Test Series & CBT", "टेस्ट सीरीज़ व परीक्षा"), href: "/student/tests", icon: FileCheck2 },
+        { label: tx(lang, "Results & Analysis", "परिणाम एवं विश्लेषण"), href: "/student/results", icon: BarChart3 },
+        { label: tx(lang, "Homework", "गृहकार्य"), href: "/student/homework", icon: ClipboardList },
       ],
-      shared,
+      shared: sharedWithHindi,
     };
   }
   if (role === "TEACHER") {
     return {
       primary: [
-        { label: "Workspace", href: "/teacher", icon: LayoutDashboard },
-        { label: "Digital Grading", href: "/teacher/grading", icon: PenTool },
-        { label: "Create Test / HW", href: "/teacher/manage", icon: ClipboardList },
-        { label: "AI Assistant", href: "/practice?tab=ai", icon: Sparkles },
+        { label: tx(lang, "Workspace", "कार्यस्थल"), href: "/teacher", icon: LayoutDashboard },
+        { label: tx(lang, "Combined Papers", "संयुक्त प्रश्न-पत्र"), href: "/teacher/combined-tests", icon: Layers },
+        { label: tx(lang, "Digital Grading", "उत्तर-पुस्तिका जाँच"), href: "/teacher/grading", icon: PenTool },
+        { label: tx(lang, "Create Test / HW", "टेस्ट / गृहकार्य बनाएँ"), href: "/teacher/manage", icon: ClipboardList },
+        { label: tx(lang, "AI Assistant", "AI सहायक"), href: "/practice?tab=ai", icon: Sparkles },
       ],
-      shared: shared.filter((s) => s.href !== "/practice").concat({ label: "Question Bank", href: "/practice", icon: FolderOpen }),
+      shared: sharedWithHindi.filter((s) => s.href !== "/practice").concat({ label: tx(lang, "Question Bank", "प्रश्न बैंक"), href: "/practice", icon: FolderOpen }),
     };
   }
   if (role === "PARENT") {
     return {
       primary: [
-        { label: "Child Progress", href: "/parent", icon: LayoutDashboard },
-        { label: "PTM Meetings", href: "/meetings", icon: CalendarClock },
-        { label: "Messages", href: "/parent?tab=messages", icon: MessageSquare },
+        { label: tx(lang, "Child Progress", "विद्यार्थी प्रगति"), href: "/parent", icon: LayoutDashboard },
+        { label: tx(lang, "PTM Meetings", "शिक्षक-अभिभावक बैठक"), href: "/meetings", icon: CalendarClock },
+        { label: tx(lang, "Messages", "संदेश"), href: "/parent?tab=messages", icon: MessageSquare },
       ],
       shared: [
-        { label: "हिंदी माध्यम (10 & 12)", href: "/hindi-medium", icon: Languages },
-        { label: "All India Rankings", href: "/rankings", icon: Trophy },
-        { label: "Timetable", href: "/timetable", icon: CalendarDays },
+        { label: tx(lang, "Hindi Medium (10 & 12)", "हिंदी माध्यम (10 एवं 12)"), href: "/hindi-medium", icon: Languages },
+        { label: tx(lang, "All India Rankings", "अखिल भारतीय रैंकिंग"), href: "/rankings", icon: Trophy },
+        { label: tx(lang, "Timetable", "समय-सारिणी"), href: "/timetable", icon: CalendarDays },
       ],
     };
   }
   // Admin / Super Admin / Coordinator
   return {
     primary: [
-      { label: "Control Panel", href: "/admin", icon: LayoutDashboard },
-      { label: "Teacher Attendance", href: "/admin/teacher-attendance", icon: Clock },
-      { label: "Users & Batches", href: "/admin/users", icon: Users },
-      { label: "Test Approvals", href: "/admin/exams", icon: ShieldCheck },
-      { label: "Digital Grading", href: "/teacher/grading", icon: PenTool },
+      { label: tx(lang, "Control Panel", "नियंत्रण कक्ष"), href: "/admin", icon: LayoutDashboard },
+      { label: tx(lang, "Combined Papers", "संयुक्त प्रश्न-पत्र"), href: "/teacher/combined-tests", icon: Layers },
+      { label: tx(lang, "Teacher Attendance", "शिक्षक उपस्थिति"), href: "/admin/teacher-attendance", icon: Clock },
+      { label: tx(lang, "Users & Batches", "उपयोगकर्ता एवं बैच"), href: "/admin/users", icon: Users },
+      { label: tx(lang, "Test Approvals", "टेस्ट अनुमोदन"), href: "/admin/exams", icon: ShieldCheck },
+      { label: tx(lang, "Digital Grading", "उत्तर-पुस्तिका जाँच"), href: "/teacher/grading", icon: PenTool },
     ],
-    shared,
+    shared: sharedWithHindi,
   };
 }
 
@@ -216,7 +232,108 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const nav = getNavForRole(user.role);
+  const isStudent = user.role === "STUDENT";
+  const initialLang: UILang | undefined = isStudent
+    ? String(user.medium || "ENGLISH").toUpperCase() === "HINDI"
+      ? "HI"
+      : "EN"
+    : undefined;
+
+  return (
+    <LanguageProvider initialLang={initialLang} locked={isStudent}>
+      <AppShellInner
+        user={user}
+        setUser={setUser}
+        verifiedFromServer={verifiedFromServer}
+        pathname={pathname}
+        router={router}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        mobileOpen={mobileOpen}
+        setMobileOpen={setMobileOpen}
+        dark={dark}
+        toggleTheme={toggleTheme}
+        notifOpen={notifOpen}
+        setNotifOpen={setNotifOpen}
+        notifications={notifications}
+        unreadCount={unreadCount}
+        loadNotifs={loadNotifs}
+        markAllRead={markAllRead}
+        handleLogout={handleLogout}
+        avatarFile={avatarFile}
+        setAvatarFile={setAvatarFile}
+        avatarPreview={avatarPreview}
+        setAvatarPreview={setAvatarPreview}
+        avatarUploading={avatarUploading}
+        setAvatarUploading={setAvatarUploading}
+        avatarError={avatarError}
+        setAvatarError={setAvatarError}
+      >
+        {children}
+      </AppShellInner>
+    </LanguageProvider>
+  );
+}
+
+function AppShellInner({
+  user,
+  setUser,
+  verifiedFromServer,
+  pathname,
+  router,
+  collapsed,
+  setCollapsed,
+  mobileOpen,
+  setMobileOpen,
+  dark,
+  toggleTheme,
+  notifOpen,
+  setNotifOpen,
+  notifications,
+  unreadCount,
+  loadNotifs,
+  markAllRead,
+  handleLogout,
+  avatarFile,
+  setAvatarFile,
+  avatarPreview,
+  setAvatarPreview,
+  avatarUploading,
+  setAvatarUploading,
+  avatarError,
+  setAvatarError,
+  children,
+}: {
+  user: SessionUser;
+  setUser: (u: SessionUser) => void;
+  verifiedFromServer: boolean;
+  pathname: string;
+  router: ReturnType<typeof useRouter>;
+  collapsed: boolean;
+  setCollapsed: (v: boolean) => void;
+  mobileOpen: boolean;
+  setMobileOpen: (v: boolean) => void;
+  dark: boolean;
+  toggleTheme: () => void;
+  notifOpen: boolean;
+  setNotifOpen: (v: boolean) => void;
+  notifications: NotificationItem[];
+  unreadCount: number;
+  loadNotifs: () => void;
+  markAllRead: () => void;
+  handleLogout: () => void;
+  avatarFile: File | null;
+  setAvatarFile: (f: File | null) => void;
+  avatarPreview: string | null;
+  setAvatarPreview: (s: string | null) => void;
+  avatarUploading: boolean;
+  setAvatarUploading: (v: boolean) => void;
+  avatarError: string | null;
+  setAvatarError: (s: string | null) => void;
+  children: React.ReactNode;
+}) {
+  const { lang, lockedByMedium, toggleLang, t } = useLang();
+  const nav = getNavForRole(user.role, lang);
   const initials = user.fullName
     .split(" ")
     .map((p) => p[0])
@@ -237,7 +354,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 VidyaCore
               </p>
               <p className="mt-0.5 truncate text-[10px] font-medium uppercase tracking-wider text-[var(--fg-muted)]">
-                {roleLabel(user.role)}
+                {localizeRole(user.role, lang)}
               </p>
             </div>
           )}
@@ -254,7 +371,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div>
           {!collapsed && (
             <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-widest text-[var(--fg-muted)]">
-              Workspace
+              {t("Workspace", "कार्यस्थल")}
             </p>
           )}
           <div className="space-y-1">
@@ -284,7 +401,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div>
           {!collapsed && (
             <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-widest text-[var(--fg-muted)]">
-              Platform
+              {t("Platform", "प्लेटफ़ॉर्म")}
             </p>
           )}
           <div className="space-y-1">
@@ -317,7 +434,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onClick={() => setCollapsed(!collapsed)}
           className="hidden w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--fg-muted)] hover:bg-[var(--surface-muted)] lg:flex"
         >
-          {collapsed ? <ChevronRight className="h-4 w-4" /> : <><ChevronLeft className="h-4 w-4" /><span>Collapse</span></>}
+          {collapsed ? <ChevronRight className="h-4 w-4" /> : <><ChevronLeft className="h-4 w-4" /><span>{t("Collapse", "छोटा करें")}</span></>}
         </button>
       </div>
     </div>
@@ -358,11 +475,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
             <div className="hidden sm:block">
               <p className="text-xs font-medium text-[var(--fg-muted)]">{user.instituteName}</p>
-              <p className="text-xs font-semibold text-[var(--fg)]">Session 2026–27 · Live Sync Active</p>
+              <p className="text-xs font-semibold text-[var(--fg)]">
+                {t("Session 2026–27 · Live Sync Active", "सत्र 2026–27 · लाइव सिंक सक्रिय")}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Medium badge for students OR Language toggle for Teachers/Admins/Parents */}
+            {lockedByMedium ? (
+              <span className="hidden items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--fg)] sm:inline-flex">
+                <Languages className="h-3.5 w-3.5 text-[#1E3A8A] dark:text-blue-400" />
+                {lang === "HI" ? "हिंदी माध्यम" : "English Medium"}
+              </span>
+            ) : (
+              <button
+                onClick={toggleLang}
+                className="flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--surface-muted)]"
+                title={lang === "HI" ? "Switch to English" : "हिंदी में देखें"}
+              >
+                <Languages className="h-3.5 w-3.5" />
+                {lang === "HI" ? "EN" : "हिंदी"}
+              </button>
+            )}
+
             {/* Theme toggle */}
             <button
               onClick={toggleTheme}
@@ -392,17 +528,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-80 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl sm:w-96">
                   <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-                    <span className="text-sm font-semibold">Notifications</span>
+                    <span className="text-sm font-semibold">{t("Notifications", "सूचनाएँ")}</span>
                     <button
                       onClick={markAllRead}
                       className="cursor-pointer text-xs font-medium text-blue-600 hover:underline"
                     >
-                      Mark all read
+                      {t("Mark all read", "सभी पढ़ा मानें")}
                     </button>
                   </div>
                   <div className="max-h-80 divide-y divide-[var(--border)] overflow-y-auto">
                     {notifications.length === 0 ? (
-                      <p className="p-6 text-center text-xs text-[var(--fg-muted)]">All caught up!</p>
+                      <p className="p-6 text-center text-xs text-[var(--fg-muted)]">{t("All caught up!", "कोई नई सूचना नहीं!")}</p>
                     ) : (
                       notifications.map((n) => (
                         <div
@@ -442,11 +578,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
               <div className="hidden text-left md:block">
                 <p className="text-xs font-semibold leading-tight text-[var(--fg)]">{user.fullName}</p>
-                <p className="text-[10px] text-[var(--fg-muted)]">{roleLabel(user.role)}</p>
+                <p className="text-[10px] text-[var(--fg-muted)]">{localizeRole(user.role, lang)}</p>
               </div>
               <button
                 onClick={handleLogout}
-                title="Sign out"
+                title={t("Sign out", "लॉग आउट")}
                 className="ml-1 cursor-pointer rounded-lg p-1.5 text-[var(--fg-muted)] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50"
               >
                 <LogOut className="h-4 w-4" />
@@ -472,10 +608,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
                 <div>
                   <h2 className="font-display text-lg font-bold text-[var(--fg)]">
-                    Profile Photo Required
+                    {t("Profile Photo Required", "प्रोफ़ाइल फ़ोटो अनिवार्य है")}
                   </h2>
                   <p className="text-xs text-[var(--fg-muted)]">
-                    Mandatory for {user.role === "TEACHER" ? "all teachers" : "all enrolled students"} · अपनी प्रोफ़ाइल फ़ोटो अपलोड करें
+                    {user.role === "TEACHER"
+                      ? t("Mandatory for all teachers", "सभी शिक्षकों के लिए अनिवार्य")
+                      : t("Mandatory for all enrolled students", "सभी नामांकित विद्यार्थियों के लिए अनिवार्य")}
                   </p>
                 </div>
               </div>
@@ -496,7 +634,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                 <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2 text-xs font-semibold text-[var(--fg)] hover:bg-slate-200 dark:hover:bg-slate-700">
                   <Camera className="h-4 w-4" />
-                  <span>{avatarFile ? "Change Photo" : "Choose or Capture Photo"}</span>
+                  <span>
+                    {avatarFile
+                      ? t("Change Photo", "फ़ोटो बदलें")
+                      : t("Choose or Capture Photo", "फ़ोटो चुनें या खींचें")}
+                  </span>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -527,7 +669,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={handleLogout}
                   className="h-10 cursor-pointer rounded-xl border border-[var(--border)] px-4 text-xs font-semibold text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
                 >
-                  Sign Out
+                  {t("Sign Out", "लॉग आउट")}
                 </button>
                 <button
                   type="button"
@@ -542,21 +684,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       const res = await fetch("/api/profile/avatar", { method: "POST", body: fd });
                       const d = await res.json();
                       if (!res.ok) {
-                        setAvatarError(d.error || "Upload failed. Please try another photo.");
+                        setAvatarError(d.error || t("Upload failed. Please try another photo.", "अपलोड विफल। कृपया दूसरी फ़ोटो चुनें।"));
                         return;
                       }
                       const nextUser = { ...user, avatarUrl: d.avatarUrl };
                       setUser(nextUser);
                       try { sessionStorage.setItem("vc_user_cache", JSON.stringify(nextUser)); } catch {}
                     } catch {
-                      setAvatarError("Network error while uploading photo.");
+                      setAvatarError(t("Network error while uploading photo.", "फ़ोटो अपलोड करते समय नेटवर्क त्रुटि।"));
                     } finally {
                       setAvatarUploading(false);
                     }
                   }}
                   className="h-10 flex-1 cursor-pointer rounded-xl bg-[#1E3A8A] px-4 text-sm font-semibold text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {avatarUploading ? "Uploading…" : "Save Photo & Continue"}
+                  {avatarUploading ? t("Uploading…", "अपलोड हो रहा है…") : t("Save Photo & Continue", "फ़ोटो सहेजें और आगे बढ़ें")}
                 </button>
               </div>
             </div>

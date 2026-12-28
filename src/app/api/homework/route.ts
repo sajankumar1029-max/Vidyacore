@@ -2,23 +2,26 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { HomeworkType } from "@prisma/client";
 import { requireApiUser } from "@/lib/auth";
+import { mediumFilterForUser, normalizeMedium } from "@/lib/medium";
 import { prisma } from "@/lib/prisma";
 import { sendNotification } from "@/lib/audit";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const { user, error } = await requireApiUser();
   if (error) return error;
 
   let where: Record<string, unknown> = {};
+  const mf = mediumFilterForUser(user, req.nextUrl.searchParams.get("medium"));
+  if (mf) where.medium = mf;
   if (user.role === "STUDENT" && user.studentId) {
     const enrolls = await prisma.batchEnrollment.findMany({
       where: { studentId: user.studentId, isActive: true },
       select: { batchId: true },
     });
     const batchIds = enrolls.map((e) => e.batchId);
-    where = { OR: [{ batchId: { in: batchIds } }, { targets: { some: { studentId: user.studentId } } }] };
+    where.OR = [{ batchId: { in: batchIds } }, { targets: { some: { studentId: user.studentId } } }];
   } else if (user.role === "TEACHER" && user.teacherId) {
-    where = { teacherId: user.teacherId };
+    where.teacherId = user.teacherId;
   }
 
   const homeworks = await prisma.homework.findMany({
@@ -26,7 +29,7 @@ export async function GET() {
     include: {
       subject: { select: { id: true, name: true, color: true } },
       chapter: { select: { id: true, name: true } },
-      batch: { select: { id: true, name: true } },
+      batch: { select: { id: true, name: true, medium: true } },
       teacher: { include: { user: { select: { fullName: true } } } },
       questions: { orderBy: { orderIndex: "asc" } },
       submissions: user.studentId
@@ -56,6 +59,7 @@ const createHwSchema = z.object({
   subjectId: z.string(),
   chapterId: z.string().optional(),
   homeworkType: z.nativeEnum(HomeworkType).default("DESCRIPTIVE"),
+  medium: z.enum(["ENGLISH", "HINDI", "BILINGUAL"]).default("ENGLISH"),
   maxMarks: z.number().min(1).max(200).default(20),
   dueDate: z.string(),
   questionPaperUrl: z.string().optional(),
@@ -94,6 +98,7 @@ export async function POST(req: NextRequest) {
       chapterId: d.chapterId || undefined,
       teacherId,
       homeworkType: d.homeworkType,
+      medium: normalizeMedium(d.medium),
       maxMarks: d.maxMarks,
       dueDate: new Date(d.dueDate),
       questionPaperUrl: d.questionPaperUrl,

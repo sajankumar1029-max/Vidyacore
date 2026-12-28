@@ -13,6 +13,12 @@ interface ChapterPerf {
 }
 
 export async function generateStudentAIRecommendations(studentId: string) {
+  const studentRec = await prisma.student.findUnique({
+    where: { id: studentId },
+    select: { medium: true },
+  });
+  const isHindi = String(studentRec?.medium || "ENGLISH").toUpperCase() === "HINDI";
+
   const results = await prisma.testResult.findMany({
     where: { studentId },
     orderBy: { evaluatedAt: "asc" },
@@ -102,19 +108,35 @@ export async function generateStudentAIRecommendations(studentId: string) {
   }> = [];
 
   for (const wc of weakChapters) {
-    generated.push({
-      category: "WEAK_CHAPTER",
-      priority: wc.accuracy < 40 ? "HIGH" : "MEDIUM",
-      title: `Strengthen ${wc.chapter} (${wc.accuracy}% accuracy)`,
-      summary: `Your combined test and practice accuracy in ${wc.chapter} (${wc.subject}) is ${wc.accuracy}% with ${wc.incorrect} incorrect attempts. Targeted revision of core formulas and medium-difficulty PYQs can recover marks rapidly.`,
-      chapterRef: wc.chapter,
-      subjectRef: wc.subject,
-      actionItems: [
-        `Solve 15 Easy → Medium practice questions from ${wc.chapter}`,
-        `Review mistake log and formula sheet for ${wc.chapter}`,
-        `Attempt a 20-minute chapter-wise diagnostic quiz`,
-      ],
-    });
+    generated.push(
+      isHindi
+        ? {
+            category: "WEAK_CHAPTER",
+            priority: wc.accuracy < 40 ? "HIGH" : "MEDIUM",
+            title: `${wc.chapter} को मज़बूत करें (${wc.accuracy}% सटीकता)`,
+            summary: `${wc.chapter} (${wc.subject}) में आपकी कुल सटीकता ${wc.accuracy}% है (${wc.incorrect} गलत उत्तर)। मुख्य सूत्रों का पुनरावलोकन और मध्यम स्तर के PYQs हल करने से अंक तेजी से बढ़ेंगे।`,
+            chapterRef: wc.chapter,
+            subjectRef: wc.subject,
+            actionItems: [
+              `${wc.chapter} से 15 आसान → मध्यम अभ्यास प्रश्न हल करें`,
+              `${wc.chapter} की गलती नोटबुक और सूत्र पत्रक दोहराएँ`,
+              `20 मिनट का अध्याय-वार अभ्यास टेस्ट दें`,
+            ],
+          }
+        : {
+            category: "WEAK_CHAPTER",
+            priority: wc.accuracy < 40 ? "HIGH" : "MEDIUM",
+            title: `Strengthen ${wc.chapter} (${wc.accuracy}% accuracy)`,
+            summary: `Your combined test and practice accuracy in ${wc.chapter} (${wc.subject}) is ${wc.accuracy}% with ${wc.incorrect} incorrect attempts. Targeted revision of core formulas and medium-difficulty PYQs can recover marks rapidly.`,
+            chapterRef: wc.chapter,
+            subjectRef: wc.subject,
+            actionItems: [
+              `Solve 15 Easy → Medium practice questions from ${wc.chapter}`,
+              `Review mistake log and formula sheet for ${wc.chapter}`,
+              `Attempt a 20-minute chapter-wise diagnostic quiz`,
+            ],
+          }
+    );
   }
 
   if (results.length >= 2) {
@@ -122,62 +144,121 @@ export async function generateStudentAIRecommendations(studentId: string) {
     const prev = results[results.length - 2];
     const delta = Math.round((last.percentage - prev.percentage) * 10) / 10;
     if (delta < -5) {
-      generated.push({
-        category: "TREND_ALERT",
-        priority: "HIGH",
-        title: `Score dip detected (${delta}% vs previous test)`,
-        summary: `Your percentage moved from ${prev.percentage}% in "${prev.test.title}" to ${last.percentage}% in "${last.test.title}". Negative marking from ${last.incorrectCount} incorrect responses contributed heavily.`,
-        actionItems: [
-          "Pause guessing on uncertain MCQs to eliminate negative marking",
-          "Re-attempt all incorrect questions from the last exam",
-          "Schedule a 15-min doubt review with your batch coordinator",
-        ],
-      });
+      generated.push(
+        isHindi
+          ? {
+              category: "TREND_ALERT",
+              priority: "HIGH",
+              title: `अंकों में गिरावट (${delta}% पिछले टेस्ट की तुलना में)`,
+              summary: `आपका प्रतिशत "${prev.test.title}" में ${prev.percentage}% से घटकर "${last.test.title}" में ${last.percentage}% रह गया है। ${last.incorrectCount} गलत उत्तरों के कारण नकारात्मक अंकन बढ़ा।`,
+              actionItems: [
+                "अनिश्चित प्रश्नों पर अनुमान लगाने से बचें",
+                "पिछली परीक्षा के सभी गलत प्रश्न पुनः हल करें",
+                "अपने बैच शिक्षक के साथ 15 मिनट का डाउट सत्र लें",
+              ],
+            }
+          : {
+              category: "TREND_ALERT",
+              priority: "HIGH",
+              title: `Score dip detected (${delta}% vs previous test)`,
+              summary: `Your percentage moved from ${prev.percentage}% in "${prev.test.title}" to ${last.percentage}% in "${last.test.title}". Negative marking from ${last.incorrectCount} incorrect responses contributed heavily.`,
+              actionItems: [
+                "Pause guessing on uncertain MCQs to eliminate negative marking",
+                "Re-attempt all incorrect questions from the last exam",
+                "Schedule a 15-min doubt review with your batch coordinator",
+              ],
+            }
+      );
     } else if (delta > 3) {
-      generated.push({
-        category: "DIFFICULTY_SHIFT",
-        priority: "LOW",
-        title: `Momentum upward (+${delta}%). Advance to Hard PYQs`,
-        summary: `Strong improvement from ${prev.percentage}% to ${last.percentage}%! You are ready to shift practice difficulty upward on your strongest topics.`,
-        subjectRef: strongChapters[0]?.subject,
-        chapterRef: strongChapters[0]?.chapter,
-        actionItems: [
-          strongChapters[0]
-            ? `Level up ${strongChapters[0].chapter} to Hard / JEE Advanced pattern`
-            : "Attempt a full-length timed mock this weekend",
-          "Focus on time per question under 120 seconds",
-        ],
-      });
+      generated.push(
+        isHindi
+          ? {
+              category: "DIFFICULTY_SHIFT",
+              priority: "LOW",
+              title: `शानदार सुधार (+${delta}%) — अब कठिन PYQs हल करें`,
+              summary: `आपने ${prev.percentage}% से ${last.percentage}% तक बेहतरीन प्रगति की है! अपने मज़बूत अध्यायों में अब उच्च स्तर के प्रश्न हल करें।`,
+              subjectRef: strongChapters[0]?.subject,
+              chapterRef: strongChapters[0]?.chapter,
+              actionItems: [
+                strongChapters[0]
+                  ? `${strongChapters[0].chapter} के कठिन / बोर्ड स्तर के प्रश्न हल करें`
+                  : "इस सप्ताहांत एक पूर्ण समयबद्ध मॉक टेस्ट दें",
+                "प्रति प्रश्न समय 120 सेकंड से कम रखने का अभ्यास करें",
+              ],
+            }
+          : {
+              category: "DIFFICULTY_SHIFT",
+              priority: "LOW",
+              title: `Momentum upward (+${delta}%). Advance to Hard PYQs`,
+              summary: `Strong improvement from ${prev.percentage}% to ${last.percentage}%! You are ready to shift practice difficulty upward on your strongest topics.`,
+              subjectRef: strongChapters[0]?.subject,
+              chapterRef: strongChapters[0]?.chapter,
+              actionItems: [
+                strongChapters[0]
+                  ? `Level up ${strongChapters[0].chapter} to Hard / JEE Advanced pattern`
+                  : "Attempt a full-length timed mock this weekend",
+                "Focus on time per question under 120 seconds",
+              ],
+            }
+      );
     }
   }
 
   const pendingHw = homework.filter((h) => h.status === "PENDING" || h.status === "LATE");
   if (pendingHw.length > 0) {
-    generated.push({
-      category: "REMEDIAL_HW",
-      priority: "MEDIUM",
-      title: `Complete ${pendingHw.length} pending homework assignment${pendingHw.length > 1 ? "s" : ""}`,
-      summary: `Pending assignments: ${pendingHw.map((p) => p.homework.title).slice(0, 2).join(", ")}. Timely subjective practice boosts step-wise clarity and exam confidence.`,
-      actionItems: [
-        "Upload scanned handwritten sheets before the deadline",
-        "Check model solutions immediately after teacher evaluation",
-      ],
-    });
+    generated.push(
+      isHindi
+        ? {
+            category: "REMEDIAL_HW",
+            priority: "MEDIUM",
+            title: `${pendingHw.length} लंबित गृहकार्य पूरे करें`,
+            summary: `लंबित कार्य: ${pendingHw.map((p) => p.homework.title).slice(0, 2).join(", ")}। समय पर उत्तर-पुस्तिका जमा करने से लिखने का अभ्यास बेहतर होता है।`,
+            actionItems: [
+              "अंतिम तिथि से पहले हस्तलिखित उत्तर-पुस्तिका अपलोड करें",
+              "शिक्षक जाँच के तुरंत बाद मॉडल उत्तर देखें",
+            ],
+          }
+        : {
+            category: "REMEDIAL_HW",
+            priority: "MEDIUM",
+            title: `Complete ${pendingHw.length} pending homework assignment${pendingHw.length > 1 ? "s" : ""}`,
+            summary: `Pending assignments: ${pendingHw.map((p) => p.homework.title).slice(0, 2).join(", ")}. Timely subjective practice boosts step-wise clarity and exam confidence.`,
+            actionItems: [
+              "Upload scanned handwritten sheets before the deadline",
+              "Check model solutions immediately after teacher evaluation",
+            ],
+          }
+    );
   }
 
   if (generated.length === 0) {
-    generated.push({
-      category: "REVISION_PLAN",
-      priority: "MEDIUM",
-      title: "Build your 7-day balanced revision sprint",
-      summary:
-        "Maintain steady momentum across Physics, Chemistry, and Mathematics with a structured daily mix of concept recall, PYQ drills, and timed mock analysis.",
-      actionItems: [
-        "Attempt 1 chapter-wise practice set daily (15–20 questions)",
-        "Bookmark high-effort questions for weekend active recall",
-        "Take the upcoming weekly All India Mock Test on schedule",
-      ],
-    });
+    generated.push(
+      isHindi
+        ? {
+            category: "REVISION_PLAN",
+            priority: "MEDIUM",
+            title: "अपनी 7-दिवसीय संतुलित पुनरावलोकन योजना बनाएँ",
+            summary:
+              "भौतिकी, रसायन विज्ञान और गणित में नियमित गति बनाए रखने के लिए प्रतिदिन मुख्य अवधारणाओं, PYQs और समयबद्ध मॉक टेस्ट का संतुलित अभ्यास करें।",
+            actionItems: [
+              "प्रतिदिन 1 अध्याय-वार अभ्यास सेट (15–20 प्रश्न) हल करें",
+              "कठिन प्रश्नों को बुकमार्क करें और सप्ताहांत में दोहराएँ",
+              "आगामी साप्ताहिक अखिल भारतीय मॉक टेस्ट समय पर दें",
+            ],
+          }
+        : {
+            category: "REVISION_PLAN",
+            priority: "MEDIUM",
+            title: "Build your 7-day balanced revision sprint",
+            summary:
+              "Maintain steady momentum across Physics, Chemistry, and Mathematics with a structured daily mix of concept recall, PYQ drills, and timed mock analysis.",
+            actionItems: [
+              "Attempt 1 chapter-wise practice set daily (15–20 questions)",
+              "Bookmark high-effort questions for weekend active recall",
+              "Take the upcoming weekly All India Mock Test on schedule",
+            ],
+          }
+    );
   }
 
   // Clear old ACTIVE auto-generated ones to avoid duplicates on refresh

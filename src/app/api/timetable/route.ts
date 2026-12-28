@@ -1,15 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { mediumFilterForUser } from "@/lib/medium";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireApiUser();
+  const { user, error } = await requireApiUser();
   if (error) return error;
   const batchId = req.nextUrl.searchParams.get("batchId");
+  const mf = mediumFilterForUser(user, req.nextUrl.searchParams.get("medium"));
+  const where: Record<string, unknown> = {};
+  if (batchId) where.batchId = batchId;
+  if (mf) where.batch = { medium: mf };
   const slots = await prisma.timetable.findMany({
-    where: batchId ? { batchId } : {},
+    where,
     include: {
-      batch: { select: { name: true } },
+      batch: { select: { name: true, medium: true } },
       subject: { select: { name: true, color: true } },
       teacher: { include: { user: { select: { fullName: true } } } },
     },

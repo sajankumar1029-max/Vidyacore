@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ApprovalStatus, ExamTrack, TestCategory } from "@prisma/client";
 import { requireApiUser, isAdminRole } from "@/lib/auth";
+import { mediumFilterForUser, normalizeMedium } from "@/lib/medium";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog, sendNotification } from "@/lib/audit";
 
@@ -11,10 +12,13 @@ export async function GET(req: NextRequest) {
 
   const track = req.nextUrl.searchParams.get("track");
   const category = req.nextUrl.searchParams.get("category");
+  const mediumParam = req.nextUrl.searchParams.get("medium");
 
   const where: Record<string, unknown> = {};
   if (track && track !== "ALL") where.examTrack = track;
   if (category && category !== "ALL") where.category = category;
+  const mf = mediumFilterForUser(user, mediumParam);
+  if (mf) where.medium = mf;
 
   if (user.role === "STUDENT" && user.studentId) {
     const enroll = await prisma.batchEnrollment.findMany({
@@ -31,8 +35,15 @@ export async function GET(req: NextRequest) {
     include: {
       testSeries: { select: { title: true } },
       createdBy: { include: { user: { select: { fullName: true } } } },
-      batchLinks: { include: { batch: { select: { id: true, name: true } } } },
-      sections: { include: { _count: { select: { questions: true } }, subject: { select: { name: true } } }, orderBy: { orderIndex: "asc" } },
+      batchLinks: { include: { batch: { select: { id: true, name: true, medium: true } } } },
+      sections: {
+        include: {
+          _count: { select: { questions: true } },
+          subject: { select: { id: true, name: true } },
+          assignedTeacher: { include: { user: { select: { fullName: true } } } },
+        },
+        orderBy: { orderIndex: "asc" },
+      },
       _count: { select: { attempts: true } },
       ...(user.studentId
         ? {
@@ -49,16 +60,29 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ tests });
 }
 
+const sectionDraftSchema = z.object({
+  name: z.string().min(2),
+  subjectId: z.string().optional(),
+  assignedTeacherId: z.string().optional(),
+  targetQuestions: z.number().min(1).max(100).default(10),
+  positiveMarks: z.number().min(0.5).max(20).default(4),
+  negativeMarks: z.number().min(0).max(10).default(1),
+  instructions: z.string().optional(),
+});
+
 const createTestSchema = z.object({
   title: z.string().min(3),
   description: z.string().optional(),
   instructions: z.string().optional(),
   examTrack: z.nativeEnum(ExamTrack),
   category: z.nativeEnum(TestCategory),
+  medium: z.enum(["ENGLISH", "HINDI", "BILINGUAL"]).default("ENGLISH"),
   durationMinutes: z.number().min(5).max(360),
   isAllIndia: z.boolean().optional(),
+  isCombined: z.boolean().optional(),
   batchIds: z.array(z.string()).default([]),
-  questionIds: z.array(z.string()).min(1),
+  questionIds: z.array(z.string()).default([]),
+  sections: z.array(sectionDraftSchema).optional(),
   positiveMarks: z.number().min(0.5).max(20).default(4),
   negativeMarks: z.number().min(0).max(10).default(1),
   publishNow: z.boolean().optional(),
@@ -77,6 +101,98 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || "Invalid test payload" }, { status: 400 });
     }
     const d = parsed.data;
+    const medium = normalizeMedium(d.medium);
+
+    // Mode 1: Combined Multi-Teacher Collaborative Paper (teachers add questions into their own sections)
+    if (d.isCombined) {
+      if (!d.sections || d.sections.length === 0) {
+        return NextResponse.json({ error: "Add at least one section for a combined test paper." }, { status: 400 });
+      }
+      const test = await prisma.test.create({
+        data: {
+          instituteId: user.instituteId,
+          createdById: user.teacherId ?? undefined,
+          title: d.title,
+          code: `CMB-${Date.now().toString(36).toUpperCase().slice(-6)}`,
+          description: d.description,
+          instructions:
+            d.instructions ||
+            (medium === "HINDI"
+              ? `सही उत्तर के लिए +${d.positiveMarks}, गलत उत्तर के लिए -${d.negativeMarks}।`
+              : `+${d.positiveMarks} for correct answer, -${d.negativeMarks} for incorrect MCQ.`),
+          examTrack: d.examTrack,
+          category: d.category,
+          medium,
+          durationMinutes: d.durationMinutes,
+          totalMarks: 0,
+          isAllIndia: d.isAllIndia ?? false,
+          isCombined: true,
+          resultsPublished: true,
+          showSolutions: true,
+          rankingsVisible: true,
+          approvalStatus: "DRAFT",
+          scheduledStartAt: d.scheduledStartAt ? new Date(d.scheduledStartAt) : new Date(),
+          scheduledEndAt: d.scheduledEndAt ? new Date(d.scheduledEndAt) : new Date(Date.now() + 14 * 86400000),
+          batchLinks: { create: d.batchIds.map((batchId) => ({ batchId })) },
+          sections: {
+            create: d.sections.map((s, idx) => ({
+              name: s.name,
+              subjectId: s.subjectId || undefined,
+              assignedTeacherId: s.assignedTeacherId || undefined,
+              targetQuestions: s.targetQuestions || 10,
+              status: "OPEN",
+              positiveMarks: s.positiveMarks,
+              negativeMarks: s.negativeMarks,
+              instructions: s.instructions,
+              orderIndex: idx,
+            })),
+          },
+        },
+        include: {
+          sections: {
+            include: {
+              subject: { select: { id: true, name: true } },
+              assignedTeacher: { include: { user: { select: { id: true, fullName: true } } } },
+              _count: { select: { questions: true } },
+            },
+            orderBy: { orderIndex: "asc" },
+          },
+          batchLinks: { include: { batch: { select: { id: true, name: true } } } },
+        },
+      });
+
+      // Notify every assigned section teacher
+      const notifiedUsers = new Set<string>();
+      for (const sec of test.sections) {
+        const targetUserId = sec.assignedTeacher?.user?.id;
+        if (targetUserId && !notifiedUsers.has(targetUserId)) {
+          notifiedUsers.add(targetUserId);
+          await sendNotification({
+            userId: targetUserId,
+            type: "TEST_ANNOUNCED",
+            title: `Combined Paper Section Assigned: ${sec.name}`,
+            message: `Add ${sec.targetQuestions} questions to "${test.title}" (${medium}).`,
+            linkUrl: `/teacher/combined-tests?testId=${test.id}`,
+          });
+        }
+      }
+
+      await writeAuditLog({
+        instituteId: user.instituteId,
+        userId: user.id,
+        action: "COMBINED_TEST_CREATED",
+        entityType: "Test",
+        entityId: test.id,
+        details: { title: test.title, medium, sections: test.sections.length },
+      });
+
+      return NextResponse.json({ test }, { status: 201 });
+    }
+
+    // Mode 2: Standard single-step test creation
+    if (!d.questionIds || d.questionIds.length === 0) {
+      return NextResponse.json({ error: "Select at least one question." }, { status: 400 });
+    }
     const questions = await prisma.question.findMany({
       where: { id: { in: d.questionIds } },
       include: { subject: true },
@@ -104,9 +220,14 @@ export async function POST(req: NextRequest) {
         title: d.title,
         code: `VC-${Date.now().toString(36).toUpperCase().slice(-6)}`,
         description: d.description,
-        instructions: d.instructions || `+${d.positiveMarks} for correct answer, -${d.negativeMarks} for incorrect MCQ.`,
+        instructions:
+          d.instructions ||
+          (medium === "HINDI"
+            ? `सही उत्तर के लिए +${d.positiveMarks}, गलत MCQ के लिए -${d.negativeMarks}।`
+            : `+${d.positiveMarks} for correct answer, -${d.negativeMarks} for incorrect MCQ.`),
         examTrack: d.examTrack,
         category: d.category,
+        medium,
         durationMinutes: d.durationMinutes,
         totalMarks,
         isAllIndia: d.isAllIndia ?? false,

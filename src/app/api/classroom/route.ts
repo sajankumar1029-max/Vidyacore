@@ -1,16 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MaterialType } from "@prisma/client";
 import { requireApiUser } from "@/lib/auth";
+import { mediumFilterForUser, normalizeMedium } from "@/lib/medium";
 import { prisma } from "@/lib/prisma";
 import { sendNotification } from "@/lib/audit";
 
-export async function GET() {
-  const { error } = await requireApiUser();
+export async function GET(req: NextRequest) {
+  const { user, error } = await requireApiUser();
   if (error) return error;
 
+  const mf = mediumFilterForUser(user, req.nextUrl.searchParams.get("medium"));
+  const medWhere = mf ? { medium: mf } : {};
+
   const liveClasses = await prisma.liveClass.findMany({
+    where: medWhere,
     include: {
-      batch: { select: { id: true, name: true } },
+      batch: { select: { id: true, name: true, medium: true } },
       subject: { select: { id: true, name: true, color: true } },
       chapter: { select: { id: true, name: true } },
       teacher: { include: { user: { select: { fullName: true, avatarUrl: true } } } },
@@ -19,6 +24,7 @@ export async function GET() {
     orderBy: { scheduledAt: "asc" },
   });
   const recordedClasses = await prisma.recordedClass.findMany({
+    where: medWhere,
     include: {
       subject: { select: { id: true, name: true, color: true } },
       chapter: { select: { id: true, name: true } },
@@ -27,10 +33,11 @@ export async function GET() {
     orderBy: { recordedAt: "desc" },
   });
   const materials = await prisma.studyMaterial.findMany({
+    where: medWhere,
     include: {
       subject: { select: { id: true, name: true, color: true } },
       chapter: { select: { id: true, name: true } },
-      batch: { select: { id: true, name: true } },
+      batch: { select: { id: true, name: true, medium: true } },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -43,6 +50,7 @@ export async function POST(req: NextRequest) {
   if (error) return error;
 
   const body = await req.json();
+  const medium = normalizeMedium(body.medium);
   let teacherId = user.teacherId;
   if (!teacherId) {
     const t = await prisma.teacher.findFirst();
@@ -56,6 +64,7 @@ export async function POST(req: NextRequest) {
         title: body.title,
         description: body.description,
         materialType: (body.materialType || "PDF_NOTES") as MaterialType,
+        medium,
         subjectId: body.subjectId,
         chapterId: body.chapterId || undefined,
         batchId: body.batchId || undefined,
@@ -74,6 +83,7 @@ export async function POST(req: NextRequest) {
       data: {
         title: body.title,
         description: body.description,
+        medium,
         subjectId: body.subjectId,
         chapterId: body.chapterId || undefined,
         batchId: body.batchId || undefined,
@@ -91,6 +101,7 @@ export async function POST(req: NextRequest) {
     data: {
       title: body.title,
       description: body.description,
+      medium,
       batchId: body.batchId,
       subjectId: body.subjectId,
       chapterId: body.chapterId || undefined,

@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
       where: { email },
       include: {
         institute: { select: { name: true } },
-        studentProfile: { select: { id: true, rollNumber: true } },
+        studentProfile: { select: { id: true, rollNumber: true, medium: true } },
         teacherProfile: { select: { id: true, employeeCode: true } },
         parentProfile: { select: { id: true } },
       },
@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
         role: user.role,
         instituteName: user.institute.name,
         avatarUrl: user.avatarUrl,
+        medium: user.studentProfile?.medium || "ENGLISH",
         studentId: user.studentProfile?.id ?? null,
         teacherId: user.teacherProfile?.id ?? null,
         parentId: user.parentProfile?.id ?? null,
