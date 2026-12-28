@@ -850,8 +850,8 @@ export default function LoginPage() {
             </div>
           )}
 
-          {/* Dedicated School / Institute Login Option */}
-          <div className="mt-6 border-t border-[var(--border)] pt-5">
+          {/* Dedicated School / Institute Login & Registration Option */}
+          <div className="mt-6 space-y-2 border-t border-[var(--border)] pt-5">
             <Link
               href="/school/login"
               className="flex items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-left transition-colors hover:border-teal-400 hover:bg-teal-50 dark:border-teal-900/60 dark:bg-teal-950/30 dark:hover:bg-teal-950/50"
@@ -871,6 +871,15 @@ export default function LoginPage() {
               </div>
               <ArrowRight className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-300" />
             </Link>
+            <p className="text-center text-[11px] text-[var(--fg-muted)]">
+              New school or coaching institute?{" "}
+              <Link
+                href="/school/login?mode=register"
+                className="font-semibold text-[#0F5C5E] hover:underline dark:text-teal-400"
+              >
+                Register your school →
+              </Link>
+            </p>
           </div>
         </div>
       </div>
