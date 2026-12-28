@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash, randomInt } from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword } from "@/lib/auth";
 import { normalizeIndianPhone } from "@/lib/phone";
+import {
+  generateDualOtp,
+  hashOtp,
+  maskEmail,
+  maskPhone,
+  packLoginOtpHashes,
+  sendVerificationEmail,
+  sendVerificationSms,
+} from "@/lib/verification";
 
 const sendOtpSchema = z.object({
   email: z.string().email(),
@@ -42,9 +50,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Generate cryptographically random 6-digit OTP and store ONLY its SHA-256 hash
-    const otp = String(randomInt(100000, 999999));
-    const otpCodeHash = createHash("sha256").update(`${user.id}:${otp}`).digest("hex");
+    // Generate two distinct 6-digit OTPs (Email + Mobile) and store ONLY their SHA-256 hashes
+    const { emailOtp, phoneOtp } = generateDualOtp();
+    const emailHash = hashOtp(`login-email:${user.id}`, emailOtp);
+    const phoneHash = hashOtp(`login-phone:${user.id}`, phoneOtp);
+    const otpCodeHash = packLoginOtpHashes(emailHash, phoneHash);
     const otpExpiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
 
     await prisma.user.update({
@@ -56,37 +66,25 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Optional live SMS gateway webhook (MSG91 / Twilio / Fast2SMS adapter)
-    let smsDelivered = false;
-    if (process.env.SMS_WEBHOOK_URL) {
-      try {
-        const smsRes = await fetch(process.env.SMS_WEBHOOK_URL, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(process.env.SMS_API_KEY ? { Authorization: `Bearer ${process.env.SMS_API_KEY}` } : {}),
-          },
-          body: JSON.stringify({
-            to: normalizedPhone,
-            message: `Your VidyaCore login OTP is ${otp}. Valid for 5 minutes. Do not share.`,
-          }),
-        });
-        smsDelivered = smsRes.ok;
-      } catch (smsErr) {
-        console.error("SMS webhook failed:", smsErr);
-      }
-    }
+    const [emailDelivered, smsDelivered] = await Promise.all([
+      sendVerificationEmail({ to: user.email, otp: emailOtp, label: "login" }),
+      sendVerificationSms({ to: normalizedPhone, otp: phoneOtp, label: "login" }),
+    ]);
 
-    const maskedPhone = `${normalizedPhone.slice(0, 5)}•••••${normalizedPhone.slice(-2)}`;
+    const maskedE = maskEmail(user.email);
+    const maskedP = maskPhone(normalizedPhone);
+
     return NextResponse.json({
       ok: true,
-      maskedPhone,
+      maskedEmail: maskedE,
+      maskedPhone: maskedP,
       expiresInSec: 300,
+      emailMode: emailDelivered ? "LIVE" : "DEMO",
+      phoneMode: smsDelivered ? "LIVE" : "DEMO",
       smsMode: smsDelivered ? "LIVE" : "DEMO",
-      message: smsDelivered
-        ? `6-digit OTP sent to ${maskedPhone}.`
-        : `OTP generated for ${maskedPhone}. (Connect SMS_WEBHOOK_URL for live SMS delivery.)`,
-      ...(!smsDelivered ? { devOtp: otp } : {}),
+      message: `6-digit OTPs sent to both ${maskedE} and ${maskedP}. Both codes are required to sign in.`,
+      ...(!emailDelivered ? { devEmailOtp: emailOtp } : {}),
+      ...(!smsDelivered ? { devPhoneOtp: phoneOtp, devOtp: phoneOtp } : {}),
     });
   } catch (err: unknown) {
     console.error("Send OTP error:", err);
@@ -103,6 +101,6 @@ export async function POST(req: NextRequest) {
         { status: 503 }
       );
     }
-    return NextResponse.json({ error: "Failed to send OTP. Please try again." }, { status: 500 });
+    return NextResponse.json({ error: "Failed to send OTPs. Please try again." }, { status: 500 });
   }
 }

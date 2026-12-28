@@ -38,6 +38,8 @@ export interface AuthUser {
   state: string | null;
   avatarUrl: string | null;
   medium: string;
+  emailVerified: boolean;
+  phoneVerified: boolean;
   studentId: string | null;
   teacherId: string | null;
   parentId: string | null;
@@ -153,6 +155,15 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
     }
 
     const u = session.user;
+    let emailVerified = false;
+    if (u.phoneVerified) {
+      const ev = await prisma.auditLog.findFirst({
+        where: { userId: u.id, action: "EMAIL_PHONE_VERIFIED" },
+        select: { id: true },
+      });
+      emailVerified = Boolean(ev);
+    }
+
     return {
       id: u.id,
       email: u.email,
@@ -164,6 +175,8 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
       state: u.state,
       avatarUrl: u.avatarUrl,
       medium: u.studentProfile?.medium || "ENGLISH",
+      emailVerified,
+      phoneVerified: u.phoneVerified,
       studentId: u.studentProfile?.id ?? null,
       teacherId: u.teacherProfile?.id ?? null,
       parentId: u.parentProfile?.id ?? null,

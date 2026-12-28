@@ -4,10 +4,13 @@ import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { normalizeIndianPhone } from "@/lib/phone";
 import { writeAuditLog } from "@/lib/audit";
+import { verifyDualOtpChallenge } from "@/lib/verification";
 
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters.").max(100).optional(),
   phone: z.string().trim().min(10, "Enter a valid 10-digit mobile number.").max(16).optional(),
+  phoneVerificationToken: z.string().optional(),
+  phoneOtp: z.string().optional(),
   state: z.string().trim().max(60).optional(),
 });
 
@@ -25,7 +28,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const updateData: { fullName?: string; phone?: string; state?: string } = {};
+    const updateData: { fullName?: string; phone?: string; phoneVerified?: boolean; state?: string } = {};
 
     if (parsed.data.fullName !== undefined) {
       updateData.fullName = parsed.data.fullName;
@@ -39,7 +42,26 @@ export async function PATCH(req: NextRequest) {
           { status: 400 }
         );
       }
-      updateData.phone = normalized;
+      if (normalized !== user.phone) {
+        if (!parsed.data.phoneVerificationToken || !parsed.data.phoneOtp) {
+          return NextResponse.json(
+            { error: "Mobile OTP verification is required to change your mobile number." },
+            { status: 400 }
+          );
+        }
+        const check = await verifyDualOtpChallenge({
+          token: parsed.data.phoneVerificationToken,
+          purpose: "CHANGE_PHONE",
+          email: user.email,
+          phone: normalized,
+          phoneOtp: parsed.data.phoneOtp,
+        });
+        if (!check.ok) {
+          return NextResponse.json({ error: check.error }, { status: 400 });
+        }
+        updateData.phone = normalized;
+        updateData.phoneVerified = true;
+      }
     }
 
     if (parsed.data.state !== undefined && parsed.data.state.length > 0) {
@@ -58,6 +80,7 @@ export async function PATCH(req: NextRequest) {
         fullName: true,
         email: true,
         phone: true,
+        phoneVerified: true,
         state: true,
         role: true,
         avatarUrl: true,
@@ -69,7 +92,7 @@ export async function PATCH(req: NextRequest) {
     await writeAuditLog({
       instituteId: user.instituteId,
       userId: user.id,
-      action: "PROFILE_UPDATED",
+      action: updateData.phone ? "PHONE_CHANGED_VERIFIED" : "PROFILE_UPDATED",
       entityType: "User",
       entityId: user.id,
       details: {
@@ -77,7 +100,7 @@ export async function PATCH(req: NextRequest) {
       },
     });
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       ok: true,
       user: {
         id: updated.id,
@@ -89,8 +112,15 @@ export async function PATCH(req: NextRequest) {
         avatarUrl: updated.avatarUrl,
         instituteName: updated.institute.name,
         medium: updated.studentProfile?.medium || user.medium || "ENGLISH",
+        emailVerified: user.emailVerified,
+        phoneVerified: updated.phoneVerified,
       },
     });
+    if (updateData.phone) {
+      const { attachTrustedDeviceCookie } = await import("@/lib/verification");
+      await attachTrustedDeviceCookie(res, req, user.id, updateData.phone);
+    }
+    return res;
   } catch (err) {
     console.error("Profile update error:", err);
     return NextResponse.json(

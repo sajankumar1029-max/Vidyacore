@@ -12,6 +12,7 @@ import {
   Mail,
   Phone,
   ShieldCheck,
+  Smartphone,
   User,
 } from "lucide-react";
 import { Button, Card, Input } from "@/components/ui";
@@ -19,6 +20,7 @@ import {
   TeacherTrackSubjectPicker,
   TeachingSectionsMap,
 } from "@/components/TeacherTrackSubjectPicker";
+import { DualOtpVerifyPanel } from "@/components/DualOtpVerifyPanel";
 import type { TeacherMedium } from "@/lib/exam-tracks";
 
 interface InviteMeta {
@@ -48,6 +50,17 @@ export default function TeacherInvitePage() {
   const [experienceYrs, setExperienceYrs] = useState("");
   const [teachingMedium, setTeachingMedium] = useState<TeacherMedium>("ENGLISH");
   const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
+
+  // Mandatory Email + Mobile OTP state
+  const [otpStep, setOtpStep] = useState(false);
+  const [challengeToken, setChallengeToken] = useState("");
+  const [emailOtp, setEmailOtp] = useState("");
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [maskedEmail, setMaskedEmail] = useState("");
+  const [maskedPhone, setMaskedPhone] = useState("");
+  const [devEmailOtp, setDevEmailOtp] = useState<string | null>(null);
+  const [devPhoneOtp, setDevPhoneOtp] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,21 +100,68 @@ export default function TeacherInvitePage() {
     };
   }, [token]);
 
+  const sendVerificationOtps = async () => {
+    setError(null);
+    setInfo(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/send-verification-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purpose: "TEACHER_INVITE",
+          email: email.trim(),
+          phone: phone.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not send verification OTPs.");
+        return;
+      }
+      setChallengeToken(String(data.challengeToken || ""));
+      setMaskedEmail(String(data.maskedEmail || email));
+      setMaskedPhone(String(data.maskedPhone || phone));
+      const dEmail = data.devEmailOtp ? String(data.devEmailOtp) : null;
+      const dPhone = data.devPhoneOtp ? String(data.devPhoneOtp) : null;
+      setDevEmailOtp(dEmail);
+      setDevPhoneOtp(dPhone);
+      setEmailOtp(dEmail || "");
+      setPhoneOtp(dPhone || "");
+      setOtpStep(true);
+      setInfo(data.message || "6-digit OTPs sent to both your Email and Mobile Number.");
+    } catch {
+      setError("Network error while sending verification OTPs. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const hasAnySubject = Object.values(teachingSections).some(
-      (arr) => Array.isArray(arr) && arr.length > 0
-    );
-    if (!hasAnySubject) {
-      setError("Please select at least one class/exam section and subject you teach.");
+    if (!otpStep) {
+      const hasAnySubject = Object.values(teachingSections).some(
+        (arr) => Array.isArray(arr) && arr.length > 0
+      );
+      if (!hasAnySubject) {
+        setError("Please select at least one class/exam section and subject you teach.");
+        return;
+      }
+
+      const digits = phone.replace(/\D/g, "");
+      if (!(digits.length === 10 || (digits.length === 12 && digits.startsWith("91")))) {
+        setError("Please enter a valid 10-digit Indian mobile number.");
+        return;
+      }
+
+      await sendVerificationOtps();
       return;
     }
 
-    const digits = phone.replace(/\D/g, "");
-    if (!(digits.length === 10 || (digits.length === 12 && digits.startsWith("91")))) {
-      setError("Please enter a valid 10-digit Indian mobile number.");
+    if (!/^\d{6}$/.test(emailOtp.trim()) || !/^\d{6}$/.test(phoneOtp.trim())) {
+      setError("Please enter both 6-digit OTP codes (Email OTP and Mobile OTP).");
       return;
     }
 
@@ -114,6 +174,9 @@ export default function TeacherInvitePage() {
           fullName: fullName.trim(),
           email: email.trim(),
           phone: phone.trim(),
+          verificationToken: challengeToken,
+          emailOtp: emailOtp.trim(),
+          phoneOtp: phoneOtp.trim(),
           password,
           teachingMedium,
           teachingSections,
@@ -127,6 +190,12 @@ export default function TeacherInvitePage() {
         setSubmitting(false);
         return;
       }
+
+      try {
+        if (data.user) {
+          sessionStorage.setItem("vc_user_cache", JSON.stringify(data.user));
+        }
+      } catch {}
 
       setSuccessName(data.user?.fullName || fullName);
       setTimeout(() => {
@@ -185,7 +254,7 @@ export default function TeacherInvitePage() {
                 Welcome, {successName}!
               </h2>
               <p className="mt-2 text-sm text-[var(--fg-muted)]">
-                Your teacher account has been created at{" "}
+                Your email &amp; mobile are verified and your teacher account is active at{" "}
                 <strong className="text-[var(--fg)]">{invite.instituteName}</strong>. Opening your
                 Teacher Dashboard…
               </p>
@@ -220,114 +289,155 @@ export default function TeacherInvitePage() {
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
-                      Full Name <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
-                      <Input
-                        required
-                        className="pl-9"
-                        placeholder="e.g. Dr. Rajesh Sharma"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
-                      Email Address <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
-                      <Input
-                        required
-                        type="email"
-                        readOnly={Boolean(invite.prefillEmail)}
-                        className={`pl-9 ${invite.prefillEmail ? "bg-[var(--surface-muted)]/60" : ""}`}
-                        placeholder="teacher@institute.in"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
-                      Mobile Number (+91) <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
-                      <Input
-                        required
-                        type="tel"
-                        inputMode="numeric"
-                        className="pl-9"
-                        placeholder="98XXXXXXXX"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
-                      Create Password <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
-                      <Input
-                        required
-                        minLength={6}
-                        type="password"
-                        className="pl-9"
-                        placeholder="Minimum 6 characters"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
-                      Qualification <span className="text-[var(--fg-muted)] font-normal">(optional)</span>
-                    </label>
-                    <Input
-                      placeholder="e.g. M.Sc. Physics / B.Tech IIT"
-                      value={qualification}
-                      onChange={(e) => setQualification(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
-                      Experience (Years) <span className="text-[var(--fg-muted)] font-normal">(optional)</span>
-                    </label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={60}
-                      inputMode="numeric"
-                      placeholder="e.g. 5"
-                      value={experienceYrs}
-                      onChange={(e) => setExperienceYrs(e.target.value)}
-                    />
-                  </div>
+              {info && (
+                <div className="mb-5 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{info}</span>
                 </div>
+              )}
 
-                <TeacherTrackSubjectPicker
-                  value={teachingSections}
-                  onChange={setTeachingSections}
-                  medium={teachingMedium}
-                  onMediumChange={setTeachingMedium}
-                />
+              <form onSubmit={handleSubmit} className="space-y-4">
+                {!otpStep ? (
+                  <>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                          Full Name <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
+                          <Input
+                            required
+                            className="pl-9"
+                            placeholder="e.g. Dr. Rajesh Sharma"
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                          Email Address <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
+                          <Input
+                            required
+                            type="email"
+                            readOnly={Boolean(invite.prefillEmail)}
+                            className={`pl-9 ${invite.prefillEmail ? "bg-[var(--surface-muted)]/60" : ""}`}
+                            placeholder="teacher@institute.in"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                          Mobile Number (+91) <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
+                          <Input
+                            required
+                            type="tel"
+                            inputMode="numeric"
+                            className="pl-9"
+                            placeholder="98XXXXXXXX"
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                          Create Password <span className="text-red-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]" />
+                          <Input
+                            required
+                            minLength={6}
+                            type="password"
+                            className="pl-9"
+                            placeholder="Minimum 6 characters"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                          Qualification <span className="font-normal text-[var(--fg-muted)]">(optional)</span>
+                        </label>
+                        <Input
+                          placeholder="e.g. M.Sc. Physics / B.Tech IIT"
+                          value={qualification}
+                          onChange={(e) => setQualification(e.target.value)}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                          Experience (Years) <span className="font-normal text-[var(--fg-muted)]">(optional)</span>
+                        </label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={60}
+                          inputMode="numeric"
+                          placeholder="e.g. 5"
+                          value={experienceYrs}
+                          onChange={(e) => setExperienceYrs(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <TeacherTrackSubjectPicker
+                      value={teachingSections}
+                      onChange={setTeachingSections}
+                      medium={teachingMedium}
+                      onMediumChange={setTeachingMedium}
+                    />
+                  </>
+                ) : (
+                  <DualOtpVerifyPanel
+                    title="Verify Email & Mobile to Activate Faculty Account"
+                    subtitle="Both Email OTP and Mobile OTP are required once. This device will be trusted for future logins."
+                    emailOtp={emailOtp}
+                    onEmailOtpChange={setEmailOtp}
+                    phoneOtp={phoneOtp}
+                    onPhoneOtpChange={setPhoneOtp}
+                    maskedEmail={maskedEmail}
+                    maskedPhone={maskedPhone}
+                    demoEmailOtp={devEmailOtp}
+                    demoPhoneOtp={devPhoneOtp}
+                    resending={submitting}
+                    onResend={sendVerificationOtps}
+                    onBack={() => {
+                      setOtpStep(false);
+                      setEmailOtp("");
+                      setPhoneOtp("");
+                      setDevEmailOtp(null);
+                      setDevPhoneOtp(null);
+                      setInfo(null);
+                      setError(null);
+                    }}
+                  />
+                )}
 
                 <Button type="submit" size="lg" className="w-full" loading={submitting}>
-                  Join as Faculty &amp; Open Dashboard
+                  {otpStep ? (
+                    "Verify OTPs & Join as Faculty"
+                  ) : (
+                    <>
+                      <Smartphone className="h-4 w-4" /> Send Email &amp; Mobile OTP
+                    </>
+                  )}
                 </Button>
 
                 <p className="text-center text-xs text-[var(--fg-muted)]">

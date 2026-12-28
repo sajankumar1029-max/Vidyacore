@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
+import { DualOtpVerifyPanel } from "@/components/DualOtpVerifyPanel";
 
 const DEMO_ROLES = [
   {
@@ -59,8 +60,15 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
-  const [otp, setOtp] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [regOtpStep, setRegOtpStep] = useState(false);
+  const [emailOtp, setEmailOtp] = useState("");
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [maskedEmail, setMaskedEmail] = useState("");
+  const [maskedPhone, setMaskedPhone] = useState("");
+  const [devEmailOtp, setDevEmailOtp] = useState<string | null>(null);
+  const [devPhoneOtp, setDevPhoneOtp] = useState<string | null>(null);
+  const [regChallengeToken, setRegChallengeToken] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<"STUDENT" | "PARENT">("STUDENT");
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
@@ -92,7 +100,30 @@ export default function LoginPage() {
     };
   };
 
-  const requestOtp = async (loginEmail: string, loginPass: string, loginPhone: string) => {
+  const applyOtpResponse = (data: Record<string, unknown>, isRegister: boolean) => {
+    setMaskedEmail(String(data.maskedEmail || email));
+    setMaskedPhone(String(data.maskedPhone || phone));
+    const dEmail = data.devEmailOtp ? String(data.devEmailOtp) : null;
+    const dPhone = data.devPhoneOtp ? String(data.devPhoneOtp) : null;
+    setDevEmailOtp(dEmail);
+    setDevPhoneOtp(dPhone);
+    setEmailOtp(dEmail || "");
+    setPhoneOtp(dPhone || "");
+    if (isRegister) {
+      setRegChallengeToken(String(data.challengeToken || ""));
+      setRegOtpStep(true);
+    } else {
+      setOtpRequired(true);
+    }
+    setInfo(
+      String(
+        data.message ||
+          `6-digit OTPs sent to ${data.maskedEmail || "your email"} and ${data.maskedPhone || "your mobile"}.`
+      )
+    );
+  };
+
+  const resendLoginOtps = async (loginEmail: string, loginPass: string, loginPhone: string) => {
     setError(null);
     setInfo(null);
     setLoading(true);
@@ -108,25 +139,24 @@ export default function LoginPage() {
       });
       const data = await readJsonSafe(res);
       if (!res.ok) {
-        setError(String(data.error || "Could not send OTP."));
+        setError(String(data.error || "Could not send OTPs."));
         return;
       }
-      setOtpSent(true);
-      if (data.devOtp) {
-        setOtp(String(data.devOtp));
-        setInfo(`OTP sent to ${data.maskedPhone}. Demo OTP code: ${data.devOtp} (configure SMS_WEBHOOK_URL for live SMS).`);
-      } else {
-        setInfo(String(data.message || `6-digit OTP sent to ${data.maskedPhone}.`));
-      }
+      applyOtpResponse(data, false);
     } catch {
-      setError("Network error while sending OTP. Please try again.");
+      setError("Network error while sending OTPs. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  const verifyOtpAndLogin = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const submitLogin = async (
+    loginEmail: string,
+    loginPass: string,
+    loginPhone: string,
+    eOtp?: string,
+    pOtp?: string
+  ) => {
     setError(null);
     setInfo(null);
     setLoading(true);
@@ -136,15 +166,20 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          email: email.trim(),
-          password,
-          phone: phone.trim(),
-          otp: otp.trim(),
+          email: loginEmail.trim(),
+          password: loginPass,
+          phone: loginPhone.trim(),
+          ...(eOtp ? { emailOtp: eOtp.trim() } : {}),
+          ...(pOtp ? { phoneOtp: pOtp.trim() } : {}),
         }),
       });
       const data = await readJsonSafe(res);
       if (!res.ok) {
-        setError(String(data.error || "OTP verification failed."));
+        setError(String(data.error || "Sign in failed. Please check your details."));
+        return;
+      }
+      if (data.requiresOtp) {
+        applyOtpResponse(data, false);
         return;
       }
       try {
@@ -154,7 +189,34 @@ export default function LoginPage() {
       } catch {}
       window.location.assign(String(data.redirectTo || "/student"));
     } catch {
-      setError("Network error while verifying OTP. Please try again.");
+      setError("Network error while signing in. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const sendRegisterOtps = async () => {
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/send-verification-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purpose: "REGISTER",
+          email: email.trim(),
+          phone: phone.trim(),
+        }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) {
+        setError(String(data.error || "Could not send verification OTPs."));
+        return;
+      }
+      applyOtpResponse(data, true);
+    } catch {
+      setError("Network error while sending verification OTPs. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -227,25 +289,35 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === "login") {
-      if (!otpSent) {
-        await requestOtp(email, password, phone);
+      if (!otpRequired) {
+        await submitLogin(email, password, phone);
       } else {
-        await verifyOtpAndLogin();
+        await submitLogin(email, password, phone, emailOtp, phoneOtp);
       }
     } else if (mode === "register") {
-      if (role === "PARENT") {
-        const filled = childRows.filter((r) => r.studentName.trim() || r.studentId.trim());
-        if (filled.length === 0) {
-          setError("Please enter your child's Name and Student ID / Roll Number to link their account.");
-          return;
-        }
-        for (let i = 0; i < filled.length; i++) {
-          if (!filled[i].studentName.trim() || !filled[i].studentId.trim()) {
-            setError(`Child #${i + 1}: Enter both Student Name and Student ID / Roll Number.`);
+      if (!regOtpStep) {
+        if (role === "PARENT") {
+          const filled = childRows.filter((r) => r.studentName.trim() || r.studentId.trim());
+          if (filled.length === 0) {
+            setError("Please enter your child's Name and Student ID / Roll Number to link their account.");
             return;
           }
+          for (let i = 0; i < filled.length; i++) {
+            if (!filled[i].studentName.trim() || !filled[i].studentId.trim()) {
+              setError(`Child #${i + 1}: Enter both Student Name and Student ID / Roll Number.`);
+              return;
+            }
+          }
         }
+        await sendRegisterOtps();
+        return;
       }
+
+      if (!/^\d{6}$/.test(emailOtp.trim()) || !/^\d{6}$/.test(phoneOtp.trim())) {
+        setError("Please enter both 6-digit OTPs (Email OTP and Mobile OTP).");
+        return;
+      }
+
       setError(null);
       setInfo(null);
       setLoading(true);
@@ -259,6 +331,9 @@ export default function LoginPage() {
             email: email.trim(),
             password,
             phone: phone.trim(),
+            verificationToken: regChallengeToken,
+            emailOtp: emailOtp.trim(),
+            phoneOtp: phoneOtp.trim(),
             role,
             targetExam,
             medium,
@@ -328,8 +403,8 @@ export default function LoginPage() {
           </p>
           <div className="mt-8 grid grid-cols-2 gap-3 text-xs text-blue-100">
             {[
-              "Mobile OTP Secured Login",
-              "English & हिंदी माध्यम (10/12)",
+              "Email & Mobile Verified Accounts",
+              "OTP Only on 1st Login (New Device)",
               "Teacher Attendance Tracking",
               "Parent-Teacher Meetings",
             ].map((item) => (
@@ -359,16 +434,20 @@ export default function LoginPage() {
           <div className="mb-6">
             <h2 className="font-display text-2xl font-bold tracking-tight text-[var(--fg)]">
               {mode === "login"
-                ? otpSent
-                  ? "Verify Mobile OTP"
+                ? otpRequired
+                  ? "Verify New Device"
                   : "Sign in to your portal"
+                : regOtpStep
+                ? "Verify Email & Mobile"
                 : "Create an account"}
             </h2>
             <p className="mt-1 text-sm text-[var(--fg-muted)]">
               {mode === "login"
-                ? otpSent
-                  ? "Enter the 6-digit verification code sent to your mobile number."
-                  : "Email, password, and 10-digit mobile number (OTP verified) are required."
+                ? otpRequired
+                  ? "1st login on this device — verify both Email and Mobile OTP once."
+                  : "Sign in directly with email, mobile number & password. OTP is asked only on a new device."
+                : regOtpStep
+                ? "Enter both 6-digit OTP codes sent to your Email and Mobile Number."
                 : "Enroll as a student or parent. Teachers join via an Admin invite link."}
             </p>
           </div>
@@ -381,8 +460,13 @@ export default function LoginPage() {
                 type="button"
                 onClick={() => {
                   setMode(m);
-                  setOtpSent(false);
-                  setOtp("");
+                  setOtpRequired(false);
+                  setRegOtpStep(false);
+                  setEmailOtp("");
+                  setPhoneOtp("");
+                  setDevEmailOtp(null);
+                  setDevPhoneOtp(null);
+                  setRegChallengeToken("");
                   setError(null);
                   setInfo(null);
                 }}
@@ -409,7 +493,7 @@ export default function LoginPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === "register" && (
+            {mode === "register" && !regOtpStep && (
               <>
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Full Name</label>
@@ -611,7 +695,7 @@ export default function LoginPage() {
               </>
             )}
 
-            {!(mode === "login" && otpSent) && (
+            {!(mode === "login" && otpRequired) && !(mode === "register" && regOtpStep) && (
               <>
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Email Address</label>
@@ -658,57 +742,75 @@ export default function LoginPage() {
               </>
             )}
 
-            {mode === "login" && otpSent && (
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">
-                    6-Digit OTP Verification Code <span className="text-red-500">*</span>
-                  </label>
-                  <Input
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    placeholder="000000"
-                    className="text-center font-mono text-xl font-bold tracking-[0.4em]"
-                  />
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <button
-                    type="button"
-                    onClick={() => { setOtpSent(false); setOtp(""); setInfo(null); }}
-                    className="cursor-pointer font-medium text-[var(--fg-muted)] hover:underline"
-                  >
-                    ← Change details
-                  </button>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => requestOtp(email, password, phone)}
-                    className="cursor-pointer font-semibold text-blue-600 hover:underline"
-                  >
-                    Resend OTP
-                  </button>
-                </div>
-              </div>
+            {mode === "login" && otpRequired && (
+              <DualOtpVerifyPanel
+                title="1st Login on New Device"
+                subtitle="Both Email OTP and Mobile OTP are required once. Future logins on this device won't ask for OTP."
+                emailOtp={emailOtp}
+                onEmailOtpChange={setEmailOtp}
+                phoneOtp={phoneOtp}
+                onPhoneOtpChange={setPhoneOtp}
+                maskedEmail={maskedEmail}
+                maskedPhone={maskedPhone}
+                demoEmailOtp={devEmailOtp}
+                demoPhoneOtp={devPhoneOtp}
+                resending={loading}
+                onResend={() => resendLoginOtps(email, password, phone)}
+                onBack={() => {
+                  setOtpRequired(false);
+                  setEmailOtp("");
+                  setPhoneOtp("");
+                  setDevEmailOtp(null);
+                  setDevPhoneOtp(null);
+                  setInfo(null);
+                  setError(null);
+                }}
+              />
+            )}
+
+            {mode === "register" && regOtpStep && (
+              <DualOtpVerifyPanel
+                title="Verify Email & Mobile to Activate Account"
+                subtitle="Both Email OTP and Mobile OTP are mandatory for every account."
+                emailOtp={emailOtp}
+                onEmailOtpChange={setEmailOtp}
+                phoneOtp={phoneOtp}
+                onPhoneOtpChange={setPhoneOtp}
+                maskedEmail={maskedEmail}
+                maskedPhone={maskedPhone}
+                demoEmailOtp={devEmailOtp}
+                demoPhoneOtp={devPhoneOtp}
+                resending={loading}
+                onResend={sendRegisterOtps}
+                onBack={() => {
+                  setRegOtpStep(false);
+                  setEmailOtp("");
+                  setPhoneOtp("");
+                  setDevEmailOtp(null);
+                  setDevPhoneOtp(null);
+                  setRegChallengeToken("");
+                  setInfo(null);
+                  setError(null);
+                }}
+              />
             )}
 
             <Button type="submit" loading={loading} size="lg" className="w-full">
               {mode === "login" ? (
-                otpSent ? (
-                  <>Verify OTP &amp; Sign In <ArrowRight className="h-4 w-4" /></>
+                otpRequired ? (
+                  <>Verify Both OTPs &amp; Sign In <ArrowRight className="h-4 w-4" /></>
                 ) : (
-                  <><Smartphone className="h-4 w-4" /> Send OTP to Mobile</>
+                  <>Sign In <ArrowRight className="h-4 w-4" /></>
                 )
+              ) : regOtpStep ? (
+                <>Verify OTPs &amp; Create Account <ArrowRight className="h-4 w-4" /></>
               ) : (
-                "Create Account"
+                <><Smartphone className="h-4 w-4" /> Send Email &amp; Mobile OTP</>
               )}
             </Button>
           </form>
 
-          {mode === "login" && !otpSent && (
+          {mode === "login" && !otpRequired && (
             <div className="mt-8 border-t border-[var(--border)] pt-6">
               <div className="mb-3 flex items-center justify-between">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
@@ -728,7 +830,7 @@ export default function LoginPage() {
                         setEmail(d.email);
                         setPassword("Password@123");
                         setPhone(d.phone);
-                        requestOtp(d.email, "Password@123", d.phone);
+                        submitLogin(d.email, "Password@123", d.phone);
                       }}
                       className={`group flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-left transition-all ${d.color}`}
                     >

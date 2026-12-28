@@ -6,12 +6,17 @@ import { attachSessionCookie, createSession, hashPassword } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { getDashboardPathForRole } from "@/lib/utils";
 import { findVerifiedStudent, VerifiedStudentInfo } from "@/lib/student-lookup";
+import { normalizeIndianPhone } from "@/lib/phone";
+import { verifyDualOtpChallenge } from "@/lib/verification";
 
 const registerSchema = z.object({
   fullName: z.string().min(2).max(100),
   email: z.string().email(),
   password: z.string().min(6).max(100),
-  phone: z.string().optional(),
+  phone: z.string().min(10, "A valid 10-digit mobile number is required."),
+  verificationToken: z.string().min(10, "Please verify both Email and Mobile OTPs first."),
+  emailOtp: z.string().regex(/^\d{6}$/, "Please enter the 6-digit Email OTP."),
+  phoneOtp: z.string().regex(/^\d{6}$/, "Please enter the 6-digit Mobile OTP."),
   state: z.string().optional(),
   role: z.enum(["STUDENT", "PARENT"]).default("STUDENT"),
   targetExam: z.nativeEnum(ExamTrack).optional(),
@@ -37,6 +42,26 @@ export async function POST(req: NextRequest) {
     }
 
     const email = parsed.data.email.trim().toLowerCase();
+    const normalizedPhone = normalizeIndianPhone(parsed.data.phone);
+    if (!normalizedPhone) {
+      return NextResponse.json(
+        { error: "Please enter a valid 10-digit Indian mobile number." },
+        { status: 400 }
+      );
+    }
+
+    const otpCheck = await verifyDualOtpChallenge({
+      token: parsed.data.verificationToken,
+      purpose: "REGISTER",
+      email,
+      phone: normalizedPhone,
+      emailOtp: parsed.data.emailOtp,
+      phoneOtp: parsed.data.phoneOtp,
+    });
+    if (!otpCheck.ok) {
+      return NextResponse.json({ error: otpCheck.error }, { status: 400 });
+    }
+
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
@@ -94,7 +119,8 @@ export async function POST(req: NextRequest) {
         email,
         passwordHash,
         fullName: parsed.data.fullName.trim(),
-        phone: parsed.data.phone,
+        phone: normalizedPhone,
+        phoneVerified: true,
         state: parsed.data.state || "Rajasthan",
         role: parsed.data.role as UserRole,
       },
@@ -144,19 +170,30 @@ export async function POST(req: NextRequest) {
     }
 
     const { token, expiresAt } = await createSession(user.id, user.role);
-    await writeAuditLog({
-      instituteId: defaultInstitute.id,
-      userId: user.id,
-      action: "USER_REGISTERED",
-      entityType: "User",
-      entityId: user.id,
-      details: {
-        role: user.role,
-        ...(verifiedChildren.length > 0
-          ? { linkedChildren: verifiedChildren.map((c) => c.rollNumber) }
-          : {}),
-      },
-    });
+    await Promise.all([
+      writeAuditLog({
+        instituteId: defaultInstitute.id,
+        userId: user.id,
+        action: "USER_REGISTERED",
+        entityType: "User",
+        entityId: user.id,
+        details: {
+          role: user.role,
+          phone: normalizedPhone,
+          ...(verifiedChildren.length > 0
+            ? { linkedChildren: verifiedChildren.map((c) => c.rollNumber) }
+            : {}),
+        },
+      }),
+      writeAuditLog({
+        instituteId: defaultInstitute.id,
+        userId: user.id,
+        action: "EMAIL_PHONE_VERIFIED",
+        entityType: "User",
+        entityId: user.id,
+        details: { email, phone: normalizedPhone, method: "REGISTER_DUAL_OTP" },
+      }),
+    ]);
 
     const registeredMedium =
       parsed.data.role === "STUDENT"
@@ -171,11 +208,16 @@ export async function POST(req: NextRequest) {
         email: user.email,
         fullName: user.fullName,
         role: user.role,
+        phone: normalizedPhone,
         medium: registeredMedium,
+        emailVerified: true,
+        phoneVerified: true,
       },
       redirectTo: getDashboardPathForRole(user.role),
     });
     attachSessionCookie(res, token, expiresAt, req);
+    const { attachTrustedDeviceCookie } = await import("@/lib/verification");
+    await attachTrustedDeviceCookie(res, req, user.id, normalizedPhone);
     return res;
   } catch (err: unknown) {
     console.error("Register error:", err);

@@ -40,6 +40,7 @@ import { cn, shortDateTime } from "@/lib/utils";
 import { LanguageProvider, useLang } from "./LanguageContext";
 import { localizeRole, tx } from "@/lib/i18n";
 import { UILang } from "@/lib/medium";
+import { DualOtpVerifyPanel } from "./DualOtpVerifyPanel";
 
 interface SessionUser {
   id: string;
@@ -51,6 +52,8 @@ interface SessionUser {
   instituteName: string;
   avatarUrl?: string | null;
   medium?: string;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
 }
 
 interface NotificationItem {
@@ -691,8 +694,25 @@ function AppShellInner({
         </main>
       </div>
 
-      {/* Mandatory Profile Picture Gate for Teachers & Students */}
+      {/* Mandatory Email & Mobile Verification Gate for EVERY section & EVERY role */}
+      {verifiedFromServer && (!user.emailVerified || !user.phoneVerified) && (
+        <ContactVerificationGate
+          user={user}
+          onVerified={(nextUser) => {
+            setUser(nextUser);
+            try {
+              sessionStorage.setItem("vc_user_cache", JSON.stringify(nextUser));
+              window.dispatchEvent(new CustomEvent("vc-user-updated", { detail: nextUser }));
+            } catch {}
+          }}
+          onLogout={handleLogout}
+        />
+      )}
+
+      {/* Mandatory Profile Picture Gate for Teachers & Students (after contact verification) */}
       {verifiedFromServer &&
+        user.emailVerified &&
+        user.phoneVerified &&
         (user.role === "STUDENT" || user.role === "TEACHER") &&
         !user.avatarUrl && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm">
@@ -799,6 +819,214 @@ function AppShellInner({
             </div>
           </div>
         )}
+    </div>
+  );
+}
+
+function ContactVerificationGate({
+  user,
+  onVerified,
+  onLogout,
+}: {
+  user: SessionUser;
+  onVerified: (nextUser: SessionUser) => void;
+  onLogout: () => void;
+}) {
+  const { t } = useLang();
+  const initialDigits = user.phone
+    ? String(user.phone).replace(/^\+91/, "").replace(/\D/g, "").slice(-10)
+    : "";
+  const [phone, setPhone] = useState(initialDigits);
+  const [otpStep, setOtpStep] = useState(false);
+  const [challengeToken, setChallengeToken] = useState("");
+  const [emailOtp, setEmailOtp] = useState("");
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [maskedEmail, setMaskedEmail] = useState("");
+  const [maskedPhone, setMaskedPhone] = useState("");
+  const [devEmailOtp, setDevEmailOtp] = useState<string | null>(null);
+  const [devPhoneOtp, setDevPhoneOtp] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const sendOtps = async () => {
+    setErr(null);
+    const digits = phone.replace(/\D/g, "");
+    if (digits.length !== 10) {
+      setErr(
+        t(
+          "Please enter a valid 10-digit mobile number.",
+          "कृपया सही 10 अंकों का मोबाइल नंबर लिखें।"
+        )
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/auth/send-verification-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ purpose: "VERIFY_CONTACTS", phone: digits }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErr(String(d.error || t("Could not send OTPs.", "OTP नहीं भेजे जा सके।")));
+        return;
+      }
+      setChallengeToken(String(d.challengeToken || ""));
+      setMaskedEmail(String(d.maskedEmail || user.email));
+      setMaskedPhone(String(d.maskedPhone || digits));
+      const dEmail = d.devEmailOtp ? String(d.devEmailOtp) : null;
+      const dPhone = d.devPhoneOtp ? String(d.devPhoneOtp) : null;
+      setDevEmailOtp(dEmail);
+      setDevPhoneOtp(dPhone);
+      setEmailOtp(dEmail || "");
+      setPhoneOtp(dPhone || "");
+      setOtpStep(true);
+    } catch {
+      setErr(t("Network error while sending OTPs.", "OTP भेजते समय नेटवर्क त्रुटि।"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmOtps = async () => {
+    setErr(null);
+    const digits = phone.replace(/\D/g, "");
+    if (!/^\d{6}$/.test(emailOtp.trim()) || !/^\d{6}$/.test(phoneOtp.trim())) {
+      setErr(
+        t(
+          "Please enter both 6-digit OTPs (Email and Mobile).",
+          "कृपया ईमेल और मोबाइल दोनों 6 अंकों के OTP दर्ज करें।"
+        )
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/auth/verify-contacts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phone: digits,
+          challengeToken,
+          emailOtp: emailOtp.trim(),
+          phoneOtp: phoneOtp.trim(),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.user) {
+        setErr(String(d.error || t("Verification failed.", "सत्यापन विफल रहा।")));
+        return;
+      }
+      onVerified(d.user as SessionUser);
+    } catch {
+      setErr(t("Network error while verifying.", "सत्यापन के दौरान नेटवर्क त्रुटि।"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#1E3A8A] dark:bg-blue-950/60 dark:text-blue-300">
+            <ShieldCheck className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="font-display text-lg font-bold text-[var(--fg)]">
+              {t("Email & Mobile Verification Required", "ईमेल और मोबाइल सत्यापन अनिवार्य है")}
+            </h2>
+            <p className="text-xs text-[var(--fg-muted)]">
+              {t(
+                "One-time verification for all accounts & this device.",
+                "सभी खातों और इस डिवाइस के लिए एक बार का सत्यापन।"
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          {!otpStep ? (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                  {t("Email Address", "ईमेल पता")}
+                </label>
+                <input
+                  readOnly
+                  value={user.email}
+                  className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3 text-sm text-[var(--fg)] opacity-80"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                  {t("Mobile Number (+91)", "मोबाइल नंबर (+91)")}{" "}
+                  <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                  placeholder="9876543210"
+                  className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 font-mono text-sm font-semibold text-[var(--fg)]"
+                />
+              </div>
+            </>
+          ) : (
+            <DualOtpVerifyPanel
+              emailOtp={emailOtp}
+              onEmailOtpChange={setEmailOtp}
+              phoneOtp={phoneOtp}
+              onPhoneOtpChange={setPhoneOtp}
+              maskedEmail={maskedEmail}
+              maskedPhone={maskedPhone}
+              demoEmailOtp={devEmailOtp}
+              demoPhoneOtp={devPhoneOtp}
+              resending={busy}
+              onResend={sendOtps}
+              onBack={() => {
+                setOtpStep(false);
+                setEmailOtp("");
+                setPhoneOtp("");
+                setDevEmailOtp(null);
+                setDevPhoneOtp(null);
+                setErr(null);
+              }}
+            />
+          )}
+
+          {err && (
+            <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {err}
+            </p>
+          )}
+
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onLogout}
+              className="h-10 cursor-pointer rounded-xl border border-[var(--border)] px-4 text-xs font-semibold text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+            >
+              {t("Sign Out", "लॉग आउट")}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={otpStep ? confirmOtps : sendOtps}
+              className="h-10 flex-1 cursor-pointer rounded-xl bg-[#1E3A8A] px-4 text-sm font-semibold text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {busy
+                ? t("Please wait…", "कृपया प्रतीक्षा करें…")
+                : otpStep
+                ? t("Verify Both OTPs & Continue", "दोनों OTP सत्यापित करें")
+                : t("Send Email & Mobile OTP", "ईमेल और मोबाइल OTP भेजें")}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

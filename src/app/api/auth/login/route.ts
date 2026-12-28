@@ -1,17 +1,30 @@
-import { NextRequest, NextResponse, after } from "next/server";
-import { createHash } from "crypto";
+import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { attachSessionCookie, createSession, verifyPassword } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { getDashboardPathForRole } from "@/lib/utils";
 import { normalizeIndianPhone } from "@/lib/phone";
+import {
+  attachTrustedDeviceCookie,
+  generateDualOtp,
+  hashOtp,
+  isTrustedDeviceForUser,
+  maskEmail,
+  maskPhone,
+  packLoginOtpHashes,
+  safeEqualHex,
+  sendVerificationEmail,
+  sendVerificationSms,
+  unpackLoginOtpHashes,
+} from "@/lib/verification";
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(4),
   phone: z.string().min(10, "Mobile number is mandatory for login."),
-  otp: z.string().regex(/^\d{6}$/, "Please enter the 6-digit OTP."),
+  emailOtp: z.string().optional(),
+  phoneOtp: z.string().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -20,7 +33,11 @@ export async function POST(req: NextRequest) {
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Email, password, 10-digit mobile number, and 6-digit OTP are required." },
+        {
+          error:
+            parsed.error.issues[0]?.message ||
+            "Email, password, and 10-digit mobile number are required.",
+        },
         { status: 400 }
       );
     }
@@ -55,53 +72,141 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Mandatory OTP verification
-    const expectedHash = createHash("sha256")
-      .update(`${user.id}:${parsed.data.otp.trim()}`)
-      .digest("hex");
-
-    if (!user.otpCodeHash || !user.otpExpiry || user.otpExpiry < new Date()) {
-      return NextResponse.json(
-        { error: "OTP has expired or was not requested. Please click Send OTP again." },
-        { status: 401 }
-      );
-    }
-    if (user.otpCodeHash !== expectedHash) {
-      return NextResponse.json(
-        { error: "Invalid 6-digit OTP. Please check and try again." },
-        { status: 401 }
-      );
+    // Check if this browser/device is ALREADY verified & trusted for this user + phone
+    const deviceTrusted = await isTrustedDeviceForUser(req, user.id, normalizedPhone);
+    let alreadyVerifiedContact = false;
+    if (deviceTrusted && user.phoneVerified) {
+      const ev = await prisma.auditLog.findFirst({
+        where: { userId: user.id, action: "EMAIL_PHONE_VERIFIED" },
+        select: { id: true },
+      });
+      alreadyVerifiedContact = Boolean(ev);
     }
 
-    const { token, expiresAt } = await createSession(user.id, user.role, {
-      userAgent: req.headers.get("user-agent") ?? undefined,
-      ipAddress: req.headers.get("x-forwarded-for") ?? undefined,
-    });
+    const canSkipOtp = deviceTrusted && alreadyVerifiedContact;
+    const emailOtpInput = parsed.data.emailOtp?.trim() || "";
+    const phoneOtpInput = parsed.data.phoneOtp?.trim() || "";
 
-    after(async () => {
-      try {
+    if (!canSkipOtp) {
+      // New device (1st login on this device) or unverified contact -> BOTH Email + Mobile OTP required!
+      if (!emailOtpInput && !phoneOtpInput) {
+        const { emailOtp, phoneOtp } = generateDualOtp();
+        const emailHash = hashOtp(`login-email:${user.id}`, emailOtp);
+        const phoneHash = hashOtp(`login-phone:${user.id}`, phoneOtp);
+        const otpCodeHash = packLoginOtpHashes(emailHash, phoneHash);
+        const otpExpiry = new Date(Date.now() + 5 * 60 * 1000);
+
         await prisma.user.update({
           where: { id: user.id },
           data: {
             phone: normalizedPhone,
-            phoneVerified: true,
-            otpCodeHash: null,
-            otpExpiry: null,
-            lastLoginAt: new Date(),
+            otpCodeHash,
+            otpExpiry,
           },
         });
-        await writeAuditLog({
-          instituteId: user.instituteId,
-          userId: user.id,
-          action: "USER_LOGIN_OTP_VERIFIED",
-          entityType: "User",
-          entityId: user.id,
-          details: { phone: normalizedPhone },
+
+        const [emailDelivered, smsDelivered] = await Promise.all([
+          sendVerificationEmail({ to: user.email, otp: emailOtp, label: "new device login" }),
+          sendVerificationSms({ to: normalizedPhone, otp: phoneOtp, label: "new device login" }),
+        ]);
+
+        const maskedE = maskEmail(user.email);
+        const maskedP = maskPhone(normalizedPhone);
+
+        return NextResponse.json({
+          requiresOtp: true,
+          maskedEmail: maskedE,
+          maskedPhone: maskedP,
+          emailMode: emailDelivered ? "LIVE" : "DEMO",
+          phoneMode: smsDelivered ? "LIVE" : "DEMO",
+          expiresInSec: 300,
+          message: `New device detected — please verify the 6-digit OTPs sent to ${maskedE} and ${maskedP}. You won't be asked again on this device.`,
+          ...(!emailDelivered ? { devEmailOtp: emailOtp } : {}),
+          ...(!smsDelivered ? { devPhoneOtp: phoneOtp } : {}),
         });
-      } catch (e) {
-        console.error("Post-login background update failed:", e);
       }
-    });
+
+      if (!/^\d{6}$/.test(emailOtpInput)) {
+        return NextResponse.json(
+          { error: "Please enter the valid 6-digit Email OTP." },
+          { status: 400 }
+        );
+      }
+      if (!/^\d{6}$/.test(phoneOtpInput)) {
+        return NextResponse.json(
+          { error: "Please enter the valid 6-digit Mobile OTP." },
+          { status: 400 }
+        );
+      }
+
+      if (!user.otpCodeHash || !user.otpExpiry || user.otpExpiry < new Date()) {
+        return NextResponse.json(
+          { error: "OTPs have expired or were not requested. Please click Resend OTPs." },
+          { status: 401 }
+        );
+      }
+
+      const packed = unpackLoginOtpHashes(user.otpCodeHash);
+      if (!packed) {
+        return NextResponse.json(
+          { error: "Please request fresh Email and Mobile OTPs to continue." },
+          { status: 401 }
+        );
+      }
+
+      const expectedEmailHash = hashOtp(`login-email:${user.id}`, emailOtpInput);
+      const expectedPhoneHash = hashOtp(`login-phone:${user.id}`, phoneOtpInput);
+
+      if (!safeEqualHex(packed.emailHash, expectedEmailHash)) {
+        return NextResponse.json(
+          { error: "Invalid 6-digit Email OTP. Please check your email and try again." },
+          { status: 401 }
+        );
+      }
+      if (!safeEqualHex(packed.phoneHash, expectedPhoneHash)) {
+        return NextResponse.json(
+          { error: "Invalid 6-digit Mobile OTP. Please check your SMS and try again." },
+          { status: 401 }
+        );
+      }
+    }
+
+    const [{ token, expiresAt }] = await Promise.all([
+      createSession(user.id, user.role, {
+        userAgent: req.headers.get("user-agent") ?? undefined,
+        ipAddress: req.headers.get("x-forwarded-for") ?? undefined,
+      }),
+      prisma.user.update({
+        where: { id: user.id },
+        data: {
+          phone: normalizedPhone,
+          phoneVerified: true,
+          lastLoginAt: new Date(),
+          ...(!canSkipOtp ? { otpCodeHash: null, otpExpiry: null } : {}),
+        },
+      }),
+      ...(!canSkipOtp
+        ? [
+            writeAuditLog({
+              instituteId: user.instituteId,
+              userId: user.id,
+              action: "EMAIL_PHONE_VERIFIED",
+              entityType: "User",
+              entityId: user.id,
+              details: { email: user.email, phone: normalizedPhone, method: "NEW_DEVICE_DUAL_OTP" },
+            }),
+          ]
+        : [
+            writeAuditLog({
+              instituteId: user.instituteId,
+              userId: user.id,
+              action: "USER_LOGIN_TRUSTED_DEVICE",
+              entityType: "User",
+              entityId: user.id,
+              details: { email: user.email, phone: normalizedPhone },
+            }),
+          ]),
+    ]);
 
     const res = NextResponse.json({
       user: {
@@ -109,17 +214,23 @@ export async function POST(req: NextRequest) {
         email: user.email,
         fullName: user.fullName,
         role: user.role,
+        phone: normalizedPhone,
         instituteName: user.institute.name,
         avatarUrl: user.avatarUrl,
         medium: user.studentProfile?.medium || "ENGLISH",
+        emailVerified: true,
+        phoneVerified: true,
         studentId: user.studentProfile?.id ?? null,
         teacherId: user.teacherProfile?.id ?? null,
         parentId: user.parentProfile?.id ?? null,
       },
+      trustedDevice: true,
+      skippedOtp: canSkipOtp,
       redirectTo: getDashboardPathForRole(user.role),
     });
 
     attachSessionCookie(res, token, expiresAt, req);
+    await attachTrustedDeviceCookie(res, req, user.id, normalizedPhone);
     return res;
   } catch (err: unknown) {
     console.error("Login error:", err);

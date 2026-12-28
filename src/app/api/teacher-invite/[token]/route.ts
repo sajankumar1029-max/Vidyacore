@@ -6,6 +6,7 @@ import { attachSessionCookie, createSession, hashPassword } from "@/lib/auth";
 import { sendNotification, writeAuditLog } from "@/lib/audit";
 import { formatTeachingSpecialization } from "@/lib/exam-tracks";
 import { normalizeIndianPhone } from "@/lib/phone";
+import { verifyDualOtpChallenge } from "@/lib/verification";
 import {
   assignMatchingSubjectsToTeacher,
   extractSettingsObj,
@@ -18,6 +19,9 @@ const onboardTeacherSchema = z.object({
   fullName: z.string().trim().min(2, "Please enter your full name.").max(100),
   email: z.string().trim().email("Please enter a valid email address."),
   phone: z.string().trim().min(10, "Please enter a valid 10-digit mobile number."),
+  verificationToken: z.string().min(10, "Please verify both Email and Mobile OTPs first."),
+  emailOtp: z.string().trim().regex(/^\d{6}$/, "Please enter the 6-digit Email OTP."),
+  phoneOtp: z.string().trim().regex(/^\d{6}$/, "Please enter the 6-digit Mobile OTP."),
   password: z.string().min(6, "Password must be at least 6 characters.").max(100),
   teachingMedium: z.enum(["ENGLISH", "HINDI", "BOTH"]).default("ENGLISH"),
   teachingSections: z.record(z.string(), z.array(z.string())),
@@ -120,6 +124,18 @@ export async function POST(
       );
     }
 
+    const otpCheck = await verifyDualOtpChallenge({
+      token: parsed.data.verificationToken,
+      purpose: "TEACHER_INVITE",
+      email,
+      phone: normalizedPhone,
+      emailOtp: parsed.data.emailOtp,
+      phoneOtp: parsed.data.phoneOtp,
+    });
+    if (!otpCheck.ok) {
+      return NextResponse.json({ error: otpCheck.error }, { status: 400 });
+    }
+
     const formattedSpecialization = formatTeachingSpecialization(
       parsed.data.teachingSections,
       parsed.data.teachingMedium
@@ -170,6 +186,7 @@ export async function POST(
           passwordHash,
           fullName: parsed.data.fullName,
           phone: normalizedPhone,
+          phoneVerified: true,
           state: "Rajasthan",
           role: "TEACHER",
           isActive: true,
@@ -221,20 +238,30 @@ export async function POST(
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
 
-    await writeAuditLog({
-      instituteId: found.instituteId,
-      userId: newUser.id,
-      action: "TEACHER_JOINED_VIA_INVITE",
-      entityType: "Teacher",
-      entityId: teacher.id,
-      details: {
-        inviteId: found.invite.id,
-        inviteLabel: found.invite.label,
-        employeeCode,
-        specialization: formattedSpecialization,
-        assignedSubjectsCount: assignedCount,
-      },
-    });
+    await Promise.all([
+      writeAuditLog({
+        instituteId: found.instituteId,
+        userId: newUser.id,
+        action: "TEACHER_JOINED_VIA_INVITE",
+        entityType: "Teacher",
+        entityId: teacher.id,
+        details: {
+          inviteId: found.invite.id,
+          inviteLabel: found.invite.label,
+          employeeCode,
+          specialization: formattedSpecialization,
+          assignedSubjectsCount: assignedCount,
+        },
+      }),
+      writeAuditLog({
+        instituteId: found.instituteId,
+        userId: newUser.id,
+        action: "EMAIL_PHONE_VERIFIED",
+        entityType: "User",
+        entityId: newUser.id,
+        details: { email, phone: normalizedPhone, method: "TEACHER_INVITE_DUAL_OTP" },
+      }),
+    ]);
 
     // Notify institute admins about the newly joined teacher
     const admins = await prisma.user.findMany({
@@ -264,12 +291,17 @@ export async function POST(
         email: newUser.email,
         fullName: newUser.fullName,
         role: newUser.role,
+        phone: normalizedPhone,
         medium: parsed.data.teachingMedium,
+        emailVerified: true,
+        phoneVerified: true,
         teacherId: teacher.id,
       },
       redirectTo: "/teacher",
     });
     attachSessionCookie(res, sessionToken, expiresAt, req);
+    const { attachTrustedDeviceCookie } = await import("@/lib/verification");
+    await attachTrustedDeviceCookie(res, req, newUser.id, normalizedPhone);
     return res;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "";
