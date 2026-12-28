@@ -10,6 +10,7 @@ import {
   getInviteRequestOrigin,
   readPendingApprovals,
   readStudentInvites,
+  slugifySchoolName,
   toPublicSchoolInviteView,
 } from "@/lib/school-student-invites";
 
@@ -138,7 +139,8 @@ export async function POST(
       });
 
       const origin = getInviteRequestOrigin(req);
-      const inviteUrl = `${origin}/school-join/${rawToken}`;
+      const schoolSlug = slugifySchoolName(school.name);
+      const inviteUrl = `${origin}/school-join/${schoolSlug}/${rawToken}`;
 
       return NextResponse.json(
         {

@@ -207,3 +207,16 @@ export function getInviteRequestOrigin(req: Request): string {
   }
   return (process.env.NEXT_PUBLIC_APP_URL || "https://vidyacore-nine.vercel.app").replace(/\/+$/, "");
 }
+
+export function slugifySchoolName(name: string): string {
+  const slug = String(name || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50)
+    .replace(/-+$/g, "");
+  return slug || "school";
+}
