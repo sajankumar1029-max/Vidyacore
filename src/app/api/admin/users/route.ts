@@ -109,13 +109,61 @@ export async function POST(req: NextRequest) {
         await prisma.batchEnrollment.create({ data: { batchId: body.batchId, studentId: st.id } });
       }
     } else if (role === "TEACHER") {
-      await prisma.teacher.create({
+      const { formatTeachingSpecialization } = await import("@/lib/exam-tracks");
+      const sectionsMap: Record<string, string[]> =
+        body.teachingSections && typeof body.teachingSections === "object"
+          ? body.teachingSections
+          : {};
+      const formattedSpec = formatTeachingSpecialization(sectionsMap);
+      const teacher = await prisma.teacher.create({
         data: {
           userId: newUser.id,
-          employeeCode: `FAC-${Math.floor(100 + Math.random() * 899)}`,
-          specialization: body.specialization || "Faculty",
+          employeeCode: `FAC-${Math.floor(100 + Math.random() * 899)}-${Date.now().toString(36).slice(-3).toUpperCase()}`,
+          specialization: formattedSpec || body.specialization || "Faculty",
         },
       });
+      if (formattedSpec) {
+        const pickedSubs = new Set<string>();
+        for (const subs of Object.values(sectionsMap)) {
+          if (Array.isArray(subs)) {
+            for (const s of subs) pickedSubs.add(String(s));
+          }
+        }
+        const [subjects, defaultBatch] = await Promise.all([
+          prisma.subject.findMany({ where: { instituteId: newUser.instituteId } }),
+          prisma.batch.findFirst({ where: { instituteId: newUser.instituteId, isActive: true } }),
+        ]);
+        if (defaultBatch && subjects.length > 0) {
+          const matchedIds = new Set<string>();
+          for (const p of pickedSubs) {
+            const pl = p.toLowerCase();
+            const found = subjects.find((s) => {
+              const sl = s.name.toLowerCase();
+              return (
+                sl === pl ||
+                sl.includes(pl) ||
+                pl.includes(sl) ||
+                (pl === "maths" && sl.includes("math")) ||
+                (pl === "mathematics" && sl.includes("math"))
+              );
+            });
+            if (found) matchedIds.add(found.id);
+          }
+          for (const subjectId of matchedIds) {
+            await prisma.teacherAssignment.upsert({
+              where: {
+                teacherId_batchId_subjectId: {
+                  teacherId: teacher.id,
+                  batchId: defaultBatch.id,
+                  subjectId,
+                },
+              },
+              update: {},
+              create: { teacherId: teacher.id, batchId: defaultBatch.id, subjectId },
+            });
+          }
+        }
+      }
     } else if (role === "PARENT") {
       await prisma.parent.create({ data: { userId: newUser.id, occupation: body.occupation } });
     }

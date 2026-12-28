@@ -13,6 +13,10 @@ import {
   Smartphone,
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
+import {
+  TeacherTrackSubjectPicker,
+  TeachingSectionsMap,
+} from "@/components/TeacherTrackSubjectPicker";
 
 const DEMO_ROLES = [
   {
@@ -61,9 +65,10 @@ export default function LoginPage() {
   const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [fullName, setFullName] = useState("");
-  const [role, setRole] = useState<"STUDENT" | "PARENT">("STUDENT");
+  const [role, setRole] = useState<"STUDENT" | "TEACHER" | "PARENT">("STUDENT");
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
+  const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [info, setInfo] = useState<string | null>(null);
@@ -160,6 +165,15 @@ export default function LoginPage() {
         await verifyOtpAndLogin();
       }
     } else if (mode === "register") {
+      if (role === "TEACHER") {
+        const hasAny = Object.values(teachingSections).some(
+          (arr) => Array.isArray(arr) && arr.length > 0
+        );
+        if (!hasAny) {
+          setError("Please select at least one class/exam section and one subject.");
+          return;
+        }
+      }
       setError(null);
       setInfo(null);
       setLoading(true);
@@ -176,6 +190,7 @@ export default function LoginPage() {
             role,
             targetExam,
             medium,
+            ...(role === "TEACHER" ? { teachingSections } : {}),
           }),
         });
         const data = await readJsonSafe(res);
@@ -314,7 +329,7 @@ export default function LoginPage() {
                   ? "Enter the 6-digit verification code sent to your mobile number."
                   : "Email, password, and 10-digit mobile number (OTP verified) are required."
                 : mode === "register"
-                ? "Enroll as a student or register as a parent."
+                ? "Enroll as a student, teacher, or parent."
                 : "Generate a one-time reset code to update your password."}
             </p>
           </div>
@@ -362,14 +377,15 @@ export default function LoginPage() {
                   <Input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Priya Verma" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
+                  <div className={role === "STUDENT" ? "" : "col-span-2"}>
                     <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Role</label>
                     <select
                       value={role}
-                      onChange={(e) => setRole(e.target.value as "STUDENT" | "PARENT")}
+                      onChange={(e) => setRole(e.target.value as "STUDENT" | "TEACHER" | "PARENT")}
                       className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
                     >
                       <option value="STUDENT">Student</option>
+                      <option value="TEACHER">Teacher</option>
                       <option value="PARENT">Parent</option>
                     </select>
                   </div>
@@ -418,6 +434,14 @@ export default function LoginPage() {
                         </div>
                       </div>
                     </>
+                  )}
+                  {role === "TEACHER" && (
+                    <div className="col-span-2">
+                      <TeacherTrackSubjectPicker
+                        value={teachingSections}
+                        onChange={setTeachingSections}
+                      />
+                    </div>
                   )}
                 </div>
               </>

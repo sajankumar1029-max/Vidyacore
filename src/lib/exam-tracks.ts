@@ -114,11 +114,70 @@ function isPhysOrChemName(name?: string | null): boolean {
   return /\b(phy|physics|chem|chemistry)\b|भौतिक|रसायन/i.test(String(name || ""));
 }
 
+export type TeacherSectionKey = "CLASS_6_10" | "CLASS_11_12" | "JEE" | "NEET";
+
+export interface TeacherSectionSelection {
+  section: TeacherSectionKey;
+  subjects: string[];
+}
+
+export const TEACHER_SECTION_CONFIG: Array<{
+  key: TeacherSectionKey;
+  label: string;
+  labelHi: string;
+  subjects: string[];
+}> = [
+  {
+    key: "CLASS_6_10",
+    label: "Class 6 to 10",
+    labelHi: "कक्षा 6 से 10",
+    subjects: ["Maths", "Science", "English", "Social Science"],
+  },
+  {
+    key: "CLASS_11_12",
+    label: "Class 11th & 12th",
+    labelHi: "कक्षा 11वीं एवं 12वीं",
+    subjects: ["Physics", "Chemistry", "Mathematics", "English", "Biology"],
+  },
+  {
+    key: "JEE",
+    label: "JEE",
+    labelHi: "JEE",
+    subjects: ["Maths", "Physics", "Chemistry"],
+  },
+  {
+    key: "NEET",
+    label: "NEET",
+    labelHi: "NEET",
+    subjects: ["Biology", "Physics", "Chemistry"],
+  },
+];
+
+export function formatTeachingSpecialization(
+  selections: Record<string, string[]> | TeacherSectionSelection[]
+): string {
+  const entries: Array<{ key: string; subjects: string[] }> = Array.isArray(selections)
+    ? selections.map((s) => ({ key: s.section, subjects: s.subjects }))
+    : Object.entries(selections).map(([key, subjects]) => ({ key, subjects }));
+
+  const parts: string[] = [];
+  for (const cfg of TEACHER_SECTION_CONFIG) {
+    const found = entries.find((e) => e.key === cfg.key);
+    if (!found || found.subjects.length === 0) continue;
+    const valid = found.subjects.filter((s) => cfg.subjects.includes(s));
+    if (valid.length > 0) {
+      parts.push(`${cfg.label}: ${valid.join(", ")}`);
+    }
+  }
+  return parts.join(" | ");
+}
+
 /**
  * Returns allowed exam tracks for a teacher based on assigned subjects & specialization:
  *  - Physics / Chemistry teachers: BOTH JEE & NEET (+ CBSE)
- *  - Mathematics teachers (without Physics/Chem/Bio): ONLY JEE (JEE_MAIN, JEE_ADVANCED)
- *  - Biology teachers (without Physics/Chem/Maths): ONLY NEET
+ *  - Mathematics teachers (without Physics/Chem/Bio): ONLY JEE (plus CBSE if Class 6–10 / 11–12 selected)
+ *  - Biology teachers (without Physics/Chem/Maths): ONLY NEET (plus CBSE if Class 11–12 selected)
+ *  - Class 6–10 / 11–12 non-PCM/B (English, Social Science, Science) only: CBSE
  */
 export function allowedTracksForTeacher(
   subjectNames: string[],
@@ -133,6 +192,11 @@ export function allowedTracksForTeacher(
     return ["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"];
   }
 
+  const specStr = String(specialization || "");
+  const hasTaggedSections =
+    /Class 6 to 10:|Class 11th & 12th:|JEE:|NEET:/i.test(specStr);
+  const hasCbseTag = /Class 6 to 10:|Class 11th & 12th:/i.test(specStr);
+
   const hasPhysChem = tokens.some((t) => isPhysOrChemName(t));
   const hasMaths = tokens.some((t) => isMathsName(t));
   const hasBio = tokens.some((t) => isBiologyName(t));
@@ -142,10 +206,15 @@ export function allowedTracksForTeacher(
     return ["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"];
   }
   if (hasMaths && !hasBio) {
-    return ["JEE_MAIN", "JEE_ADVANCED"];
+    return hasCbseTag
+      ? ["JEE_MAIN", "JEE_ADVANCED", "CBSE"]
+      : ["JEE_MAIN", "JEE_ADVANCED"];
   }
   if (hasBio && !hasMaths) {
-    return ["NEET"];
+    return hasCbseTag ? ["NEET", "CBSE"] : ["NEET"];
+  }
+  if (hasTaggedSections && hasCbseTag) {
+    return ["CBSE"];
   }
   return ["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"];
 }
@@ -170,4 +239,5 @@ export function isTrackAllowedForTeacher(
   if (track.startsWith("CBSE") && allowed.includes("CBSE")) return true;
   return allowed.includes(track);
 }
+
 

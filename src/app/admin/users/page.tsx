@@ -4,6 +4,10 @@ import React, { useEffect, useState } from "react";
 import { UserPlus, Link2, Power, CheckCircle2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select } from "@/components/ui";
+import {
+  TeacherTrackSubjectPicker,
+  TeachingSectionsMap,
+} from "@/components/TeacherTrackSubjectPicker";
 import { roleLabel } from "@/lib/utils";
 
 interface UserRow {
@@ -31,6 +35,7 @@ export default function AdminUsersPage() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("STUDENT");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
+  const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
   const [batchId, setBatchId] = useState("");
 
   // Link parent-child
@@ -62,10 +67,24 @@ export default function AdminUsersPage() {
 
   const createUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (role === "TEACHER") {
+      const hasAny = Object.values(teachingSections).some((arr) => Array.isArray(arr) && arr.length > 0);
+      if (!hasAny) {
+        alert("Please select at least one teaching class/exam section and subject.");
+        return;
+      }
+    }
     const res = await fetch("/api/admin/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fullName, email, role, batchId, ...(role === "STUDENT" ? { medium } : {}) }),
+      body: JSON.stringify({
+        fullName,
+        email,
+        role,
+        batchId,
+        ...(role === "STUDENT" ? { medium } : {}),
+        ...(role === "TEACHER" ? { teachingSections } : {}),
+      }),
     });
     const d = await res.json();
     if (res.ok) {
@@ -73,6 +92,7 @@ export default function AdminUsersPage() {
       setFullName("");
       setEmail("");
       setMedium("ENGLISH");
+      setTeachingSections({});
       load();
     } else alert(d.error);
   };
@@ -151,6 +171,13 @@ export default function AdminUsersPage() {
               <Select value={batchId} onChange={(e) => setBatchId(e.target.value)}>
                 {batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </Select>
+            )}
+            {role === "TEACHER" && (
+              <TeacherTrackSubjectPicker
+                compact
+                value={teachingSections}
+                onChange={setTeachingSections}
+              />
             )}
             <Button type="submit" size="sm" className="w-full">Create Account</Button>
           </form>

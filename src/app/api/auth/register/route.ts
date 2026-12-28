@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { attachSessionCookie, createSession, hashPassword } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { getDashboardPathForRole } from "@/lib/utils";
+import { formatTeachingSpecialization } from "@/lib/exam-tracks";
 
 const registerSchema = z.object({
   fullName: z.string().min(2).max(100),
@@ -12,11 +13,21 @@ const registerSchema = z.object({
   password: z.string().min(6).max(100),
   phone: z.string().optional(),
   state: z.string().optional(),
-  role: z.enum(["STUDENT", "PARENT"]).default("STUDENT"),
+  role: z.enum(["STUDENT", "TEACHER", "PARENT"]).default("STUDENT"),
   targetExam: z.nativeEnum(ExamTrack).optional(),
   medium: z.enum(["ENGLISH", "HINDI"]).default("ENGLISH"),
   batchId: z.string().optional(),
+  teachingSections: z.record(z.string(), z.array(z.string())).optional(),
 });
+
+function matchesSubjectName(dbName: string, pickedName: string): boolean {
+  const a = dbName.toLowerCase();
+  const b = pickedName.toLowerCase();
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+  if (b === "maths" && a.includes("math")) return true;
+  if (b === "mathematics" && a.includes("math")) return true;
+  return false;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,6 +41,22 @@ export async function POST(req: NextRequest) {
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
+    }
+
+    let formattedSpecialization = "";
+    const selectedSubjectNames = new Set<string>();
+    if (parsed.data.role === "TEACHER") {
+      const sectionsMap = parsed.data.teachingSections || {};
+      formattedSpecialization = formatTeachingSpecialization(sectionsMap);
+      if (!formattedSpecialization) {
+        return NextResponse.json(
+          { error: "Please select at least one class/exam section and one subject." },
+          { status: 400 }
+        );
+      }
+      for (const subs of Object.values(sectionsMap)) {
+        for (const s of subs || []) selectedSubjectNames.add(s);
+      }
     }
 
     const defaultInstitute = await prisma.institute.findFirst({ where: { isActive: true } });
@@ -71,6 +98,38 @@ export async function POST(req: NextRequest) {
           data: { batchId: batch.id, studentId: student.id },
         });
       }
+    } else if (parsed.data.role === "TEACHER") {
+      const teacher = await prisma.teacher.create({
+        data: {
+          userId: user.id,
+          employeeCode: `FAC-${Math.floor(100 + Math.random() * 899)}-${Date.now().toString(36).slice(-3).toUpperCase()}`,
+          specialization: formattedSpecialization,
+        },
+      });
+      const [subjects, defaultBatch] = await Promise.all([
+        prisma.subject.findMany({ where: { instituteId: defaultInstitute.id } }),
+        prisma.batch.findFirst({ where: { instituteId: defaultInstitute.id, isActive: true } }),
+      ]);
+      if (defaultBatch && subjects.length > 0) {
+        const matchedSubjectIds = new Set<string>();
+        for (const picked of selectedSubjectNames) {
+          const match = subjects.find((s) => matchesSubjectName(s.name, picked));
+          if (match) matchedSubjectIds.add(match.id);
+        }
+        for (const subjectId of matchedSubjectIds) {
+          await prisma.teacherAssignment.upsert({
+            where: {
+              teacherId_batchId_subjectId: {
+                teacherId: teacher.id,
+                batchId: defaultBatch.id,
+                subjectId,
+              },
+            },
+            update: {},
+            create: { teacherId: teacher.id, batchId: defaultBatch.id, subjectId },
+          });
+        }
+      }
     } else {
       await prisma.parent.create({ data: { userId: user.id } });
     }
@@ -82,7 +141,10 @@ export async function POST(req: NextRequest) {
       action: "USER_REGISTERED",
       entityType: "User",
       entityId: user.id,
-      details: { role: user.role },
+      details: {
+        role: user.role,
+        ...(formattedSpecialization ? { specialization: formattedSpecialization } : {}),
+      },
     });
 
     const registeredMedium =
