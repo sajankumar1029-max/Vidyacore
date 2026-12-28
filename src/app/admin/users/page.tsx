@@ -1,7 +1,22 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { UserPlus, Link2, Power, CheckCircle2 } from "lucide-react";
+import {
+  UserPlus,
+  Link2,
+  Power,
+  CheckCircle2,
+  Copy,
+  Check,
+  Mail,
+  MessageCircle,
+  Ban,
+  ArrowLeftRight,
+  ShieldCheck,
+  X,
+  AlertCircle,
+  Send,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select } from "@/components/ui";
 import {
@@ -22,13 +37,30 @@ interface UserRow {
   parentProfile?: { id: string; relations: Array<{ student: { user: { fullName: string } } }> } | null;
 }
 
+interface InviteView {
+  id: string;
+  tokenPreview: string;
+  label: string;
+  prefillEmail: string | null;
+  maxUses: number;
+  usedCount: number;
+  usedByEmails: string[];
+  expiresAt: string;
+  createdAt: string;
+  createdByName: string;
+  revoked: boolean;
+  status: "ACTIVE" | "USED" | "EXPIRED" | "REVOKED";
+}
+
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [allTeachers, setAllTeachers] = useState<UserRow[]>([]);
   const [roleFilter, setRoleFilter] = useState("ALL");
   const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
   const [courses, setCourses] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
 
   // Create user state
   const [fullName, setFullName] = useState("");
@@ -47,15 +79,43 @@ export default function AdminUsersPage() {
   const [newBatchName, setNewBatchName] = useState("");
   const [newBatchCourse, setNewBatchCourse] = useState("");
 
+  // Direct teacher invite link state
+  const [invites, setInvites] = useState<InviteView[]>([]);
+  const [inviteLabel, setInviteLabel] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteExpiryDays, setInviteExpiryDays] = useState("7");
+  const [inviteSingleUse, setInviteSingleUse] = useState(true);
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  // Replace teacher modal state
+  const [replaceTarget, setReplaceTarget] = useState<UserRow | null>(null);
+  const [replaceMode, setReplaceMode] = useState<"EXISTING" | "NEW">("EXISTING");
+  const [existingReplacementTeacherId, setExistingReplacementTeacherId] = useState("");
+  const [deactivateOld, setDeactivateOld] = useState(true);
+  const [newRepName, setNewRepName] = useState("");
+  const [newRepEmail, setNewRepEmail] = useState("");
+  const [newRepPhone, setNewRepPhone] = useState("");
+  const [newRepPassword, setNewRepPassword] = useState("");
+  const [newRepMedium, setNewRepMedium] = useState<"ENGLISH" | "HINDI" | "BOTH">("ENGLISH");
+  const [newRepSections, setNewRepSections] = useState<TeachingSectionsMap>({});
+  const [replacing, setReplacing] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
+
   const load = async () => {
     setLoading(true);
-    const [uRes, catRes] = await Promise.all([
+    const [uRes, tRes, catRes, invRes] = await Promise.all([
       fetch(`/api/admin/users?role=${roleFilter}`).then((r) => r.json()),
+      fetch(`/api/admin/users?role=TEACHER`).then((r) => r.json()),
       fetch("/api/catalog").then((r) => r.json()),
+      fetch("/api/admin/teacher-invites").then((r) => (r.ok ? r.json() : { invites: [] })),
     ]);
     setUsers(uRes.users || []);
+    setAllTeachers(tRes.users || []);
     setBatches(catRes.batches || []);
     setCourses(catRes.courses || []);
+    setInvites(invRes.invites || []);
     if (!batchId && catRes.batches?.[0]) setBatchId(catRes.batches[0].id);
     if (!newBatchCourse && catRes.courses?.[0]) setNewBatchCourse(catRes.courses[0].id);
     setLoading(false);
@@ -68,10 +128,11 @@ export default function AdminUsersPage() {
 
   const createUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrMsg(null);
     if (role === "TEACHER") {
       const hasAny = Object.values(teachingSections).some((arr) => Array.isArray(arr) && arr.length > 0);
       if (!hasAny) {
-        alert("Please select at least one teaching class/exam section and subject.");
+        setErrMsg("Please select at least one teaching class/exam section and subject.");
         return;
       }
     }
@@ -96,7 +157,7 @@ export default function AdminUsersPage() {
       setTeachingMedium("ENGLISH");
       setTeachingSections({});
       load();
-    } else alert(d.error);
+    } else setErrMsg(d.error || "Could not create user.");
   };
 
   const toggleActive = async (u: UserRow) => {
@@ -133,19 +194,212 @@ export default function AdminUsersPage() {
     }
   };
 
+  const generateInviteLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrMsg(null);
+    setCreatingInvite(true);
+    try {
+      const res = await fetch("/api/admin/teacher-invites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: inviteLabel.trim() || undefined,
+          email: inviteEmail.trim() || undefined,
+          expiresInDays: Number(inviteExpiryDays) || 7,
+          singleUse: inviteSingleUse,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrMsg(data.error || "Could not generate invite link.");
+        return;
+      }
+      setGeneratedUrl(data.inviteUrl);
+      setCopiedUrl(false);
+      setInviteLabel("");
+      setInviteEmail("");
+      setMsg("Direct teacher invite link created! Share it via Copy, WhatsApp, or Email.");
+      load();
+    } catch {
+      setErrMsg("Network error while creating invite link.");
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const revokeInvite = async (id: string) => {
+    const res = await fetch(`/api/admin/teacher-invites?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      setMsg("Invite link cancelled.");
+      load();
+    }
+  };
+
+  const copyInviteUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      // Fallback for older browsers / iPad permissions
+      const input = document.createElement("input");
+      input.value = url;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      document.body.removeChild(input);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2500);
+    }
+  };
+
+  const openReplaceModal = (u: UserRow) => {
+    setReplaceTarget(u);
+    setReplaceError(null);
+    setDeactivateOld(true);
+    setNewRepName("");
+    setNewRepEmail("");
+    setNewRepPhone("");
+    setNewRepPassword("");
+    setNewRepMedium("ENGLISH");
+    setNewRepSections({});
+    const candidates = allTeachers.filter(
+      (t) => t.isActive && t.teacherProfile && t.teacherProfile.id !== u.teacherProfile?.id
+    );
+    if (candidates.length > 0) {
+      setReplaceMode("EXISTING");
+      setExistingReplacementTeacherId(candidates[0].teacherProfile!.id);
+    } else {
+      setReplaceMode("NEW");
+      setExistingReplacementTeacherId("");
+    }
+  };
+
+  const submitReplaceTeacher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replaceTarget?.teacherProfile) return;
+    setReplaceError(null);
+    setReplacing(true);
+    try {
+      const payload =
+        replaceMode === "EXISTING"
+          ? {
+              departingTeacherId: replaceTarget.teacherProfile.id,
+              mode: "EXISTING",
+              targetTeacherId: existingReplacementTeacherId,
+              deactivateOld,
+            }
+          : {
+              departingTeacherId: replaceTarget.teacherProfile.id,
+              mode: "NEW",
+              deactivateOld,
+              newTeacher: {
+                fullName: newRepName.trim(),
+                email: newRepEmail.trim(),
+                phone: newRepPhone.trim() || undefined,
+                password: newRepPassword.trim() || undefined,
+                teachingMedium: newRepMedium,
+                teachingSections: newRepSections,
+              },
+            };
+
+      const res = await fetch("/api/admin/teachers/replace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setReplaceError(data.error || "Failed to replace teacher.");
+        return;
+      }
+
+      const c = data.transferredCounts || {};
+      const parts = [
+        c.assignments ? `${c.assignments} assignments` : "",
+        c.questions ? `${c.questions} questions` : "",
+        c.tests ? `${c.tests} tests` : "",
+        c.testSections ? `${c.testSections} sections` : "",
+        c.homeworks ? `${c.homeworks} homeworks` : "",
+        c.corrections ? `${c.corrections} corrections` : "",
+        c.liveClasses ? `${c.liveClasses} live classes` : "",
+        c.recordedClasses ? `${c.recordedClasses} recordings` : "",
+        c.studyMaterials ? `${c.studyMaterials} materials` : "",
+        c.timetables ? `${c.timetables} timetable slots` : "",
+        c.attendance ? `${c.attendance} attendance logs` : "",
+        c.ptms ? `${c.ptms} PTMs` : "",
+      ].filter(Boolean);
+
+      setMsg(
+        `Replaced ${data.departing.fullName} with ${data.replacement.fullName}. All data kept safe (${data.totalTransferred} records transferred${
+          parts.length ? `: ${parts.join(", ")}` : ""
+        }).${data.departing.deactivated ? " Previous teacher login deactivated." : ""}`
+      );
+      setReplaceTarget(null);
+      load();
+    } catch {
+      setReplaceError("Network error while replacing teacher. No data was changed.");
+    } finally {
+      setReplacing(false);
+    }
+  };
+
   const parents = users.filter((u) => u.parentProfile);
   const students = users.filter((u) => u.studentProfile);
+  const replacementCandidates = allTeachers.filter(
+    (t) => t.isActive && t.teacherProfile && t.teacherProfile.id !== replaceTarget?.teacherProfile?.id
+  );
+
+  const whatsappShareUrl = generatedUrl
+    ? `https://wa.me/?text=${encodeURIComponent(
+        `Hello! You are invited to join VidyaCore as Faculty. Please open this direct link to enter your details and start teaching:\n\n${generatedUrl}`
+      )}`
+    : "#";
+  const mailtoShareUrl = generatedUrl
+    ? `mailto:${encodeURIComponent(inviteEmail || "")}?subject=${encodeURIComponent(
+        "VidyaCore Faculty Joining Link"
+      )}&body=${encodeURIComponent(
+        `Hello,\n\nPlease use this direct joining link to enter your details and activate your teacher account on VidyaCore:\n\n${generatedUrl}\n\nThank you.`
+      )}`
+    : "#";
+
+  const inviteBadgeVariant = (status: InviteView["status"]) => {
+    if (status === "ACTIVE") return "emerald";
+    if (status === "USED") return "cobalt";
+    if (status === "REVOKED") return "crimson";
+    return "amber";
+  };
 
   return (
     <AppShell>
       <PageHeader
         title="Users, Parent-Child Linking & Batches"
-        description="Onboard students, teachers, and parents; enforce account activation; organize institute batches."
+        description="Onboard students, teachers (via direct invite link or manually), and parents; replace departing teachers with full data safety."
       />
 
       {msg && (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
-          <CheckCircle2 className="h-4 w-4" /> {msg}
+        <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+          <div className="flex items-start gap-2">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{msg}</span>
+          </div>
+          <button type="button" onClick={() => setMsg(null)} className="cursor-pointer opacity-70 hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {errMsg && (
+        <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{errMsg}</span>
+          </div>
+          <button type="button" onClick={() => setErrMsg(null)} className="cursor-pointer opacity-70 hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -214,6 +468,149 @@ export default function AdminUsersPage() {
         </Card>
       </div>
 
+      {/* Direct Teacher Invite Link Card */}
+      <Card className="mb-6 p-5">
+        <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--fg)]">
+              <Send className="h-4 w-4 text-[#1E3A8A] dark:text-blue-400" />
+              Direct Teacher Invite Link
+            </h3>
+            <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+              Generate a secure link to send on WhatsApp or Email. Teachers fill their own details, medium, classes &amp; subjects and are automatically added.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={generateInviteLink} className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          <Input
+            placeholder="Label (e.g. Physics Faculty)"
+            value={inviteLabel}
+            onChange={(e) => setInviteLabel(e.target.value)}
+          />
+          <Input
+            type="email"
+            placeholder="Lock to email (optional)"
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+          />
+          <Select value={inviteExpiryDays} onChange={(e) => setInviteExpiryDays(e.target.value)}>
+            <option value="3">Expires in 3 days</option>
+            <option value="7">Expires in 7 days</option>
+            <option value="14">Expires in 14 days</option>
+            <option value="30">Expires in 30 days</option>
+          </Select>
+          <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 px-3 text-xs font-medium text-[var(--fg)]">
+            <input
+              type="checkbox"
+              checked={inviteSingleUse}
+              onChange={(e) => setInviteSingleUse(e.target.checked)}
+              className="h-4 w-4 accent-[#1E3A8A]"
+            />
+            Single-use link
+          </label>
+          <Button type="submit" size="sm" className="h-10 w-full" loading={creatingInvite}>
+            Generate Invite Link
+          </Button>
+        </form>
+
+        {generatedUrl && (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+            <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Ready to share! Copy or send this link directly to the teacher (shown once for security):
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                readOnly
+                value={generatedUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                className="h-9 flex-1 rounded-lg border border-emerald-300 bg-white px-3 font-mono text-xs text-slate-800 dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-100"
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => copyInviteUrl(generatedUrl)}
+                  className="bg-emerald-700 hover:bg-emerald-800"
+                >
+                  {copiedUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedUrl ? "Copied!" : "Copy Link"}
+                </Button>
+                <a
+                  href={whatsappShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-semibold text-white hover:bg-[#1ebe5d]"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                </a>
+                <a
+                  href={mailtoShareUrl}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-100"
+                >
+                  <Mail className="h-3.5 w-3.5" /> Email
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {invites.length > 0 && (
+          <div className="mt-4 overflow-x-auto border-t border-[var(--border)] pt-3">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
+              Recent Invite Links ({invites.length})
+            </p>
+            <table className="w-full text-left text-xs">
+              <thead className="text-[11px] uppercase text-[var(--fg-muted)]">
+                <tr>
+                  <th className="py-1.5 pr-3">Label</th>
+                  <th className="py-1.5 pr-3">Token</th>
+                  <th className="py-1.5 pr-3">Status</th>
+                  <th className="py-1.5 pr-3">Usage</th>
+                  <th className="py-1.5 pr-3">Expires</th>
+                  <th className="py-1.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {invites.slice(0, 8).map((inv) => (
+                  <tr key={inv.id}>
+                    <td className="py-2 pr-3">
+                      <p className="font-semibold text-[var(--fg)]">{inv.label}</p>
+                      {inv.prefillEmail && (
+                        <p className="text-[11px] text-[var(--fg-muted)]">Locked to {inv.prefillEmail}</p>
+                      )}
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-[11px] text-[var(--fg-muted)]">{inv.tokenPreview}</td>
+                    <td className="py-2 pr-3">
+                      <Badge variant={inviteBadgeVariant(inv.status)}>{inv.status}</Badge>
+                    </td>
+                    <td className="py-2 pr-3 text-[var(--fg-muted)]">
+                      {inv.usedCount}/{inv.maxUses}
+                      {inv.usedByEmails.length > 0 && (
+                        <span className="ml-1 text-[11px]">({inv.usedByEmails[inv.usedByEmails.length - 1]})</span>
+                      )}
+                    </td>
+                    <td className="py-2 pr-3 text-[var(--fg-muted)]">
+                      {new Date(inv.expiresAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                    </td>
+                    <td className="py-2 text-right">
+                      {inv.status === "ACTIVE" ? (
+                        <Button size="sm" variant="ghost" onClick={() => revokeInvite(inv.id)}>
+                          <Ban className="h-3.5 w-3.5 text-red-600" /> Revoke
+                        </Button>
+                      ) : (
+                        <span className="text-[11px] text-[var(--fg-muted)]">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] p-4">
           <h2 className="text-sm font-bold">User Directory ({users.length})</h2>
@@ -258,9 +655,16 @@ export default function AdminUsersPage() {
                       <Badge variant={u.isActive ? "emerald" : "crimson"}>{u.isActive ? "Active" : "Disabled"}</Badge>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Button size="sm" variant="ghost" onClick={() => toggleActive(u)}>
-                        <Power className="h-3.5 w-3.5" /> {u.isActive ? "Deactivate" : "Activate"}
-                      </Button>
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {u.role === "TEACHER" && u.teacherProfile && (
+                          <Button size="sm" variant="outline" onClick={() => openReplaceModal(u)}>
+                            <ArrowLeftRight className="h-3.5 w-3.5" /> Replace
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => toggleActive(u)}>
+                          <Power className="h-3.5 w-3.5" /> {u.isActive ? "Deactivate" : "Activate"}
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -269,6 +673,170 @@ export default function AdminUsersPage() {
           </div>
         )}
       </Card>
+
+      {/* Replace Teacher Modal */}
+      {replaceTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-bold text-[var(--fg)]">
+                  <ArrowLeftRight className="h-4 w-4 text-[#1E3A8A] dark:text-blue-400" />
+                  Replace Teacher — Keep All Data Safe
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+                  Outgoing: <strong className="text-[var(--fg)]">{replaceTarget.fullName}</strong> (
+                  {replaceTarget.teacherProfile?.employeeCode})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplaceTarget(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
+              <strong className="flex items-center gap-1.5 font-semibold">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                Zero Data Loss Handover
+              </strong>
+              <p className="mt-1 opacity-90">
+                All assigned batches &amp; subjects, questions, tests, sections, homework, corrections, timetables, live classes, recordings, study materials, attendance logs &amp; PTMs will automatically move to the replacement teacher profile.
+              </p>
+            </div>
+
+            <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-[var(--surface-muted)] p-1">
+              <button
+                type="button"
+                onClick={() => setReplaceMode("EXISTING")}
+                className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                  replaceMode === "EXISTING"
+                    ? "bg-[var(--surface)] text-[var(--fg)] shadow-xs"
+                    : "text-[var(--fg-muted)]"
+                }`}
+              >
+                Transfer to Existing Teacher
+              </button>
+              <button
+                type="button"
+                onClick={() => setReplaceMode("NEW")}
+                className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                  replaceMode === "NEW"
+                    ? "bg-[var(--surface)] text-[var(--fg)] shadow-xs"
+                    : "text-[var(--fg-muted)]"
+                }`}
+              >
+                Create New Replacement
+              </button>
+            </div>
+
+            {replaceError && (
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{replaceError}</span>
+              </div>
+            )}
+
+            <form onSubmit={submitReplaceTeacher} className="space-y-3">
+              {replaceMode === "EXISTING" ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[var(--fg)]">
+                    Select Active Replacement Teacher
+                  </label>
+                  {replacementCandidates.length === 0 ? (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                      No other active teachers found. Switch to <strong>Create New Replacement</strong> above to add the new teacher inline.
+                    </p>
+                  ) : (
+                    <Select
+                      required
+                      value={existingReplacementTeacherId}
+                      onChange={(e) => setExistingReplacementTeacherId(e.target.value)}
+                    >
+                      {replacementCandidates.map((t) => (
+                        <option key={t.teacherProfile!.id} value={t.teacherProfile!.id}>
+                          {t.fullName} ({t.teacherProfile!.employeeCode})
+                          {t.teacherProfile!.specialization ? ` — ${t.teacherProfile!.specialization}` : ""}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <Input
+                      required
+                      placeholder="New Teacher Full Name *"
+                      value={newRepName}
+                      onChange={(e) => setNewRepName(e.target.value)}
+                    />
+                    <Input
+                      required
+                      type="email"
+                      placeholder="New Teacher Email *"
+                      value={newRepEmail}
+                      onChange={(e) => setNewRepEmail(e.target.value)}
+                    />
+                    <Input
+                      type="tel"
+                      inputMode="numeric"
+                      placeholder="Mobile (+91, optional)"
+                      value={newRepPhone}
+                      onChange={(e) => setNewRepPhone(e.target.value)}
+                    />
+                    <Input
+                      type="password"
+                      minLength={6}
+                      placeholder="Password (default: Password@123)"
+                      value={newRepPassword}
+                      onChange={(e) => setNewRepPassword(e.target.value)}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[var(--fg-muted)]">
+                    Optional: customize medium/subjects below, or leave blank to inherit{" "}
+                    <strong>{replaceTarget.teacherProfile?.specialization || "outgoing teacher's profile"}</strong>.
+                  </p>
+                  <TeacherTrackSubjectPicker
+                    compact
+                    value={newRepSections}
+                    onChange={setNewRepSections}
+                    medium={newRepMedium}
+                    onMediumChange={setNewRepMedium}
+                  />
+                </div>
+              )}
+
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/30 px-3 py-2.5 text-xs font-medium text-[var(--fg)]">
+                <input
+                  type="checkbox"
+                  checked={deactivateOld}
+                  onChange={(e) => setDeactivateOld(e.target.checked)}
+                  className="h-4 w-4 accent-[#1E3A8A]"
+                />
+                Deactivate {replaceTarget.fullName}&apos;s login &amp; sign them out immediately
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setReplaceTarget(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  loading={replacing}
+                  disabled={replaceMode === "EXISTING" && replacementCandidates.length === 0}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  Replace &amp; Transfer All Data
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
