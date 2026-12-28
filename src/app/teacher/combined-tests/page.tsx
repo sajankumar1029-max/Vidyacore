@@ -142,6 +142,16 @@ function CombinedTestsInner() {
   const [newCat, setNewCat] = useState("MOCK");
   const [newMedium, setNewMedium] = useState<"ENGLISH" | "HINDI" | "BILINGUAL">("ENGLISH");
   const [newDur, setNewDur] = useState(180);
+  const [newStartAt, setNewStartAt] = useState(() => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
+  const [newEndAt, setNewEndAt] = useState(() => {
+    const d = new Date(Date.now() + 180 * 60_000);
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
   const [newBatchId, setNewBatchId] = useState("");
   const [newAllIndia, setNewAllIndia] = useState(false);
   const [draftSections, setDraftSections] = useState<
@@ -267,6 +277,8 @@ function CombinedTestsInner() {
           isAllIndia: newAllIndia,
           isCombined: true,
           batchIds: newBatchId ? [newBatchId] : [],
+          scheduledStartAt: newStartAt ? new Date(newStartAt).toISOString() : undefined,
+          scheduledEndAt: newEndAt ? new Date(newEndAt).toISOString() : undefined,
           sections: draftSections.filter((s) => s.name.trim().length >= 2),
         }),
       });
@@ -588,6 +600,25 @@ function CombinedTestsInner() {
                 </Select>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">{t("Exam Start Time", "परीक्षा प्रारंभ समय")}</label>
+                <Input type="datetime-local" value={newStartAt} onChange={(e) => setNewStartAt(e.target.value)} required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">
+                  {t("Exam End Time (Result publishes after this)", "परीक्षा समाप्ति समय (इसके बाद परिणाम जारी होगा)")}
+                </label>
+                <Input type="datetime-local" value={newEndAt} onChange={(e) => setNewEndAt(e.target.value)} required />
+              </div>
+            </div>
+            <p className="-mt-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              {t(
+                "Results remain hidden during the exam, auto-publish after the Exam End Time, and each linked parent receives 1 email or SMS.",
+                "परीक्षा के दौरान परिणाम छिपे रहेंगे, परीक्षा समाप्ति समय के बाद स्वतः जारी होंगे, और प्रत्येक अभिभावक को 1 ईमेल या SMS भेजा जाएगा।"
+              )}
+            </p>
 
             <label className="flex items-center gap-2 text-xs font-medium">
               <input type="checkbox" checked={newAllIndia} onChange={(e) => setNewAllIndia(e.target.checked)} />

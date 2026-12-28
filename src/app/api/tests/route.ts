@@ -164,6 +164,17 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const startAt = d.scheduledStartAt ? new Date(d.scheduledStartAt) : new Date();
+      const endAt = d.scheduledEndAt
+        ? new Date(d.scheduledEndAt)
+        : new Date(startAt.getTime() + d.durationMinutes * 60_000);
+      if (endAt.getTime() <= startAt.getTime()) {
+        return NextResponse.json(
+          { error: "Exam end time must be after the exam start time." },
+          { status: 400 }
+        );
+      }
+
       const test = await prisma.test.create({
         data: {
           instituteId: user.instituteId,
@@ -174,8 +185,8 @@ export async function POST(req: NextRequest) {
           instructions:
             d.instructions ||
             (medium === "HINDI"
-              ? `सही उत्तर के लिए +${d.positiveMarks}, गलत उत्तर के लिए -${d.negativeMarks}।`
-              : `+${d.positiveMarks} for correct answer, -${d.negativeMarks} for incorrect MCQ.`),
+              ? `सही उत्तर के लिए +${d.positiveMarks}, गलत उत्तर के लिए -${d.negativeMarks}। परिणाम परीक्षा समाप्त होने के बाद घोषित होगा।`
+              : `+${d.positiveMarks} for correct answer, -${d.negativeMarks} for incorrect MCQ. Result publishes after exam ends.`),
           examTrack: d.examTrack,
           category: d.category,
           medium,
@@ -183,12 +194,13 @@ export async function POST(req: NextRequest) {
           totalMarks: 0,
           isAllIndia: d.isAllIndia ?? false,
           isCombined: true,
-          resultsPublished: true,
+          resultsPublished: false,
+          publishResultsAt: endAt,
           showSolutions: true,
           rankingsVisible: true,
           approvalStatus: "DRAFT",
-          scheduledStartAt: d.scheduledStartAt ? new Date(d.scheduledStartAt) : new Date(),
-          scheduledEndAt: d.scheduledEndAt ? new Date(d.scheduledEndAt) : new Date(Date.now() + 14 * 86400000),
+          scheduledStartAt: startAt,
+          scheduledEndAt: endAt,
           batchLinks: { create: d.batchIds.map((batchId) => ({ batchId })) },
           sections: {
             create: d.sections.map((s, idx) => ({
@@ -295,6 +307,17 @@ export async function POST(req: NextRequest) {
       bySubject.set(q.subjectId, entry);
     }
 
+    const startAt = d.scheduledStartAt ? new Date(d.scheduledStartAt) : new Date();
+    const endAt = d.scheduledEndAt
+      ? new Date(d.scheduledEndAt)
+      : new Date(startAt.getTime() + d.durationMinutes * 60_000);
+    if (endAt.getTime() <= startAt.getTime()) {
+      return NextResponse.json(
+        { error: "Exam end time must be after the exam start time." },
+        { status: 400 }
+      );
+    }
+
     const totalMarks = questions.length * d.positiveMarks;
     const canPublishDirectly = isAdminRole(user.role) && d.publishNow;
     const status: ApprovalStatus = canPublishDirectly ? "PUBLISHED" : d.publishNow ? "PENDING_APPROVAL" : "DRAFT";
@@ -309,20 +332,21 @@ export async function POST(req: NextRequest) {
         instructions:
           d.instructions ||
           (medium === "HINDI"
-            ? `सही उत्तर के लिए +${d.positiveMarks}, गलत MCQ के लिए -${d.negativeMarks}।`
-            : `+${d.positiveMarks} for correct answer, -${d.negativeMarks} for incorrect MCQ.`),
+            ? `सही उत्तर के लिए +${d.positiveMarks}, गलत MCQ के लिए -${d.negativeMarks}। परिणाम परीक्षा समाप्त होने के बाद घोषित होगा।`
+            : `+${d.positiveMarks} for correct answer, -${d.negativeMarks} for incorrect MCQ. Result publishes after exam ends.`),
         examTrack: d.examTrack,
         category: d.category,
         medium,
         durationMinutes: d.durationMinutes,
         totalMarks,
         isAllIndia: d.isAllIndia ?? false,
-        resultsPublished: true,
+        resultsPublished: false,
+        publishResultsAt: endAt,
         showSolutions: true,
         rankingsVisible: true,
         approvalStatus: status,
-        scheduledStartAt: d.scheduledStartAt ? new Date(d.scheduledStartAt) : new Date(),
-        scheduledEndAt: d.scheduledEndAt ? new Date(d.scheduledEndAt) : new Date(Date.now() + 14 * 86400000),
+        scheduledStartAt: startAt,
+        scheduledEndAt: endAt,
         batchLinks: { create: d.batchIds.map((batchId) => ({ batchId })) },
         sections: {
           create: [...bySubject.entries()].map(([subjectId, grp], idx) => ({

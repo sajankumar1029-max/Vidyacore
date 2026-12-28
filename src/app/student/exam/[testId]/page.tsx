@@ -221,7 +221,7 @@ export default function CBTExamPage() {
   }
 
   if (phase === "submitting") {
-    return <div className="min-h-screen bg-[var(--bg)] p-8"><LoadingState label={t("Evaluating responses & calculating All India Rank…", "उत्तरों की जाँच और अखिल भारतीय रैंक की गणना हो रही है…")} /></div>;
+    return <div className="min-h-screen bg-[var(--bg)] p-8"><LoadingState label={t("Saving & submitting your examination…", "आपकी परीक्षा सुरक्षित जमा की जा रही है…")} /></div>;
   }
 
   const sections = test.sections;

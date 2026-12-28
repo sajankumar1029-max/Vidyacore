@@ -25,6 +25,8 @@ function ResultsInner() {
   const sp = useSearchParams();
   const attemptIdParam = sp.get("attemptId");
   const [recentResults, setRecentResults] = useState<Array<{ attemptId: string; test: { title: string }; totalMarks: number; maxMarks: number; percentage: number; airRank: number | null }>>([]);
+  const [pendingList, setPendingList] = useState<Array<{ attemptId: string; testTitle: string; releaseAtLabel: string }>>([]);
+  const [pendingDetail, setPendingDetail] = useState<{ testTitle: string; releaseAtLabel: string; message: string } | null>(null);
   const [activeAttemptId, setActiveAttemptId] = useState<string | null>(attemptIdParam);
   const [detail, setDetail] = useState<{
     attempt: {
@@ -75,10 +77,14 @@ function ResultsInner() {
       .then((r) => r.json())
       .then((d) => {
         const list = d.recentResults || [];
+        const pend = d.pendingResults || [];
         setRecentResults(list);
+        setPendingList(pend);
         if (!activeAttemptId && list.length > 0) {
           setActiveAttemptId(list[0].attemptId);
-        } else if (list.length === 0) {
+        } else if (!activeAttemptId && pend.length > 0) {
+          setActiveAttemptId(pend[0].attemptId);
+        } else if (list.length === 0 && pend.length === 0) {
           setLoading(false);
         }
       });
@@ -87,15 +93,59 @@ function ResultsInner() {
   useEffect(() => {
     if (!activeAttemptId) return;
     setLoading(true);
+    setPendingDetail(null);
     fetch(`/api/attempts/${activeAttemptId}/result`)
       .then((r) => r.json())
       .then((d) => {
-        if (d.attempt) setDetail(d);
+        if (d.pending) {
+          setDetail(null);
+          setPendingDetail({
+            testTitle: d.testTitle || "Exam",
+            releaseAtLabel: d.releaseAtLabel || "after the exam ends",
+            message: d.message || "Result will be published automatically after the exam ends.",
+          });
+        } else if (d.attempt) {
+          setPendingDetail(null);
+          setDetail(d);
+        }
       })
       .finally(() => setLoading(false));
   }, [activeAttemptId]);
 
   if (loading) return <LoadingState label={t("Generating detailed test analytics…", "विस्तृत परीक्षा विश्लेषण तैयार हो रहा है…")} />;
+
+  if (pendingDetail) {
+    return (
+      <Card className="mx-auto max-w-xl p-8 text-center">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+          <Clock className="h-6 w-6" />
+        </div>
+        <h2 className="mt-4 text-lg font-bold text-[var(--fg)]">
+          {t("Exam Submitted — Result Pending", "परीक्षा जमा हो गई — परिणाम प्रतीक्षित")}
+        </h2>
+        <p className="mt-1 text-sm font-semibold text-[#1E3A8A] dark:text-blue-300">
+          {pendingDetail.testTitle}
+        </p>
+        <p className="mt-3 text-xs leading-relaxed text-[var(--fg-muted)]">
+          {t(
+            `Your answers are safely saved. Results, AIR rankings, and detailed solutions will publish automatically after the exam ends at ${pendingDetail.releaseAtLabel}. Your parent will receive 1 email or SMS once published.`,
+            `आपके उत्तर सुरक्षित सहेज लिए गए हैं। परीक्षा समाप्त होने के बाद (${pendingDetail.releaseAtLabel}) परिणाम, रैंक और विस्तृत हल स्वतः प्रकाशित होंगे। परिणाम जारी होते ही आपके अभिभावक को 1 ईमेल या SMS भेजा जाएगा।`
+          )}
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-2">
+          <Link href="/student/tests">
+            <Button variant="outline">{t("Back to Tests", "परीक्षाओं पर लौटें")}</Button>
+          </Link>
+          {recentResults.length > 0 && (
+            <Button onClick={() => setActiveAttemptId(recentResults[0].attemptId)}>
+              {t("View Published Results", "प्रकाशित परिणाम देखें")}
+            </Button>
+          )}
+        </div>
+      </Card>
+    );
+  }
+
   if (!detail) {
     return (
       <EmptyState
@@ -147,6 +197,16 @@ function ResultsInner() {
           </div>
         }
       />
+
+      {pendingList.length > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          {pendingList.map((pr) => (
+            <div key={pr.attemptId}>
+              {t("Submitted:", "जमा:")} <strong>{pr.testTitle}</strong> — {t(`result publishes automatically after ${pr.releaseAtLabel}.`, `परिणाम ${pr.releaseAtLabel} के बाद स्वतः प्रकाशित होगा।`)}
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <StatCard label={t("Score", "अंक")} value={`${r.totalMarks}/${r.maxMarks}`} sublabel={formatPercent(r.percentage)} tone="cobalt" />

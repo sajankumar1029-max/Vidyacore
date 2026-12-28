@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { requireApiUser, canAccessStudent } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { csvEscape } from "@/lib/utils";
+import { isTestResultReleased } from "@/lib/result-publisher";
 
 export async function GET(req: NextRequest) {
   const { user, error } = await requireApiUser();
@@ -18,11 +19,26 @@ export async function GET(req: NextRequest) {
   if (type === "student" && studentId) {
     const allowed = await canAccessStudent(user, studentId);
     if (!allowed) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    const res = await prisma.testResult.findMany({
+    const rawRes = await prisma.testResult.findMany({
       where: { studentId },
-      include: { test: { select: { title: true, examTrack: true } }, student: { include: { user: { select: { fullName: true } } } } },
+      include: {
+        test: {
+          select: {
+            title: true,
+            examTrack: true,
+            resultsPublished: true,
+            scheduledEndAt: true,
+            publishResultsAt: true,
+          },
+        },
+        student: { include: { user: { select: { fullName: true } } } },
+      },
       orderBy: { evaluatedAt: "desc" },
     });
+    const res =
+      user.role === "STUDENT" || user.role === "PARENT"
+        ? rawRes.filter((r) => isTestResultReleased(r.test))
+        : rawRes;
     rows = res.map((r) => ({
       Student: r.student.user.fullName,
       Test: r.test.title,

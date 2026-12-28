@@ -40,6 +40,7 @@ interface ParentData {
   trendSeries: Array<{ name: string; percentage: number; accuracy: number; airRank: number | null }>;
   subjectProgress: Array<{ subject: string; percent: number; accuracy: number }>;
   recentResults: Array<{ id: string; totalMarks: number; maxMarks: number; percentage: number; accuracy: number; airRank: number | null; batchRank: number | null; test: { title: string } }>;
+  pendingResults?: Array<{ testTitle: string; examTrack: string; releaseAt: string | null; releaseAtLabel: string }>;
   attendanceHistory: Array<{ id: string; date: string; status: string; sessionTag: string | null }>;
   homeworkStatus: Array<{ id: string; title: string; maxMarks: number; dueDate: string; subject: { name: string }; submissions: Array<{ status: string; marksAwarded: number | null }> }>;
   teacherRemarks: Array<{ id: string; subject: string | null; remark: string; createdAt: string; author?: { fullName: string } | null }>;
@@ -132,6 +133,16 @@ export default function ParentDashboardPage() {
               </div>
             }
           />
+
+          {Array.isArray(data.pendingResults) && data.pendingResults.length > 0 && (
+            <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              {data.pendingResults.map((pr, idx) => (
+                <div key={idx}>
+                  Exam submitted: <strong>{pr.testTitle}</strong> — result will publish automatically after {pr.releaseAtLabel}. You will receive 1 email or SMS once published.
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard label="Current AIR" value={data.kpis.currentAir ? `#${data.kpis.currentAir}` : "—"} sublabel={`Batch Rank #${data.kpis.batchRank ?? "—"}`} icon={<Trophy className="h-5 w-5" />} tone="amber" />

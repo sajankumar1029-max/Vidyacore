@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  formatResultDateTime,
+  getResultReleaseAt,
+  isTestResultReleased,
+  publishDueTestResults,
+} from "@/lib/result-publisher";
 
 export async function GET(req: NextRequest) {
   const { user, error } = await requireApiUser(["PARENT", "SUPER_ADMIN", "INSTITUTE_ADMIN"]);
   if (error) return error;
+
+  // Auto-release any tests whose exam end time has passed and notify parents once
+  await publishDueTestResults();
 
   let linkedStudents: Array<{ id: string; relationship: string; fullName: string; rollNumber: string; targetExam: string; medium: string; batchName: string; courseName: string }> = [];
 
@@ -69,11 +78,34 @@ export async function GET(req: NextRequest) {
   });
   const batchIds = studentRec?.enrollments.map((e) => e.batchId) ?? [];
 
-  const results = await prisma.testResult.findMany({
+  const allResults = await prisma.testResult.findMany({
     where: { studentId: selectedChild.id },
-    include: { test: { select: { title: true, examTrack: true, totalMarks: true } } },
+    include: {
+      test: {
+        select: {
+          title: true,
+          examTrack: true,
+          totalMarks: true,
+          resultsPublished: true,
+          scheduledEndAt: true,
+          publishResultsAt: true,
+        },
+      },
+    },
     orderBy: { evaluatedAt: "asc" },
   });
+  const results = allResults.filter((r) => isTestResultReleased(r.test));
+  const pendingResults = allResults
+    .filter((r) => !isTestResultReleased(r.test))
+    .map((r) => {
+      const releaseAt = getResultReleaseAt(r.test);
+      return {
+        testTitle: r.test.title,
+        examTrack: r.test.examTrack,
+        releaseAt: releaseAt?.toISOString() ?? null,
+        releaseAtLabel: formatResultDateTime(releaseAt),
+      };
+    });
   const attendance = await prisma.attendance.findMany({
     where: { studentId: selectedChild.id },
     orderBy: { date: "desc" },
@@ -163,6 +195,7 @@ export async function GET(req: NextRequest) {
       accuracy: s.correct + s.incorrect > 0 ? Math.round((s.correct / (s.correct + s.incorrect)) * 100) : 0,
     })),
     recentResults: [...results].reverse(),
+    pendingResults,
     attendanceHistory: attendance,
     homeworkStatus: homeworks,
     teacherRemarks: remarks,

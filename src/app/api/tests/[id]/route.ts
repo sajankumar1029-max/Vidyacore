@@ -126,7 +126,29 @@ export async function PATCH(
     }
   }
 
-  if (typeof body.resultsPublished === "boolean") updateData.resultsPublished = body.resultsPublished;
+  if (typeof body.resultsPublished === "boolean" && isAdmin) {
+    if (body.resultsPublished) {
+      updateData.resultsPublished = true;
+      if (!body.scheduledEndAt && !body.publishResultsAt) {
+        updateData.publishResultsAt = new Date();
+      }
+    } else {
+      updateData.resultsPublished = false;
+    }
+  }
+  if (body.scheduledEndAt && isAdmin) {
+    const endDate = new Date(String(body.scheduledEndAt));
+    if (!Number.isNaN(endDate.getTime())) {
+      updateData.scheduledEndAt = endDate;
+      updateData.publishResultsAt = endDate;
+    }
+  }
+  if (body.publishResultsAt && isAdmin) {
+    const pubDate = new Date(String(body.publishResultsAt));
+    if (!Number.isNaN(pubDate.getTime())) {
+      updateData.publishResultsAt = pubDate;
+    }
+  }
   if (typeof body.showSolutions === "boolean") updateData.showSolutions = body.showSolutions;
   if (typeof body.rankingsVisible === "boolean") updateData.rankingsVisible = body.rankingsVisible;
   if (body.tieBreakRule) updateData.tieBreakRule = body.tieBreakRule;
@@ -139,6 +161,12 @@ export async function PATCH(
 
   if (body.recalculateRankings) {
     await recalculateTestRankings(id);
+  }
+
+  let notifySummary = null;
+  if (isAdmin && body.resultsPublished === true) {
+    const { publishDueTestResults } = await import("@/lib/result-publisher");
+    notifySummary = await publishDueTestResults(id, { force: true });
   }
 
   if (body.approvalStatus === "PENDING_APPROVAL") {
@@ -189,5 +217,5 @@ export async function PATCH(
     details: updateData,
   });
 
-  return NextResponse.json({ test });
+  return NextResponse.json({ test, notifySummary });
 }

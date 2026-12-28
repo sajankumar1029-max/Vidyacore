@@ -64,6 +64,16 @@ export default function TeacherManagePage() {
   const [tCat, setTCat] = useState("WEEKLY");
   const [tMedium, setTMedium] = useState("ENGLISH");
   const [tDur, setTDur] = useState(30);
+  const [tStartAt, setTStartAt] = useState(() => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
+  const [tEndAt, setTEndAt] = useState(() => {
+    const d = new Date(Date.now() + 30 * 60_000);
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
   const [tBatch, setTBatch] = useState("");
   const [tPos, setTPos] = useState(4);
   const [tNeg, setTNeg] = useState(1);
@@ -246,6 +256,8 @@ export default function TeacherManagePage() {
           negativeMarks: Number(tNeg),
           isAllIndia: tAllIndia,
           publishNow: tPublish,
+          scheduledStartAt: tStartAt ? new Date(tStartAt).toISOString() : undefined,
+          scheduledEndAt: tEndAt ? new Date(tEndAt).toISOString() : undefined,
         }),
       });
       const d = await res.json();
@@ -481,6 +493,20 @@ export default function TeacherManagePage() {
                 <Input type="number" min={0} value={tNeg} onChange={(e) => setTNeg(Number(e.target.value))} />
               </div>
             </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold">Exam Start Time</label>
+                <Input type="datetime-local" value={tStartAt} onChange={(e) => setTStartAt(e.target.value)} required />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold">Exam End Time (Result publishes after this)</label>
+                <Input type="datetime-local" value={tEndAt} onChange={(e) => setTEndAt(e.target.value)} required />
+              </div>
+            </div>
+            <p className="-mt-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              Results stay hidden until the Exam End Time passes. Once the exam ends, results auto-publish and each parent receives 1 email or SMS.
+            </p>
 
             <div className="flex flex-wrap gap-6 text-xs">
               <label className="flex cursor-pointer items-center gap-2">

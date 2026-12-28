@@ -1,10 +1,19 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  formatResultDateTime,
+  getResultReleaseAt,
+  isTestResultReleased,
+  publishDueTestResults,
+} from "@/lib/result-publisher";
 
 export async function GET() {
   const { user, error } = await requireApiUser(["STUDENT", "SUPER_ADMIN", "INSTITUTE_ADMIN"]);
   if (error) return error;
+
+  // Auto-release any tests whose exam end time has passed and notify parents once
+  await publishDueTestResults();
 
   const student = user.studentId
     ? await prisma.student.findUnique({
@@ -36,11 +45,38 @@ export async function GET() {
   const allowedMediums =
     studentMedium === "HINDI" ? ["HINDI", "BILINGUAL"] : ["ENGLISH", "BILINGUAL"];
 
-  const results = await prisma.testResult.findMany({
+  const allResults = await prisma.testResult.findMany({
     where: { studentId: student.id },
-    include: { test: { select: { title: true, examTrack: true, category: true, isAllIndia: true, totalMarks: true, medium: true } } },
+    include: {
+      test: {
+        select: {
+          title: true,
+          examTrack: true,
+          category: true,
+          isAllIndia: true,
+          totalMarks: true,
+          medium: true,
+          resultsPublished: true,
+          scheduledEndAt: true,
+          publishResultsAt: true,
+        },
+      },
+    },
     orderBy: { evaluatedAt: "asc" },
   });
+  const results = allResults.filter((r) => isTestResultReleased(r.test));
+  const pendingResults = allResults
+    .filter((r) => !isTestResultReleased(r.test))
+    .map((r) => {
+      const releaseAt = getResultReleaseAt(r.test);
+      return {
+        attemptId: r.attemptId,
+        testTitle: r.test.title,
+        examTrack: r.test.examTrack,
+        releaseAt: releaseAt?.toISOString() ?? null,
+        releaseAtLabel: formatResultDateTime(releaseAt),
+      };
+    });
   const attendance = await prisma.attendance.findMany({ where: { studentId: student.id }, orderBy: { date: "desc" }, take: 30 });
   const homeworks = await prisma.homework.findMany({
     where: {
@@ -182,5 +218,6 @@ export async function GET() {
     aiRecommendations: aiRecs,
     teacherRemarks: remarks,
     recentResults: [...results].reverse().slice(0, 5),
+    pendingResults,
   });
 }
