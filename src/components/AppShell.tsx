@@ -33,6 +33,8 @@ import {
   Camera,
   Upload,
   Layers,
+  UserCog,
+  Smartphone,
 } from "lucide-react";
 import { cn, shortDateTime } from "@/lib/utils";
 import { LanguageProvider, useLang } from "./LanguageContext";
@@ -44,6 +46,8 @@ interface SessionUser {
   fullName: string;
   email: string;
   role: string;
+  phone?: string | null;
+  state?: string | null;
   instituteName: string;
   avatarUrl?: string | null;
   medium?: string;
@@ -65,12 +69,19 @@ interface NavItem {
 }
 
 function getNavForRole(role: string, lang: UILang): { primary: NavItem[]; shared: NavItem[] } {
+  const profileNav: NavItem = {
+    label: tx(lang, "Profile", "प्रोफ़ाइल"),
+    href: "/profile",
+    icon: UserCog,
+  };
+
   const sharedBase: NavItem[] = [
     { label: tx(lang, "Live Classroom", "लाइव कक्षाएँ"), href: "/classroom", icon: Video },
     { label: tx(lang, "PTM Meetings", "शिक्षक-अभिभावक बैठक"), href: "/meetings", icon: CalendarClock },
     { label: tx(lang, "All India Rankings", "अखिल भारतीय रैंकिंग"), href: "/rankings", icon: Trophy },
     { label: tx(lang, "Question Bank", "प्रश्न बैंक"), href: "/practice", icon: BookOpenCheck },
     { label: tx(lang, "Timetable & Notes", "समय-सारिणी एवं नोट्स"), href: "/timetable", icon: CalendarDays },
+    profileNav,
   ];
 
   // Show Hindi Medium Portal link for Hindi students, Teachers, Admins, and Parents (not English-only students)
@@ -103,7 +114,12 @@ function getNavForRole(role: string, lang: UILang): { primary: NavItem[]; shared
         { label: tx(lang, "Create Test / HW", "टेस्ट / गृहकार्य बनाएँ"), href: "/teacher/manage", icon: ClipboardList },
         { label: tx(lang, "AI Assistant", "AI सहायक"), href: "/practice?tab=ai", icon: Sparkles },
       ],
-      shared: sharedWithHindi.filter((s) => s.href !== "/practice").concat({ label: tx(lang, "Question Bank", "प्रश्न बैंक"), href: "/practice", icon: FolderOpen }),
+      shared: sharedWithHindi
+        .filter((s) => s.href !== "/practice" && s.href !== "/profile")
+        .concat([
+          { label: tx(lang, "Question Bank", "प्रश्न बैंक"), href: "/practice", icon: FolderOpen },
+          profileNav,
+        ]),
     };
   }
   if (role === "PARENT") {
@@ -117,6 +133,7 @@ function getNavForRole(role: string, lang: UILang): { primary: NavItem[]; shared
         { label: tx(lang, "Hindi Medium (10 & 12)", "हिंदी माध्यम (10 एवं 12)"), href: "/hindi-medium", icon: Languages },
         { label: tx(lang, "All India Rankings", "अखिल भारतीय रैंकिंग"), href: "/rankings", icon: Trophy },
         { label: tx(lang, "Timetable", "समय-सारिणी"), href: "/timetable", icon: CalendarDays },
+        profileNav,
       ],
     };
   }
@@ -197,6 +214,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         router.replace("/login");
       });
     loadNotifs();
+    const onUserUpdated = (e: Event) => {
+      const next = (e as CustomEvent<SessionUser>).detail;
+      if (next?.id && next?.role) {
+        setUser(next);
+      }
+    };
+    window.addEventListener("vc-user-updated", onUserUpdated);
+    return () => window.removeEventListener("vc-user-updated", onUserUpdated);
   }, [router, loadNotifs]);
 
   const toggleTheme = () => {
@@ -333,6 +358,7 @@ function AppShellInner({
   children: React.ReactNode;
 }) {
   const { lang, lockedByMedium, toggleLang, t } = useLang();
+  const [profileOpen, setProfileOpen] = useState(false);
   const nav = getNavForRole(user.role, lang);
   const initials = user.fullName
     .split(" ")
@@ -429,7 +455,15 @@ function AppShellInner({
         </div>
       </nav>
 
-      <div className="border-t border-[var(--border)] p-3">
+      <div className="space-y-1.5 border-t border-[var(--border)] p-3">
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-red-200/70 bg-red-50/40 px-3 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/60"
+        >
+          <LogOut className="h-4 w-4 shrink-0" />
+          {!collapsed && <span>{t("Logout", "लॉग आउट")}</span>}
+        </button>
         <button
           onClick={() => setCollapsed(!collapsed)}
           className="hidden w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--fg-muted)] hover:bg-[var(--surface-muted)] lg:flex"
@@ -563,30 +597,91 @@ function AppShellInner({
               )}
             </div>
 
-            {/* User badge */}
-            <div className="ml-1 flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 pl-1.5 pr-2">
-              {user.avatarUrl ? (
-                <img
-                  src={user.avatarUrl}
-                  alt={user.fullName}
-                  className="h-7 w-7 rounded-lg object-cover border border-[var(--border)]"
-                />
-              ) : (
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1E3A8A] text-[11px] font-bold text-white">
-                  {initials}
-                </div>
-              )}
-              <div className="hidden text-left md:block">
-                <p className="text-xs font-semibold leading-tight text-[var(--fg)]">{user.fullName}</p>
-                <p className="text-[10px] text-[var(--fg-muted)]">{localizeRole(user.role, lang)}</p>
-              </div>
+            {/* User Profile menu & Logout */}
+            <div className="relative ml-1 flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 pl-1.5 pr-1.5">
               <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen((v) => !v);
+                  setNotifOpen(false);
+                }}
+                className="flex cursor-pointer items-center gap-2 rounded-lg pr-1.5 text-left transition-colors hover:bg-[var(--surface-muted)]"
+                title={t("Open Profile Menu", "प्रोफ़ाइल मेनू खोलें")}
+              >
+                {user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.fullName}
+                    className="h-7 w-7 rounded-lg border border-[var(--border)] object-cover"
+                  />
+                ) : (
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1E3A8A] text-[11px] font-bold text-white">
+                    {initials}
+                  </div>
+                )}
+                <div className="hidden text-left md:block">
+                  <p className="text-xs font-semibold leading-tight text-[var(--fg)]">{user.fullName}</p>
+                  <p className="text-[10px] text-[var(--fg-muted)]">{localizeRole(user.role, lang)}</p>
+                </div>
+              </button>
+              <button
+                type="button"
                 onClick={handleLogout}
-                title={t("Sign out", "लॉग आउट")}
-                className="ml-1 cursor-pointer rounded-lg p-1.5 text-[var(--fg-muted)] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50"
+                title={t("Logout", "लॉग आउट")}
+                className="cursor-pointer rounded-lg p-1.5 text-[var(--fg-muted)] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50"
               >
                 <LogOut className="h-4 w-4" />
               </button>
+
+              {profileOpen && (
+                <div className="absolute right-0 top-12 z-50 w-64 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl">
+                  <div className="border-b border-[var(--border)] px-3 py-2.5">
+                    <p className="truncate text-xs font-bold text-[var(--fg)]">{user.fullName}</p>
+                    <p className="truncate text-[11px] text-[var(--fg-muted)]">{user.email}</p>
+                    {user.phone && (
+                      <p className="mt-0.5 font-mono text-[10px] text-[var(--fg-muted)]">{user.phone}</p>
+                    )}
+                  </div>
+                  <div className="mt-1 space-y-0.5 text-xs font-medium">
+                    <Link
+                      href="/profile"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[var(--fg)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <UserCog className="h-4 w-4 text-[#1E3A8A] dark:text-blue-400" />
+                      {t("Edit Profile", "प्रोफ़ाइल संपादित करें")}
+                    </Link>
+                    <Link
+                      href="/profile"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[var(--fg)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <Camera className="h-4 w-4 text-[#1E3A8A] dark:text-blue-400" />
+                      {t("Change Profile Picture", "प्रोफ़ाइल फ़ोटो बदलें")}
+                    </Link>
+                    <Link
+                      href="/profile"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[var(--fg)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <Smartphone className="h-4 w-4 text-[#1E3A8A] dark:text-blue-400" />
+                      {t("Change Mobile Number", "मोबाइल नंबर बदलें")}
+                    </Link>
+                    <div className="my-1 border-t border-[var(--border)]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        handleLogout();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      {t("Logout", "लॉग आउट")}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </header>

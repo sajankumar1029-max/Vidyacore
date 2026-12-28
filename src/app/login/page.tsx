@@ -9,7 +9,6 @@ import {
   UserCheck,
   ArrowRight,
   CheckCircle2,
-  KeyRound,
   Smartphone,
   Plus,
   Trash2,
@@ -60,7 +59,7 @@ const DEMO_ROLES = [
 ];
 
 export default function LoginPage() {
-  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
+  const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
@@ -81,8 +80,6 @@ export default function LoginPage() {
       verifyError?: string | null;
     }>
   >([{ studentName: "", studentId: "", relationship: "Parent" }]);
-  const [resetToken, setResetToken] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -309,45 +306,6 @@ export default function LoginPage() {
       } finally {
         setLoading(false);
       }
-    } else {
-      setError(null);
-      setInfo(null);
-      setLoading(true);
-      try {
-        if (!resetToken) {
-          const res = await fetch("/api/auth/forgot-password", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: email.trim() }),
-          });
-          const data = await readJsonSafe(res);
-          if (!res.ok) setError(String(data.error || "Could not generate reset code."));
-          else if (data.devResetToken) {
-            setResetToken(String(data.devResetToken));
-            setInfo(`Reset code generated: ${data.devResetToken}. Enter a new password below.`);
-          } else {
-            setInfo(String(data.message || "If an account exists, a reset code was queued."));
-          }
-        } else {
-          const res = await fetch("/api/auth/reset-password", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: email.trim(), resetToken, newPassword }),
-          });
-          const data = await readJsonSafe(res);
-          if (!res.ok) setError(String(data.error || "Failed to reset password."));
-          else {
-            setInfo(String(data.message || "Password updated."));
-            setMode("login");
-            setResetToken("");
-            setNewPassword("");
-          }
-        }
-      } catch {
-        setError("Network error while resetting password. Please try again.");
-      } finally {
-        setLoading(false);
-      }
     }
   };
 
@@ -419,24 +377,20 @@ export default function LoginPage() {
                 ? otpSent
                   ? "Verify Mobile OTP"
                   : "Sign in to your portal"
-                : mode === "register"
-                ? "Create an account"
-                : "Reset password"}
+                : "Create an account"}
             </h2>
             <p className="mt-1 text-sm text-[var(--fg-muted)]">
               {mode === "login"
                 ? otpSent
                   ? "Enter the 6-digit verification code sent to your mobile number."
                   : "Email, password, and 10-digit mobile number (OTP verified) are required."
-                : mode === "register"
-                ? "Enroll as a student, teacher, or parent."
-                : "Generate a one-time reset code to update your password."}
+                : "Enroll as a student, teacher, or parent."}
             </p>
           </div>
 
           {/* Mode tabs */}
           <div className="mb-5 flex rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-semibold">
-            {(["login", "register", "forgot"] as const).map((m) => (
+            {(["login", "register"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -453,7 +407,7 @@ export default function LoginPage() {
                     : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
                 }`}
               >
-                {m === "forgot" ? "Reset" : m === "register" ? "Register" : "Sign In"}
+                {m === "register" ? "Register" : "Sign In"}
               </button>
             ))}
           </div>
@@ -698,37 +652,33 @@ export default function LoginPage() {
                   />
                 </div>
 
-                {mode !== "forgot" && (
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">
-                      Mobile Number (+91) <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <Input
-                        type="tel"
-                        required
-                        inputMode="numeric"
-                        maxLength={13}
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="9876543210 (10 digits)"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {mode !== "forgot" && (
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Password</label>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">
+                    Mobile Number (+91) <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
                     <Input
-                      type="password"
+                      type="tel"
                       required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
+                      inputMode="numeric"
+                      maxLength={13}
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="9876543210 (10 digits)"
                     />
                   </div>
-                )}
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Password</label>
+                  <Input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                  />
+                </div>
               </>
             )}
 
@@ -769,19 +719,6 @@ export default function LoginPage() {
               </div>
             )}
 
-            {mode === "forgot" && resetToken && (
-              <>
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Reset Code</label>
-                  <Input value={resetToken} onChange={(e) => setResetToken(e.target.value)} />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">New Password</label>
-                  <Input type="password" required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Minimum 6 characters" />
-                </div>
-              </>
-            )}
-
             <Button type="submit" loading={loading} size="lg" className="w-full">
               {mode === "login" ? (
                 otpSent ? (
@@ -789,12 +726,8 @@ export default function LoginPage() {
                 ) : (
                   <><Smartphone className="h-4 w-4" /> Send OTP to Mobile</>
                 )
-              ) : mode === "register" ? (
-                "Create Account"
-              ) : resetToken ? (
-                <><KeyRound className="h-4 w-4" /> Update Password</>
               ) : (
-                "Generate Reset Code"
+                "Create Account"
               )}
             </Button>
           </form>
