@@ -44,6 +44,15 @@ import {
   localizeStatus,
   localizeTrack,
 } from "@/lib/i18n";
+import {
+  ALL_EXAM_TRACK_OPTIONS,
+  defaultSectionsForTrack,
+  filterSubjectsForTrack,
+  isJeeTrack,
+  isNeetTrack,
+  isSubjectAllowedForTrack,
+  trackRuleLabel,
+} from "@/lib/exam-tracks";
 
 interface Catalog {
   subjects: Array<{ id: string; name: string; chapters: Array<{ id: string; name: string }> }>;
@@ -114,6 +123,8 @@ function CombinedTestsInner() {
   const { lang, t } = useLang();
 
   const [catalog, setCatalog] = useState<Catalog>({ subjects: [], batches: [], teachers: [] });
+  const [allowedTracks, setAllowedTracks] = useState<string[]>(["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"]);
+  const [trackFilter, setTrackFilter] = useState<"ALL" | "JEE" | "NEET" | "CBSE">("ALL");
   const [tests, setTests] = useState<CombinedTest[]>([]);
   const [currentTeacherId, setCurrentTeacherId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -170,6 +181,14 @@ function CombinedTestsInner() {
         teachers: cRes.teachers || [],
       };
       setCatalog(cat);
+      const tAllowed: string[] =
+        Array.isArray(cRes.currentTeacherAllowedTracks) && cRes.currentTeacherAllowedTracks.length > 0
+          ? cRes.currentTeacherAllowedTracks
+          : ["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"];
+      setAllowedTracks(tAllowed);
+      const defaultTrack = tAllowed.includes(newTrack) ? newTrack : tAllowed[0];
+      if (!tAllowed.includes(newTrack)) setNewTrack(defaultTrack);
+
       const list: CombinedTest[] = tRes.tests || [];
       setTests(list);
       setCurrentTeacherId(tRes.currentTeacherId || null);
@@ -180,21 +199,12 @@ function CombinedTestsInner() {
       });
       if (cat.batches[0] && !newBatchId) setNewBatchId(cat.batches[0].id);
       if (draftSections.length === 0 && cat.subjects.length > 0) {
-        setDraftSections(
-          cat.subjects.slice(0, 3).map((s, idx) => ({
-            name: s.name,
-            subjectId: s.id,
-            assignedTeacherId: cat.teachers[idx % Math.max(1, cat.teachers.length)]?.id || "",
-            targetQuestions: 5,
-            positiveMarks: 4,
-            negativeMarks: 1,
-          }))
-        );
+        setDraftSections(defaultSectionsForTrack(cat.subjects, cat.teachers, defaultTrack, 25));
       }
     } finally {
       setLoading(false);
     }
-  }, [draftSections.length, newBatchId]);
+  }, [draftSections.length, newBatchId, newTrack]);
 
   useEffect(() => {
     loadAll();
@@ -436,11 +446,19 @@ function CombinedTestsInner() {
             <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold">{t("Exam Track", "परीक्षा")}</label>
-                <Select value={newTrack} onChange={(e) => setNewTrack(e.target.value)}>
-                  <option value="JEE_MAIN">JEE Main</option>
-                  <option value="JEE_ADVANCED">JEE Advanced</option>
-                  <option value="NEET">NEET UG</option>
-                  <option value="CBSE">CBSE</option>
+                <Select
+                  value={newTrack}
+                  onChange={(e) => {
+                    const nextTrack = e.target.value;
+                    setNewTrack(nextTrack);
+                    setDraftSections(defaultSectionsForTrack(catalog.subjects, catalog.teachers, nextTrack, 25));
+                  }}
+                >
+                  {ALL_EXAM_TRACK_OPTIONS.filter((opt) => allowedTracks.includes(opt.value)).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {lang === "HI" ? opt.labelHi : opt.label}
+                    </option>
+                  ))}
                 </Select>
               </div>
               <div>
@@ -474,33 +492,41 @@ function CombinedTestsInner() {
 
             {/* Section Assignments */}
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <p className="text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
-                  {t("Sections & Assigned Teachers", "अनुभाग एवं संबंधित शिक्षक")}
-                </p>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                    {t("Sections & Assigned Teachers", "अनुभाग एवं संबंधित शिक्षक")}
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-medium text-[#1E3A8A] dark:text-blue-300">
+                    {trackRuleLabel(newTrack, lang)}
+                  </p>
+                </div>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() =>
+                  onClick={() => {
+                    const allowed = filterSubjectsForTrack(catalog.subjects, newTrack);
                     setDraftSections((prev) => [
                       ...prev,
                       {
-                        name: `Section ${prev.length + 1}`,
-                        subjectId: catalog.subjects[0]?.id || "",
+                        name: allowed[0]?.name || `Section ${prev.length + 1}`,
+                        subjectId: allowed[0]?.id || "",
                         assignedTeacherId: catalog.teachers[0]?.id || "",
                         targetQuestions: 5,
                         positiveMarks: 4,
                         negativeMarks: 1,
                       },
-                    ])
-                  }
+                    ]);
+                  }}
                 >
                   <Plus className="h-3.5 w-3.5" /> {t("Add Section", "अनुभाग जोड़ें")}
                 </Button>
               </div>
               <div className="space-y-3">
-                {draftSections.map((sec, idx) => (
+                {draftSections.map((sec, idx) => {
+                  const trackSubjects = filterSubjectsForTrack(catalog.subjects, newTrack);
+                  return (
                   <div key={idx} className="grid grid-cols-1 gap-2 rounded-xl bg-[var(--surface)] p-3 md:grid-cols-12">
                     <div className="md:col-span-3">
                       <Input
@@ -514,11 +540,11 @@ function CombinedTestsInner() {
                       <Select
                         value={sec.subjectId}
                         onChange={(e) => {
-                          const sObj = catalog.subjects.find((s) => s.id === e.target.value);
+                          const sObj = trackSubjects.find((s) => s.id === e.target.value);
                           setDraftSections((p) => p.map((x, i) => (i === idx ? { ...x, subjectId: e.target.value, name: sObj ? sObj.name : x.name } : x)));
                         }}
                       >
-                        {catalog.subjects.map((s) => (
+                        {trackSubjects.map((s) => (
                           <option key={s.id} value={s.id}>{s.name}</option>
                         ))}
                       </Select>
@@ -561,7 +587,8 @@ function CombinedTestsInner() {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -584,8 +611,8 @@ function CombinedTestsInner() {
           icon={<Users className="h-5 w-5" />}
           title={t("No combined test papers yet", "अभी कोई संयुक्त प्रश्न-पत्र नहीं है")}
           description={t(
-            "Create a combined paper with sections for Physics, Chemistry, Mathematics or Biology, and assign each teacher to their section.",
-            "भौतिकी, रसायन, गणित या जीव विज्ञान के अलग-अलग अनुभागों के साथ एक संयुक्त पेपर बनाएँ।"
+            "Create separate JEE papers (Physics, Chemistry, Mathematics) or NEET papers (Physics, Chemistry, Biology) and assign each teacher to their section.",
+            "JEE (भौतिकी, रसायन, गणित) या NEET (भौतिकी, रसायन, जीव विज्ञान) के अलग-अलग संयुक्त पेपर बनाएँ।"
           )}
           action={
             <Button onClick={() => setShowCreate(true)}>
@@ -595,13 +622,39 @@ function CombinedTestsInner() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Paper List */}
+          {/* Paper List with separate JEE / NEET / CBSE tabs */}
           <div className="space-y-3 lg:col-span-4">
-            {tests.map((paper) => {
+            <div className="flex flex-wrap gap-1 rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-semibold">
+              {(["ALL", "JEE", "NEET", "CBSE"] as const).map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setTrackFilter(tf)}
+                  className={`flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 transition-colors ${
+                    trackFilter === tf
+                      ? "bg-[var(--surface)] text-[var(--fg)] shadow-xs"
+                      : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                  }`}
+                >
+                  {tf === "ALL" ? t("All", "सभी") : tf}
+                </button>
+              ))}
+            </div>
+            {tests
+              .filter((paper) => {
+                if (trackFilter === "JEE") return isJeeTrack(paper.examTrack);
+                if (trackFilter === "NEET") return isNeetTrack(paper.examTrack);
+                if (trackFilter === "CBSE") return paper.examTrack.startsWith("CBSE");
+                return true;
+              })
+              .map((paper) => {
               const pQs = paper.sections.reduce((s, x) => s + x.questions.length, 0);
               const pTarget = paper.sections.reduce((s, x) => s + x.targetQuestions, 0);
               const pReady = paper.sections.filter((s) => s.status === "READY").length;
               const selected = paper.id === activeId;
+              const hasBadSec = paper.sections.some(
+                (s) => !isSubjectAllowedForTrack(s.subject?.name || s.name, paper.examTrack)
+              );
               return (
                 <button
                   key={paper.id}
@@ -619,6 +672,11 @@ function CombinedTestsInner() {
                     <Badge variant={paper.approvalStatus === "PUBLISHED" ? "emerald" : paper.approvalStatus === "PENDING_APPROVAL" ? "amber" : "neutral"}>
                       {localizeStatus(paper.approvalStatus, lang)}
                     </Badge>
+                    {hasBadSec && (
+                      <Badge variant="crimson">
+                        {isJeeTrack(paper.examTrack) ? t("Remove Biology", "जीव विज्ञान हटाएँ") : t("Remove Maths", "गणित हटाएँ")}
+                      </Badge>
+                    )}
                   </div>
                   <h3 className="mt-2 text-sm font-bold text-[var(--fg)]">{paper.title}</h3>
                   <p className="mt-1 text-xs text-[var(--fg-muted)]">
@@ -829,7 +887,7 @@ function CombinedTestsInner() {
 
             {modalSec.mode === "photo" ? (
               <ScreenshotQuestionUploader
-                subjects={catalog.subjects}
+                subjects={filterSubjectsForTrack(catalog.subjects, activeTest.examTrack)}
                 defaultSubjectId={modalSec.sec.subjectId || undefined}
                 defaultMedium={activeTest.medium}
                 examTrack={activeTest.examTrack}

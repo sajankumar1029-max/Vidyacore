@@ -4,6 +4,7 @@ import { ApprovalStatus, ExamTrack, TestCategory } from "@prisma/client";
 import { requireApiUser, isAdminRole } from "@/lib/auth";
 import { mediumFilterForUser, normalizeMedium } from "@/lib/medium";
 import { sortQuestionsForExam } from "@/lib/question-parser";
+import { isSubjectAllowedForTrack, isTrackAllowedForTeacher } from "@/lib/exam-tracks";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog, sendNotification } from "@/lib/audit";
 
@@ -16,7 +17,8 @@ export async function GET(req: NextRequest) {
   const mediumParam = req.nextUrl.searchParams.get("medium");
 
   const where: Record<string, unknown> = {};
-  if (track && track !== "ALL") where.examTrack = track;
+  if (track === "JEE") where.examTrack = { in: ["JEE_MAIN", "JEE_ADVANCED"] };
+  else if (track && track !== "ALL") where.examTrack = track;
   if (category && category !== "ALL") where.category = category;
   const mf = mediumFilterForUser(user, mediumParam);
   if (mf) where.medium = mf;
@@ -104,11 +106,64 @@ export async function POST(req: NextRequest) {
     const d = parsed.data;
     const medium = normalizeMedium(d.medium);
 
+    // Enforce teacher track permissions: Maths -> JEE only, Biology -> NEET only, Physics/Chemistry/Admin -> Both
+    if (user.role === "TEACHER" && user.teacherId) {
+      const teacherRec = await prisma.teacher.findUnique({
+        where: { id: user.teacherId },
+        select: {
+          specialization: true,
+          assignments: { select: { subject: { select: { name: true } } } },
+        },
+      });
+      const tSubjNames = Array.from(
+        new Set((teacherRec?.assignments || []).map((a) => a.subject.name))
+      );
+      if (!isTrackAllowedForTeacher(d.examTrack, tSubjNames, teacherRec?.specialization)) {
+        return NextResponse.json(
+          {
+            error: `Your subject assignment does not permit creating ${d.examTrack.replace("_", " ")} tests. Mathematics teachers get JEE only, Biology teachers get NEET only, and Physics/Chemistry teachers get both.`,
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     // Mode 1: Combined Multi-Teacher Collaborative Paper (teachers add questions into their own sections)
     if (d.isCombined) {
       if (!d.sections || d.sections.length === 0) {
         return NextResponse.json({ error: "Add at least one section for a combined test paper." }, { status: 400 });
       }
+      const secSubjIds = d.sections.map((s) => s.subjectId).filter((x): x is string => Boolean(x));
+      if (secSubjIds.length > 0) {
+        const subjs = await prisma.subject.findMany({
+          where: { id: { in: secSubjIds } },
+          select: { id: true, name: true },
+        });
+        const subjNameById = new Map(subjs.map((s) => [s.id, s.name]));
+        for (const s of d.sections) {
+          const sName = (s.subjectId && subjNameById.get(s.subjectId)) || s.name;
+          if (!isSubjectAllowedForTrack(sName, d.examTrack)) {
+            return NextResponse.json(
+              {
+                error: `${sName} cannot be included in a ${d.examTrack.replace("_", " ")} test. JEE tests contain Physics, Chemistry & Mathematics only; NEET tests contain Physics, Chemistry & Biology only.`,
+              },
+              { status: 400 }
+            );
+          }
+        }
+      } else {
+        for (const s of d.sections) {
+          if (!isSubjectAllowedForTrack(s.name, d.examTrack)) {
+            return NextResponse.json(
+              {
+                error: `${s.name} cannot be included in a ${d.examTrack.replace("_", " ")} test.`,
+              },
+              { status: 400 }
+            );
+          }
+        }
+      }
+
       const test = await prisma.test.create({
         data: {
           instituteId: user.instituteId,
@@ -194,15 +249,21 @@ export async function POST(req: NextRequest) {
     if (!d.questionIds || d.questionIds.length === 0) {
       return NextResponse.json({ error: "Select at least one question." }, { status: 400 });
     }
-    const questions = await prisma.question.findMany({
+    const rawQuestions = await prisma.question.findMany({
       where: { id: { in: d.questionIds } },
       include: { subject: true },
     });
+    const questions = rawQuestions.filter((q) => isSubjectAllowedForTrack(q.subject.name, d.examTrack));
     if (questions.length === 0) {
-      return NextResponse.json({ error: "No valid questions selected." }, { status: 400 });
+      return NextResponse.json(
+        {
+          error: `No valid ${d.examTrack.replace("_", " ")} questions selected. (Biology is excluded from JEE; Mathematics is excluded from NEET.)`,
+        },
+        { status: 400 }
+      );
     }
 
-    // Group and auto-arrange questions into sections by subject (Physics -> Chemistry -> Maths -> Biology)
+    // Group and auto-arrange questions into sections by subject (Physics -> Chemistry -> Maths / Biology)
     const sortedAll = sortQuestionsForExam(
       questions.map((q) => ({ ...q, subjectName: q.subject.name, fileName: q.prompt }))
     );

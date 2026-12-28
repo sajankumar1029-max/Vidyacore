@@ -12,6 +12,12 @@ import {
 import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { MathText } from "@/components/MathText";
 import { Badge, Button, Card, Input, PageHeader, Select, Textarea } from "@/components/ui";
+import {
+  ALL_EXAM_TRACK_OPTIONS,
+  filterSubjectsForTrack,
+  isSubjectAllowedForTrack,
+  trackRuleLabel,
+} from "@/lib/exam-tracks";
 
 interface Catalog {
   subjects: Array<{ id: string; name: string; chapters: Array<{ id: string; name: string }> }>;
@@ -29,6 +35,7 @@ interface QLite {
 export default function TeacherManagePage() {
   const [tab, setTab] = useState<"homework" | "test">("homework");
   const [catalog, setCatalog] = useState<Catalog>({ subjects: [], batches: [] });
+  const [allowedTracks, setAllowedTracks] = useState<string[]>(["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"]);
   const [questions, setQuestions] = useState<QLite[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -67,6 +74,12 @@ export default function TeacherManagePage() {
     ]).then(([cat, qRes]) => {
       setCatalog({ subjects: cat.subjects || [], batches: cat.batches || [] });
       setQuestions(qRes.questions || []);
+      const tAllowed: string[] =
+        Array.isArray(cat.currentTeacherAllowedTracks) && cat.currentTeacherAllowedTracks.length > 0
+          ? cat.currentTeacherAllowedTracks
+          : ["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"];
+      setAllowedTracks(tAllowed);
+      setTTrack((prev) => (tAllowed.includes(prev) ? prev : tAllowed[0]));
       if (cat.subjects?.[0]) setHwSubj(cat.subjects[0].id);
       if (cat.batches?.[0]) {
         setHwBatch(cat.batches[0].id);
@@ -352,11 +365,24 @@ export default function TeacherManagePage() {
             <div className="grid grid-cols-2 gap-4 md:grid-cols-6">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold">Track</label>
-                <Select value={tTrack} onChange={(e) => setTTrack(e.target.value)}>
-                  <option value="JEE_MAIN">JEE Main</option>
-                  <option value="JEE_ADVANCED">JEE Advanced</option>
-                  <option value="NEET">NEET</option>
-                  <option value="CBSE">CBSE</option>
+                <Select
+                  value={tTrack}
+                  onChange={(e) => {
+                    const nextTrack = e.target.value;
+                    setTTrack(nextTrack);
+                    setSelectedQs((prev) =>
+                      prev.filter((id) => {
+                        const q = questions.find((x) => x.id === id);
+                        return !q || isSubjectAllowedForTrack(q.subject.name, nextTrack);
+                      })
+                    );
+                  }}
+                >
+                  {ALL_EXAM_TRACK_OPTIONS.filter((opt) => allowedTracks.includes(opt.value)).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </Select>
               </div>
               <div>
@@ -402,6 +428,10 @@ export default function TeacherManagePage() {
               </label>
             </div>
 
+            <div className="rounded-xl border border-blue-200/70 bg-blue-50/40 px-3.5 py-2 text-xs font-semibold text-[#1E3A8A] dark:border-blue-900/50 dark:bg-blue-950/25 dark:text-blue-200">
+              {trackRuleLabel(tTrack)}
+            </div>
+
             <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)]/30 p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -410,16 +440,17 @@ export default function TeacherManagePage() {
                     Add Questions via Photo, PDF, Word (.docx), Excel/CSV or Any File (Auto-Arrange)
                   </p>
                   <p className="text-[11px] text-[var(--fg-muted)]">
-                    Upload screenshots, question paper PDFs, Word docs, spreadsheets, or paste text/images — VidyaCore extracts &amp; arranges questions in exam order automatically.
+                    Upload screenshots, question paper PDFs, Word docs, spreadsheets, or paste text/images — VidyaCore extracts &amp; separates Question and Options cleanly.
                   </p>
                 </div>
               </div>
               <ScreenshotQuestionUploader
-                subjects={catalog.subjects}
+                subjects={filterSubjectsForTrack(catalog.subjects, tTrack)}
                 defaultMedium={tMedium}
                 examTrack={tTrack}
                 saveLabel="Save Files & Auto-Add to Test"
                 onSave={async (items: ScreenshotDraftItem[], onProgress) => {
+                  const trackSubjs = filterSubjectsForTrack(catalog.subjects, tTrack);
                   const CHUNK = 5;
                   const newIds: string[] = [];
                   let totalSaved = 0;
@@ -429,8 +460,8 @@ export default function TeacherManagePage() {
                   for (let start = 0; start < items.length; start += CHUNK) {
                     const chunk = items.slice(start, start + CHUNK).map((item) => {
                       const subj =
-                        catalog.subjects.find((s) => s.id === item.subjectId) ||
-                        catalog.subjects[0];
+                        trackSubjs.find((s) => s.id === item.subjectId) ||
+                        trackSubjs[0];
                       const chapId = item.chapterId || subj?.chapters[0]?.id || "";
                       return {
                         ...item,
@@ -490,10 +521,12 @@ export default function TeacherManagePage() {
 
             <div className="border-t border-[var(--border)] pt-4">
               <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
-                Select Questions ({selectedQs.length} selected · {selectedQs.length * tPos} total marks · auto-arranged by subject, type &amp; difficulty)
+                Select Questions ({selectedQs.length} selected · {selectedQs.length * tPos} total marks · filtered for {tTrack.replace("_", " ")})
               </p>
               <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                {questions.map((q) => {
+                {questions
+                  .filter((q) => isSubjectAllowedForTrack(q.subject.name, tTrack))
+                  .map((q) => {
                   const checked = selectedQs.includes(q.id);
                   return (
                     <label key={q.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs ${checked ? "border-[#1E3A8A] bg-blue-50/50 dark:bg-blue-950/30" : "border-[var(--border)]"}`}>

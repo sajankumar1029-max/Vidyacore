@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
+import { isSubjectAllowedForTrack } from "@/lib/exam-tracks";
 import { prisma } from "@/lib/prisma";
 import { sendNotification } from "@/lib/audit";
 
@@ -71,6 +72,24 @@ export async function POST(
   const name = String(body.name || "").trim();
   if (name.length < 2) {
     return NextResponse.json({ error: "Section name is required." }, { status: 400 });
+  }
+
+  if (body.subjectId) {
+    const subj = await prisma.subject.findUnique({
+      where: { id: String(body.subjectId) },
+      select: { name: true },
+    });
+    if (subj && !isSubjectAllowedForTrack(subj.name, test.examTrack)) {
+      return NextResponse.json(
+        { error: `${subj.name} cannot be added to a ${test.examTrack.replace("_", " ")} test.` },
+        { status: 400 }
+      );
+    }
+  } else if (!isSubjectAllowedForTrack(name, test.examTrack)) {
+    return NextResponse.json(
+      { error: `${name} cannot be added to a ${test.examTrack.replace("_", " ")} test.` },
+      { status: 400 }
+    );
   }
 
   const section = await prisma.testSection.create({
