@@ -734,10 +734,10 @@ export function parseRawQuestionText(
   const isNumeric = type === "INTEGER" || type === "NUMERICAL";
   const options = isNumeric
     ? []
-    : ["A", "B", "C", "D"].map((label, idx) => ({
+    : ["A", "B", "C", "D"].map((label) => ({
         label,
         text: foundOpts[label] || (medium === "HINDI" ? `विकल्प ${label}` : `Option ${label}`),
-        isCorrect: idx === 0,
+        isCorrect: false,
       }));
 
   let draft: ParsedDraftQuestion = {
@@ -778,7 +778,7 @@ function extractAnswerKeySection(rawText: string): {
 
   const keyBlock = m[1];
   const pairRe =
-    /(\d{1,3})\s*[\.\-\):]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){1,3}|[A-Da-d]{2,4}|[A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/g;
+    /(\d{1,3})\s*[\.\-\):]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ](?!\s*[\.\-:]|\s*\d+\s*\))){1,3}|[A-Da-d]{2,4}|[A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/g;
   let pm: RegExpExecArray | null;
   let count = 0;
   while ((pm = pairRe.exec(keyBlock)) !== null) {
@@ -1096,9 +1096,9 @@ export function parseSpreadsheetRows(
           { label: "B", text: optB || (medium === "HINDI" ? "विकल्प B" : "Option B") },
           { label: "C", text: optC || (medium === "HINDI" ? "विकल्प C" : "Option C") },
           { label: "D", text: optD || (medium === "HINDI" ? "विकल्प D" : "Option D") },
-        ].map((o, idx) => ({
+        ].map((o) => ({
           ...o,
-          isCorrect: correctLabels.length > 0 ? correctLabels.includes(o.label) : idx === 0,
+          isCorrect: correctLabels.length > 0 ? correctLabels.includes(o.label) : false,
         }));
 
     out.push({
@@ -1114,4 +1114,25 @@ export function parseSpreadsheetRows(
     });
   }
   return out;
+}
+
+/**
+ * Parses a teacher-supplied Answer Key pasted manually into the uploader, e.g.:
+ *   "1-B, 2-A,C, 3-5, 4-12.5"  or  "1. (B)\n2. (ACD)\n3. 5"  or  "1. (क)  2. (ख, ग)"
+ */
+export function parseManualAnswerKey(input: string): Record<number, AnswerKeyEntry> {
+  const cleaned = normalizeMathText(input);
+  if (!cleaned) return {};
+  const entries: Record<number, AnswerKeyEntry> = {};
+  const pairRe =
+    /(\d{1,3})\s*[\.\-\):]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ](?!\s*[\.\-:]|\s*\d+\s*\))){1,3}|[A-Da-d]{2,4}|[A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/g;
+  let pm: RegExpExecArray | null;
+  while ((pm = pairRe.exec(cleaned)) !== null) {
+    const qNum = Number(pm[1]);
+    const entry = parseAnswerTokenValue(pm[2]);
+    if (qNum >= 1 && qNum <= 250 && entry) {
+      entries[qNum] = entry;
+    }
+  }
+  return entries;
 }

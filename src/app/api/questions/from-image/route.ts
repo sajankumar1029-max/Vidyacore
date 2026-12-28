@@ -38,6 +38,7 @@ async function extractWithGeminiMultimodal(
       `Preserve Hindi (Devanagari) or English text verbatim as shown.`,
       `Format ALL mathematical expressions, fractions, vectors, matrices, integrals, roots, superscripts, subscripts, Greek letters, and chemical formulas in clean inline LaTeX wrapped in single dollar signs (e.g. $\\vec{a} \\times \\vec{c}$, $\\frac{1}{2}mv^2$, $10^{-34}$, $\\int_0^\\pi \\sin\\theta\\,d\\theta$).`,
       `Separate options A/B/C/D (including (1)-(4) or (क)-(घ)) cleanly from the question prompt so options NEVER leak into the prompt or into each other.`,
+      `Do NOT guess or fill answers on your own: set "isCorrect": false on every option and "numericalAnswer": null unless the answer is explicitly printed on the sheet.`,
       `Return a STRICT JSON ARRAY only (no markdown fences). Each item must have:`,
       `{`,
       `  "prompt": "full question text without options, with LaTeX math in $...$",`,
@@ -205,15 +206,11 @@ export async function POST(req: NextRequest) {
                 : `Option ${["A", "B", "C", "D"][idx]}`),
             isCorrect: Boolean(o.isCorrect),
           }))
-        : ["A", "B", "C", "D"].map((label, idx) => ({
+        : ["A", "B", "C", "D"].map((label) => ({
             label,
             text: resolvedMedium === "HINDI" ? `विकल्प ${label}` : `Option ${label}`,
-            isCorrect: idx === 0,
+            isCorrect: false,
           }));
-
-      if (!isNumeric && !resolvedOptions.some((o) => o.isCorrect) && resolvedOptions[0]) {
-        resolvedOptions[0].isCorrect = true;
-      }
 
       drafts.push({
         ...item,

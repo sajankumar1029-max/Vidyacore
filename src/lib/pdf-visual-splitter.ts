@@ -570,10 +570,10 @@ export async function extractVisualPdfQuestions(
             difficulty: "MEDIUM",
             subjectHint: "General",
             medium: "ENGLISH",
-            options: ["A", "B", "C", "D"].map((l, i) => ({
+            options: ["A", "B", "C", "D"].map((l) => ({
               label: l,
               text: `Option ${l}`,
-              isCorrect: i === 0,
+              isCorrect: false,
             })),
             numericalAnswer: null,
             solutionText: "",

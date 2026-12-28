@@ -16,7 +16,11 @@ import { Badge, Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
 import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
-import { sortQuestionsForExam } from "@/lib/question-parser";
+import {
+  applyAnswerKeyEntry,
+  parseManualAnswerKey,
+  sortQuestionsForExam,
+} from "@/lib/question-parser";
 
 export interface ScreenshotDraftItem {
   imageUrl?: string;
@@ -113,7 +117,8 @@ export function ScreenshotQuestionUploader({
   const [drafts, setDrafts] = useState<ScreenshotDraftItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
-  const [pdfMode, setPdfMode] = useState<"visual" | "text">("visual");
+  const [pdfMode, setPdfMode] = useState<"text" | "visual">("text");
+  const [answerKeyText, setAnswerKeyText] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -121,6 +126,72 @@ export function ScreenshotQuestionUploader({
   const [dragging, setDragging] = useState(false);
   const [ocrHint, setOcrHint] = useState<string | null>(null);
   const [activeField, setActiveField] = useState<{ idx: number; kind: "prompt" | "option"; label?: string } | null>(null);
+
+  const applyManualAnswerKey = () => {
+    const entries = parseManualAnswerKey(answerKeyText);
+    const keys = Object.keys(entries);
+    if (keys.length === 0) {
+      setError(
+        t(
+          "Could not read answers. Use format like: 1-B, 2-A,C, 3-5, 4-12.5",
+          "उत्तर समझ नहीं आए। इस तरह लिखें: 1-B, 2-A,C, 3-5, 4-12.5"
+        )
+      );
+      return;
+    }
+    let applied = 0;
+    setDrafts((prev) =>
+      prev.map((d, idx) => {
+        const numMatch = String(d.fileName || "").match(/#Q(\d{1,3})$/i);
+        const origNum = numMatch ? Number(numMatch[1]) : null;
+        const entry = (origNum && entries[origNum]) || entries[idx + 1];
+        if (!entry) return d;
+        applied++;
+        const updated = applyAnswerKeyEntry(
+          {
+            prompt: d.prompt,
+            type: d.type as Parameters<typeof applyAnswerKeyEntry>[0]["type"],
+            difficulty: d.difficulty as Parameters<typeof applyAnswerKeyEntry>[0]["difficulty"],
+            subjectHint: d.subjectName,
+            medium: d.medium,
+            options: d.options,
+            numericalAnswer: d.numericalAnswer,
+            solutionText: d.solutionText,
+          },
+          entry
+        );
+        return {
+          ...d,
+          type: updated.type,
+          options: updated.options,
+          numericalAnswer: updated.numericalAnswer,
+        };
+      })
+    );
+    setError(null);
+    setInfo(
+      t(
+        `Applied your Answer Key to ${applied} question(s)!`,
+        `${applied} प्रश्नों पर आपकी उत्तर-कुंजी लागू हो गई!`
+      )
+    );
+  };
+
+  const clearAllAnswers = () => {
+    setDrafts((prev) =>
+      prev.map((d) => ({
+        ...d,
+        numericalAnswer: null,
+        options: d.options.map((o) => ({ ...o, isCorrect: false })),
+      }))
+    );
+    setInfo(
+      t(
+        "Cleared all selected answers. Add your own answers when ready.",
+        "सभी उत्तर हटा दिए गए हैं। जब चाहें अपने उत्तर जोड़ें।"
+      )
+    );
+  };
 
   const resolvedDefaultMedium =
     String(defaultMedium || "ENGLISH").toUpperCase() === "HINDI" ? "HINDI" : "ENGLISH";
@@ -258,10 +329,10 @@ export function ScreenshotQuestionUploader({
                         ? []
                         : d.options.length > 0
                         ? d.options
-                        : ["A", "B", "C", "D"].map((l, oi) => ({
+                        : ["A", "B", "C", "D"].map((l) => ({
                             label: l,
                             text: d.medium === "HINDI" ? `विकल्प ${l}` : `Option ${l}`,
-                            isCorrect: oi === 0,
+                            isCorrect: false,
                           })),
                     numericalAnswer: d.numericalAnswer,
                     solutionText: d.solutionText,
@@ -318,8 +389,8 @@ export function ScreenshotQuestionUploader({
       if (collected.length === 0) {
         setError(
           t(
-            "No questions found. Try switching between Visual Crop and Text Only mode.",
-            "कोई प्रश्न नहीं मिला। कृपया 'Visual Crop' या 'Text Only' मोड बदलकर पुनः प्रयास करें।"
+            "No questions found. Try switching between Clean Text and PDF Crop mode.",
+            "कोई प्रश्न नहीं मिला। कृपया मोड बदलकर पुनः प्रयास करें।"
           )
         );
         return;
@@ -338,7 +409,7 @@ export function ScreenshotQuestionUploader({
         .filter(Boolean)
         .join(" · ");
 
-      setDrafts((prev) => sortQuestionsForExam([...prev, ...collected]));
+      setDrafts((prev) => [...prev, ...collected]);
 
       if (pdfFiles.length > 0 && collected.some((c) => c.ocrEngine === "PDF_VISUAL_CROP")) {
         const cropCount = collected.filter((c) => c.ocrEngine === "PDF_VISUAL_CROP").length;
@@ -526,24 +597,13 @@ export function ScreenshotQuestionUploader({
         </p>
         <p className="mt-1 text-xs text-[var(--fg-muted)]">
           {t(
-            "Automatically skips institute headers, footers & rough work. In Visual Crop mode, every equation, chemical formula, graph & shape is kept exactly as printed in your PDF.",
-            "संस्थान का नाम, हेडर, फुटर और रफ कार्य स्वतः हटा दिए जाते हैं। Visual Crop मोड में हर सूत्र, समीकरण, ग्राफ़ और आकृति बिल्कुल मूल PDF जैसी सुरक्षित रहती है।"
+            "Automatically separates questions and options, detects Single / Multiple / Integer / Numerical types, and leaves answers blank until you provide them. Institute headers & rough work are removed.",
+            "प्रश्न और विकल्प स्वतः अलग-अलग सेक्शन में लिखे जाते हैं, प्रश्न प्रकार (Single / Multiple / Integer) पहचाना जाता है, और जब तक आप उत्तर न दें कोई उत्तर अपने-आप नहीं चुना जाता।"
           )}
         </p>
 
-        {/* PDF Extraction Mode Switch */}
-        <div className="mt-3 inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
-          <button
-            type="button"
-            onClick={() => setPdfMode("visual")}
-            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
-              pdfMode === "visual"
-                ? "bg-[#1E3A8A] text-white"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
-          >
-            {t("Visual Crop + Text (Keeps Math & Shapes)", "Visual Crop + Text (गणित व आकृति सुरक्षित)")}
-          </button>
+        {/* PDF Extraction Mode Switch — Clean Text default (no screenshot attached) */}
+        <div className="mt-3 inline-flex flex-wrap justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
           <button
             type="button"
             onClick={() => setPdfMode("text")}
@@ -553,7 +613,18 @@ export function ScreenshotQuestionUploader({
                 : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
             }`}
           >
-            {t("Text Only", "केवल पाठ")}
+            {t("Clean Text + Options (No Screenshot)", "साफ़ टेक्स्ट + अलग विकल्प (बिना स्क्रीनशॉट)")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPdfMode("visual")}
+            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
+              pdfMode === "visual"
+                ? "bg-[#1E3A8A] text-white"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            {t("Optional: Attach PDF Crop (Diagrams)", "वैकल्पिक: PDF क्रॉप जोड़ें (चित्रों हेतु)")}
           </button>
         </div>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -608,19 +679,48 @@ export function ScreenshotQuestionUploader({
         </div>
       )}
 
-      {/* Auto-arranged Preview Queue */}
+      {/* Preview Queue */}
       {drafts.length > 0 && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-amber-500" />
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
-                {t(`Auto-Arranged Preview (${drafts.length} questions)`, `स्वतः व्यवस्थित पूर्वावलोकन (${drafts.length} प्रश्न)`)}
+                {t(`Extracted Questions (${drafts.length})`, `निकाले गए प्रश्न (${drafts.length})`)}
               </p>
             </div>
-            <Button type="button" size="sm" variant="outline" onClick={handleAutoArrange}>
-              <Wand2 className="h-3.5 w-3.5" /> {t("Re-Auto-Arrange", "फिर स्वतः व्यवस्थित करें")}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={clearAllAnswers}>
+                {t("Clear All Answers", "सभी उत्तर हटाएँ")}
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={handleAutoArrange}>
+                <Wand2 className="h-3.5 w-3.5" /> {t("Auto-Arrange by Subject", "विषय अनुसार क्रमबद्ध करें")}
+              </Button>
+            </div>
+          </div>
+
+          {/* Teacher-Supplied Answer Key Box */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+            <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+              {t("Provide Answer Key (Optional — paste whenever ready)", "उत्तर-कुंजी दर्ज करें (जब आप तैयार हों)")}
+            </p>
+            <p className="mt-0.5 text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+              {t(
+                "Example: 1-B, 2-A,C, 3-5, 4-12.5   (supports Single, Multiple A,C/ACD, Integer, Decimal, and Hindi क/ख/ग/घ)",
+                "उदाहरण: 1-B, 2-A,C, 3-5, 4-12.5   (एकल, बहुविकल्पीय, पूर्णांक, दशमलव व हिंदी क/ख/ग/घ सभी समर्थित)"
+              )}
+            </p>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={answerKeyText}
+                onChange={(e) => setAnswerKeyText(e.target.value)}
+                placeholder="1-B, 2-A,C, 3-5, 4-12.5 ..."
+                className="h-8.5 bg-[var(--surface)] text-xs"
+              />
+              <Button type="button" size="sm" onClick={applyManualAnswerKey} className="shrink-0">
+                <CheckCircle2 className="h-3.5 w-3.5" /> {t("Apply Answers", "उत्तर लागू करें")}
+              </Button>
+            </div>
           </div>
 
           {/* 1-click Math Symbol & LaTeX Toolbar */}
@@ -657,6 +757,10 @@ export function ScreenshotQuestionUploader({
               const subjObj = subjects.find((s) => s.id === d.subjectId);
               const showPromptPreview =
                 d.prompt.includes("$") || d.prompt.includes("\\(") || d.prompt.includes("\\[");
+              const selectedLabels = d.options.filter((o) => o.isCorrect).map((o) => o.label);
+              const hasAnswer = isNumeric
+                ? d.numericalAnswer !== null && d.numericalAnswer !== undefined
+                : selectedLabels.length > 0;
               return (
                 <div
                   key={`${d.fileName || "q"}-${idx}`}
@@ -689,17 +793,17 @@ export function ScreenshotQuestionUploader({
                           ? "Match"
                           : t("Single Correct", "एकल सही")}
                       </Badge>
-                      <Badge variant={d.ocrEngine === "PDF_VISUAL_CROP" ? "emerald" : "amber"}>
-                        {engineBadge(d.ocrEngine)}
+                      <Badge variant={hasAnswer ? "emerald" : "amber"}>
+                        {hasAnswer
+                          ? isNumeric
+                            ? `${t("Ans", "उत्तर")}: ${d.numericalAnswer}`
+                            : `${t("Ans", "उत्तर")}: ${selectedLabels.join(", ")}`
+                          : t("Answer Pending", "उत्तर शेष")}
                       </Badge>
+                      <Badge variant="neutral">{engineBadge(d.ocrEngine)}</Badge>
                       {d.hasDiagram && (
                         <Badge variant="cobalt">
                           {t("Shape / Diagram Kept", "आकृति सुरक्षित")}
-                        </Badge>
-                      )}
-                      {d.hasMath && d.ocrEngine === "PDF_VISUAL_CROP" && (
-                        <Badge variant="teal">
-                          {t("Math Preserved", "गणित सुरक्षित")}
                         </Badge>
                       )}
                       {d.medium === "HINDI" && <Badge variant="teal">हिंदी</Badge>}
@@ -734,74 +838,79 @@ export function ScreenshotQuestionUploader({
                     </div>
                   </div>
 
-                  <div className={`grid grid-cols-1 gap-3 ${d.imageUrl ? "md:grid-cols-12" : ""}`}>
+                  <div className="space-y-3">
                     {d.imageUrl && (
-                      <div className="md:col-span-4">
-                        <QuestionAttachment url={d.imageUrl} alt={`Question ${idx + 1}`} compact />
+                      <div className="rounded-xl border border-[var(--border)] bg-white p-2">
+                        <QuestionAttachment url={d.imageUrl} alt={`Question ${idx + 1}`} />
                       </div>
                     )}
-                    <div className={`space-y-2.5 ${d.imageUrl ? "md:col-span-8" : ""}`}>
-                      <div className="grid grid-cols-3 gap-2">
-                        <Select
-                          value={d.subjectId}
-                          onChange={(e) => {
-                            const s = subjects.find((x) => x.id === e.target.value);
-                            updateDraft(idx, {
-                              subjectId: e.target.value,
-                              subjectName: s?.name || "",
-                              chapterId: s?.chapters[0]?.id || "",
-                            });
-                          }}
-                          className="h-8 text-[11px]"
-                        >
-                          {subjects.map((s) => (
-                            <option key={s.id} value={s.id}>{s.name}</option>
-                          ))}
-                        </Select>
-                        <Select
-                          value={d.type}
-                          onChange={(e) => {
-                            const nextType = e.target.value;
-                            const num = nextType === "INTEGER" || nextType === "NUMERICAL";
-                            updateDraft(idx, {
-                              type: nextType,
-                              options: num
-                                ? []
-                                : d.options.length > 0
-                                ? d.options
-                                : ["A", "B", "C", "D"].map((l, i) => ({
-                                    label: l,
-                                    text: `Option ${l}`,
-                                    isCorrect: i === 0,
-                                  })),
-                            });
-                          }}
-                          className="h-8 text-[11px]"
-                        >
-                          <option value="SINGLE_CHOICE">Single MCQ</option>
-                          <option value="MULTIPLE_CHOICE">Multiple MCQ</option>
-                          <option value="ASSERTION_REASON">Assertion/Reason</option>
-                          <option value="INTEGER">Integer</option>
-                          <option value="NUMERICAL">Numerical</option>
-                        </Select>
-                        <Select
-                          value={d.difficulty}
-                          onChange={(e) => updateDraft(idx, { difficulty: e.target.value })}
-                          className="h-8 text-[11px]"
-                        >
-                          <option value="EASY">Easy</option>
-                          <option value="MEDIUM">Medium</option>
-                          <option value="HARD">Hard</option>
-                        </Select>
-                      </div>
 
+                    <div className="grid grid-cols-3 gap-2">
+                      <Select
+                        value={d.subjectId}
+                        onChange={(e) => {
+                          const s = subjects.find((x) => x.id === e.target.value);
+                          updateDraft(idx, {
+                            subjectId: e.target.value,
+                            subjectName: s?.name || "",
+                            chapterId: s?.chapters[0]?.id || "",
+                          });
+                        }}
+                        className="h-8 text-[11px]"
+                      >
+                        {subjects.map((s) => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </Select>
+                      <Select
+                        value={d.type}
+                        onChange={(e) => {
+                          const nextType = e.target.value;
+                          const num = nextType === "INTEGER" || nextType === "NUMERICAL";
+                          updateDraft(idx, {
+                            type: nextType,
+                            options: num
+                              ? []
+                              : d.options.length > 0
+                              ? d.options
+                              : ["A", "B", "C", "D"].map((l) => ({
+                                  label: l,
+                                  text: d.medium === "HINDI" ? `विकल्प ${l}` : `Option ${l}`,
+                                  isCorrect: false,
+                                })),
+                          });
+                        }}
+                        className="h-8 text-[11px]"
+                      >
+                        <option value="SINGLE_CHOICE">Single MCQ</option>
+                        <option value="MULTIPLE_CHOICE">Multiple MCQ</option>
+                        <option value="ASSERTION_REASON">Assertion/Reason</option>
+                        <option value="INTEGER">Integer</option>
+                        <option value="NUMERICAL">Numerical</option>
+                      </Select>
+                      <Select
+                        value={d.difficulty}
+                        onChange={(e) => updateDraft(idx, { difficulty: e.target.value })}
+                        className="h-8 text-[11px]"
+                      >
+                        <option value="EASY">Easy</option>
+                        <option value="MEDIUM">Medium</option>
+                        <option value="HARD">Hard</option>
+                      </Select>
+                    </div>
+
+                    {/* QUESTION SECTION */}
+                    <div className="space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/20 p-2.5">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                        {t("Question", "प्रश्न")}
+                      </span>
                       <Textarea
                         rows={2}
                         value={d.prompt}
                         onFocus={() => setActiveField({ idx, kind: "prompt" })}
                         onChange={(e) => updateDraft(idx, { prompt: e.target.value })}
-                        placeholder={t("Question text (extracted automatically or edit)…", "प्रश्न पाठ (स्वतः निकाला गया या संपादित करें)…")}
-                        className="text-xs"
+                        placeholder={t("Question text (extracted cleanly — edit anytime)…", "प्रश्न पाठ (स्वतः अलग किया गया — कभी भी संपादित करें)…")}
+                        className="bg-[var(--surface)] text-xs"
                       />
                       {showPromptPreview && (
                         <div className="rounded-lg border border-blue-100 bg-blue-50/40 px-2.5 py-1.5 text-xs text-[var(--fg)] dark:border-blue-900/50 dark:bg-blue-950/20">
@@ -811,61 +920,74 @@ export function ScreenshotQuestionUploader({
                           <MathText text={d.prompt} />
                         </div>
                       )}
-
-                      {isNumeric ? (
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-semibold text-[var(--fg-muted)]">
-                            {t("Correct Answer:", "सही उत्तर:")}
-                          </span>
-                          <Input
-                            type="number"
-                            step="any"
-                            value={d.numericalAnswer ?? ""}
-                            onChange={(e) =>
-                              updateDraft(idx, {
-                                numericalAnswer: e.target.value === "" ? null : Number(e.target.value),
-                              })
-                            }
-                            className="h-8 w-28 font-mono text-xs font-bold"
-                            placeholder="e.g. 5"
-                          />
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                            {d.options.map((o) => (
-                              <div key={o.label} className="space-y-1">
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setCorrectOpt(idx, o.label)}
-                                    className={`h-7 w-7 shrink-0 cursor-pointer rounded-lg border font-mono text-xs font-bold transition-colors ${
-                                      o.isCorrect
-                                        ? "border-emerald-600 bg-emerald-600 text-white"
-                                        : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                                    }`}
-                                    title="Mark as correct option"
-                                  >
-                                    {o.label}
-                                  </button>
-                                  <Input
-                                    value={o.text}
-                                    onFocus={() => setActiveField({ idx, kind: "option", label: o.label })}
-                                    onChange={(e) => updateOptionText(idx, o.label, e.target.value)}
-                                    className="h-7 text-[11px]"
-                                  />
-                                </div>
-                                {(o.text.includes("$") || o.text.includes("\\(")) && (
-                                  <div className="pl-8 text-[11px] text-[var(--fg-muted)]">
-                                    <MathText text={o.text} />
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
                     </div>
+
+                    {/* SEPARATE OPTIONS OR NUMERIC ANSWER SECTION */}
+                    {isNumeric ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/40 p-2.5 dark:border-amber-900/50 dark:bg-amber-950/20">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                          {d.type === "INTEGER"
+                            ? t("Integer Answer (leave blank until ready)", "पूर्णांक उत्तर (चाहें तो बाद में जोड़ें)")
+                            : t("Numerical Answer (leave blank until ready)", "संख्यात्मक उत्तर (चाहें तो बाद में जोड़ें)")}
+                        </span>
+                        <Input
+                          type="number"
+                          step="any"
+                          value={d.numericalAnswer ?? ""}
+                          onChange={(e) =>
+                            updateDraft(idx, {
+                              numericalAnswer: e.target.value === "" ? null : Number(e.target.value),
+                            })
+                          }
+                          className="h-8 w-32 bg-[var(--surface)] font-mono text-xs font-bold"
+                          placeholder={t("Enter answer", "उत्तर लिखें")}
+                        />
+                      </div>
+                    ) : (
+                      <div className="space-y-2 rounded-xl border border-blue-200/70 bg-blue-50/25 p-2.5 dark:border-blue-900/40 dark:bg-blue-950/15">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
+                            {t("Options", "विकल्प")}
+                          </span>
+                          <span className="text-[10px] text-[var(--fg-muted)]">
+                            {d.type === "MULTIPLE_CHOICE"
+                              ? t("Tap all correct letters when ready (none auto-selected)", "सही विकल्प(ओं) पर टैप करें (कोई स्वतः नहीं चुना गया)")
+                              : t("Tap correct letter when ready (none auto-selected)", "सही विकल्प चुनें (कोई स्वतः नहीं चुना गया)")}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {d.options.map((o) => (
+                            <div key={o.label} className="space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setCorrectOpt(idx, o.label)}
+                                  className={`h-7 w-7 shrink-0 cursor-pointer rounded-lg border font-mono text-xs font-bold transition-colors ${
+                                    o.isCorrect
+                                      ? "border-emerald-600 bg-emerald-600 text-white"
+                                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:border-[#1E3A8A] hover:text-[var(--fg)]"
+                                  }`}
+                                  title="Mark as correct option"
+                                >
+                                  {o.label}
+                                </button>
+                                <Input
+                                  value={o.text}
+                                  onFocus={() => setActiveField({ idx, kind: "option", label: o.label })}
+                                  onChange={(e) => updateOptionText(idx, o.label, e.target.value)}
+                                  className="h-7 bg-[var(--surface)] text-[11px]"
+                                />
+                              </div>
+                              {(o.text.includes("$") || o.text.includes("\\(")) && (
+                                <div className="pl-8 text-[11px] text-[var(--fg-muted)]">
+                                  <MathText text={o.text} />
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
