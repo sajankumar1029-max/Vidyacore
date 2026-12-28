@@ -18,6 +18,9 @@ import {
   Send,
   TrendingUp,
   MessageSquare,
+  UserPlus,
+  Trash2,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select, StatCard, Textarea } from "@/components/ui";
@@ -58,6 +61,15 @@ export default function ParentDashboardPage() {
   const [sentNotice, setSentNotice] = useState<string | null>(null);
   const [thread, setThread] = useState<Array<{ id: string; subject: string | null; body: string; createdAt: string; sender: { fullName: string; role: string } }>>([]);
 
+  // Add / manage multiple children inside Parent account
+  const [showAddChild, setShowAddChild] = useState(false);
+  const [addStudentName, setAddStudentName] = useState("");
+  const [addStudentId, setAddStudentId] = useState("");
+  const [addRelationship, setAddRelationship] = useState("Parent");
+  const [linkingChild, setLinkingChild] = useState(false);
+  const [linkMsg, setLinkMsg] = useState<string | null>(null);
+  const [linkErr, setLinkErr] = useState<string | null>(null);
+
   const load = useCallback(async (selected?: string) => {
     setLoading(true);
     const qs = selected ? `?studentId=${selected}` : "";
@@ -76,6 +88,53 @@ export default function ParentDashboardPage() {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleLinkChild = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLinkErr(null);
+    setLinkMsg(null);
+    if (!addStudentName.trim() || !addStudentId.trim()) {
+      setLinkErr("Enter both Student Name and Student ID / Roll Number.");
+      return;
+    }
+    setLinkingChild(true);
+    try {
+      const res = await fetch("/api/parent/children", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentName: addStudentName.trim(),
+          studentId: addStudentId.trim(),
+          relationship: addRelationship,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLinkErr(String(d.error || "Could not verify and link student."));
+        return;
+      }
+      const linked = d.child as { id: string; fullName: string; rollNumber: string };
+      setLinkMsg(`Linked ${linked.fullName} (${linked.rollNumber})!`);
+      setAddStudentName("");
+      setAddStudentId("");
+      setShowAddChild(false);
+      setChildId(linked.id);
+      await load(linked.id);
+    } finally {
+      setLinkingChild(false);
+    }
+  };
+
+  const handleUnlinkChild = async (studentId: string, name: string) => {
+    if (!confirm(`Remove ${name} from your parent account? You can re-add them anytime using their Name & Student ID.`)) {
+      return;
+    }
+    const res = await fetch(`/api/parent/children?studentId=${studentId}`, { method: "DELETE" });
+    if (res.ok) {
+      setLinkMsg(`Removed ${name} from your linked children.`);
+      await load();
+    }
+  };
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,9 +157,49 @@ export default function ParentDashboardPage() {
       {loading || !data ? (
         <LoadingState label="Loading your child's progress…" />
       ) : !data.activeChild ? (
-        <Card className="p-10 text-center">
-          <p className="text-sm font-semibold">No child account linked yet.</p>
-          <p className="mt-1 text-xs text-[var(--fg-muted)]">Contact your institute administrator to link your child.</p>
+        <Card className="mx-auto max-w-md p-6">
+          <div className="text-center">
+            <UserPlus className="mx-auto h-8 w-8 text-[#1E3A8A]" />
+            <p className="mt-3 text-base font-bold text-[var(--fg)]">Link your child&apos;s account</p>
+            <p className="mt-1 text-xs text-[var(--fg-muted)]">
+              Enter your child&apos;s exact Student Name and Student ID / Roll Number (shown on their dashboard) to view their live results, attendance, and homework.
+            </p>
+          </div>
+          {linkErr && (
+            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {linkErr}
+            </div>
+          )}
+          <form onSubmit={handleLinkChild} className="mt-4 space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Student Full Name</label>
+              <Input
+                required
+                value={addStudentName}
+                onChange={(e) => setAddStudentName(e.target.value)}
+                placeholder="e.g. Aarav Sharma"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Student ID / Roll Number</label>
+              <Input
+                required
+                value={addStudentId}
+                onChange={(e) => setAddStudentId(e.target.value)}
+                placeholder="e.g. VC27-1001"
+                className="font-mono"
+              />
+            </div>
+            <Select value={addRelationship} onChange={(e) => setAddRelationship(e.target.value)}>
+              <option value="Parent">Parent</option>
+              <option value="Father">Father</option>
+              <option value="Mother">Mother</option>
+              <option value="Guardian">Guardian</option>
+            </Select>
+            <Button type="submit" loading={linkingChild} className="w-full">
+              <UserPlus className="h-4 w-4" /> Verify &amp; Link Child
+            </Button>
+          </form>
         </Card>
       ) : (
         <>
@@ -109,7 +208,7 @@ export default function ParentDashboardPage() {
             description={`${data.activeChild.rollNumber} · ${data.activeChild.batchName} · ${trackLabel(data.activeChild.targetExam)}`}
             actions={
               <div className="flex flex-wrap items-center gap-2">
-                {data.children.length > 1 && (
+                {data.children.length > 0 && (
                   <Select
                     value={childId}
                     onChange={(e) => {
@@ -120,11 +219,20 @@ export default function ParentDashboardPage() {
                   >
                     {data.children.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.fullName} ({c.batchName})
+                        {c.fullName} ({c.rollNumber})
                       </option>
                     ))}
                   </Select>
                 )}
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setLinkErr(null);
+                    setShowAddChild(true);
+                  }}
+                >
+                  <UserPlus className="h-4 w-4" /> Add Child
+                </Button>
                 <a href={`/api/reports/export?type=student&format=xlsx&studentId=${data.activeChild.id}`}>
                   <Button variant="outline" size="sm">
                     <Download className="h-4 w-4" /> Progress Report
@@ -133,6 +241,12 @@ export default function ParentDashboardPage() {
               </div>
             }
           />
+
+          {linkMsg && (
+            <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0" /> {linkMsg}
+            </div>
+          )}
 
           {Array.isArray(data.pendingResults) && data.pendingResults.length > 0 && (
             <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
@@ -270,6 +384,102 @@ export default function ParentDashboardPage() {
             </Card>
           </div>
         </>
+      )}
+
+      {showAddChild && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[var(--fg)]">Add / Manage Children</h3>
+                <p className="text-xs text-[var(--fg-muted)]">
+                  Link another child using their exact Student Name and Student ID / Roll Number.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddChild(false)}
+                className="cursor-pointer rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {data && data.children.length > 0 && (
+              <div className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/35 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                  Linked Children ({data.children.length})
+                </p>
+                {data.children.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface)] px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-[var(--fg)]">{c.fullName}</p>
+                      <p className="font-mono text-[10px] text-[var(--fg-muted)]">
+                        {c.rollNumber} · {c.batchName}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleUnlinkChild(c.id, c.fullName)}
+                      className="cursor-pointer rounded p-1.5 text-red-500 hover:bg-red-50"
+                      title="Remove child"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {linkErr && (
+              <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {linkErr}
+              </div>
+            )}
+
+            <form onSubmit={handleLinkChild} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Student Full Name</label>
+                <Input
+                  required
+                  value={addStudentName}
+                  onChange={(e) => setAddStudentName(e.target.value)}
+                  placeholder="e.g. Diya Sharma"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Student ID / Roll Number</label>
+                <Input
+                  required
+                  value={addStudentId}
+                  onChange={(e) => setAddStudentId(e.target.value)}
+                  placeholder="e.g. VC27-1002"
+                  className="font-mono"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Relationship</label>
+                <Select value={addRelationship} onChange={(e) => setAddRelationship(e.target.value)}>
+                  <option value="Parent">Parent</option>
+                  <option value="Father">Father</option>
+                  <option value="Mother">Mother</option>
+                  <option value="Guardian">Guardian</option>
+                </Select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setShowAddChild(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={linkingChild}>
+                  <UserPlus className="h-4 w-4" /> Verify &amp; Link
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </AppShell>
   );

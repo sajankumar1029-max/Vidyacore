@@ -6,6 +6,7 @@ import { attachSessionCookie, createSession, hashPassword } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { getDashboardPathForRole } from "@/lib/utils";
 import { formatTeachingSpecialization } from "@/lib/exam-tracks";
+import { findVerifiedStudent, VerifiedStudentInfo } from "@/lib/student-lookup";
 
 const registerSchema = z.object({
   fullName: z.string().min(2).max(100),
@@ -18,6 +19,15 @@ const registerSchema = z.object({
   medium: z.enum(["ENGLISH", "HINDI"]).default("ENGLISH"),
   batchId: z.string().optional(),
   teachingSections: z.record(z.string(), z.array(z.string())).optional(),
+  children: z
+    .array(
+      z.object({
+        studentName: z.string().trim(),
+        studentId: z.string().trim(),
+        relationship: z.string().trim().max(40).optional(),
+      })
+    )
+    .optional(),
 });
 
 function matchesSubjectName(dbName: string, pickedName: string): boolean {
@@ -56,6 +66,46 @@ export async function POST(req: NextRequest) {
       }
       for (const subs of Object.values(sectionsMap)) {
         for (const s of subs || []) selectedSubjectNames.add(s);
+      }
+    }
+
+    // Verify all supplied children (Student Name + Student ID) BEFORE creating Parent account
+    const verifiedChildren: Array<VerifiedStudentInfo & { relationship: string }> = [];
+    if (parsed.data.role === "PARENT") {
+      const nonEmptyRows = (parsed.data.children || []).filter(
+        (c) => c.studentName.length > 0 || c.studentId.length > 0
+      );
+      if (nonEmptyRows.length === 0) {
+        return NextResponse.json(
+          { error: "Please enter your child's Name and Student ID / Roll Number to verify." },
+          { status: 400 }
+        );
+      }
+      const seenStudentIds = new Set<string>();
+      for (let i = 0; i < nonEmptyRows.length; i++) {
+        const row = nonEmptyRows[i];
+        if (!row.studentName || !row.studentId) {
+          return NextResponse.json(
+            { error: `Child #${i + 1}: Both Student Name and Student ID / Roll Number are required.` },
+            { status: 400 }
+          );
+        }
+        const verified = await findVerifiedStudent(row.studentId, row.studentName);
+        if (!verified) {
+          return NextResponse.json(
+            {
+              error: `Child #${i + 1} (${row.studentName} · ${row.studentId}) could not be verified. Check the exact Student Name and Roll Number / ID.`,
+            },
+            { status: 400 }
+          );
+        }
+        if (!seenStudentIds.has(verified.studentDbId)) {
+          seenStudentIds.add(verified.studentDbId);
+          verifiedChildren.push({
+            ...verified,
+            relationship: row.relationship || "Parent",
+          });
+        }
       }
     }
 
@@ -131,7 +181,25 @@ export async function POST(req: NextRequest) {
         }
       }
     } else {
-      await prisma.parent.create({ data: { userId: user.id } });
+      const parent = await prisma.parent.create({ data: { userId: user.id } });
+      for (let i = 0; i < verifiedChildren.length; i++) {
+        const child = verifiedChildren[i];
+        await prisma.parentStudentRelation.upsert({
+          where: {
+            parentId_studentId: {
+              parentId: parent.id,
+              studentId: child.studentDbId,
+            },
+          },
+          update: { relationship: child.relationship },
+          create: {
+            parentId: parent.id,
+            studentId: child.studentDbId,
+            relationship: child.relationship,
+            isPrimary: i === 0,
+          },
+        });
+      }
     }
 
     const { token, expiresAt } = await createSession(user.id, user.role);
@@ -144,6 +212,9 @@ export async function POST(req: NextRequest) {
       details: {
         role: user.role,
         ...(formattedSpecialization ? { specialization: formattedSpecialization } : {}),
+        ...(verifiedChildren.length > 0
+          ? { linkedChildren: verifiedChildren.map((c) => c.rollNumber) }
+          : {}),
       },
     });
 

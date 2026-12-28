@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   KeyRound,
   Smartphone,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import {
@@ -69,6 +71,16 @@ export default function LoginPage() {
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
   const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
+  const [childRows, setChildRows] = useState<
+    Array<{
+      studentName: string;
+      studentId: string;
+      relationship: string;
+      verifying?: boolean;
+      verifiedLabel?: string | null;
+      verifyError?: string | null;
+    }>
+  >([{ studentName: "", studentId: "", relationship: "Parent" }]);
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [info, setInfo] = useState<string | null>(null);
@@ -156,6 +168,70 @@ export default function LoginPage() {
     }
   };
 
+  const verifyChildRow = async (idx: number) => {
+    const row = childRows[idx];
+    if (!row || !row.studentName.trim() || !row.studentId.trim()) {
+      setChildRows((prev) =>
+        prev.map((r, i) =>
+          i === idx
+            ? { ...r, verifyError: "Enter both Student Name and Student ID / Roll Number.", verifiedLabel: null }
+            : r
+        )
+      );
+      return;
+    }
+    setChildRows((prev) =>
+      prev.map((r, i) => (i === idx ? { ...r, verifying: true, verifyError: null, verifiedLabel: null } : r))
+    );
+    try {
+      const res = await fetch("/api/auth/verify-student", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentName: row.studentName.trim(),
+          studentId: row.studentId.trim(),
+        }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok || !data.verified) {
+        setChildRows((prev) =>
+          prev.map((r, i) =>
+            i === idx
+              ? {
+                  ...r,
+                  verifying: false,
+                  verifiedLabel: null,
+                  verifyError: String(data.error || "Could not verify student."),
+                }
+              : r
+          )
+        );
+        return;
+      }
+      const st = data.student as { fullName: string; rollNumber: string; batchName: string };
+      setChildRows((prev) =>
+        prev.map((r, i) =>
+          i === idx
+            ? {
+                ...r,
+                verifying: false,
+                verifyError: null,
+                verifiedLabel: `Verified: ${st.fullName} (${st.rollNumber} · ${st.batchName})`,
+              }
+            : r
+        )
+      );
+    } catch {
+      setChildRows((prev) =>
+        prev.map((r, i) =>
+          i === idx
+            ? { ...r, verifying: false, verifyError: "Network error while verifying." }
+            : r
+        )
+      );
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === "login") {
@@ -172,6 +248,19 @@ export default function LoginPage() {
         if (!hasAny) {
           setError("Please select at least one class/exam section and one subject.");
           return;
+        }
+      }
+      if (role === "PARENT") {
+        const filled = childRows.filter((r) => r.studentName.trim() || r.studentId.trim());
+        if (filled.length === 0) {
+          setError("Please enter your child's Name and Student ID / Roll Number to link their account.");
+          return;
+        }
+        for (let i = 0; i < filled.length; i++) {
+          if (!filled[i].studentName.trim() || !filled[i].studentId.trim()) {
+            setError(`Child #${i + 1}: Enter both Student Name and Student ID / Roll Number.`);
+            return;
+          }
         }
       }
       setError(null);
@@ -191,6 +280,17 @@ export default function LoginPage() {
             targetExam,
             medium,
             ...(role === "TEACHER" ? { teachingSections } : {}),
+            ...(role === "PARENT"
+              ? {
+                  children: childRows
+                    .filter((r) => r.studentName.trim() && r.studentId.trim())
+                    .map((r) => ({
+                      studentName: r.studentName.trim(),
+                      studentId: r.studentId.trim(),
+                      relationship: r.relationship || "Parent",
+                    })),
+                }
+              : {}),
           }),
         });
         const data = await readJsonSafe(res);
@@ -441,6 +541,140 @@ export default function LoginPage() {
                         value={teachingSections}
                         onChange={setTeachingSections}
                       />
+                    </div>
+                  )}
+                  {role === "PARENT" && (
+                    <div className="col-span-2 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/35 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-[var(--fg)]">
+                            Verify Child / Student Account(s) <span className="text-red-500">*</span>
+                          </label>
+                          <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                            Enter your child&apos;s exact Name and Student ID / Roll Number (shown on their dashboard). You can add more than one child.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {childRows.map((row, idx) => (
+                          <div
+                            key={idx}
+                            className={`space-y-2 rounded-lg border p-2.5 ${
+                              row.verifiedLabel
+                                ? "border-emerald-300 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/20"
+                                : row.verifyError
+                                ? "border-red-300 bg-red-50/30 dark:border-red-900 dark:bg-red-950/15"
+                                : "border-[var(--border)] bg-[var(--surface)]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-[var(--fg-muted)]">
+                                Child #{idx + 1}
+                              </span>
+                              {childRows.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setChildRows((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="cursor-pointer rounded p-1 text-red-500 hover:bg-red-50"
+                                  title="Remove child"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <Input
+                                value={row.studentName}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setChildRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? { ...r, studentName: val, verifiedLabel: null, verifyError: null }
+                                        : r
+                                    )
+                                  );
+                                }}
+                                placeholder="Student Name (e.g. Aarav Sharma)"
+                                className="h-9 bg-[var(--surface)] text-xs"
+                                required
+                              />
+                              <Input
+                                value={row.studentId}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setChildRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? { ...r, studentId: val, verifiedLabel: null, verifyError: null }
+                                        : r
+                                    )
+                                  );
+                                }}
+                                placeholder="Student ID (e.g. VC27-1001)"
+                                className="h-9 bg-[var(--surface)] font-mono text-xs"
+                                required
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <select
+                                value={row.relationship}
+                                onChange={(e) =>
+                                  setChildRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx ? { ...r, relationship: e.target.value } : r
+                                    )
+                                  )
+                                }
+                                className="h-8 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-medium"
+                              >
+                                <option value="Parent">Parent</option>
+                                <option value="Father">Father</option>
+                                <option value="Mother">Mother</option>
+                                <option value="Guardian">Guardian</option>
+                              </select>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={row.verifying}
+                                onClick={() => verifyChildRow(idx)}
+                                className="h-8 text-[11px]"
+                              >
+                                {row.verifying ? "Verifying…" : row.verifiedLabel ? "Re-verify" : "Verify Child"}
+                              </Button>
+                            </div>
+                            {row.verifiedLabel && (
+                              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> {row.verifiedLabel}
+                              </p>
+                            )}
+                            {row.verifyError && (
+                              <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                                {row.verifyError}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setChildRows((prev) => [
+                            ...prev,
+                            { studentName: "", studentId: "", relationship: "Parent" },
+                          ])
+                        }
+                        className="w-full text-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Another Child
+                      </Button>
                     </div>
                   )}
                 </div>
