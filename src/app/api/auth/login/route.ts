@@ -69,7 +69,12 @@ export async function POST(req: NextRequest) {
 
     if (!user.isActive) {
       return NextResponse.json(
-        { error: "This account is deactivated. Contact your institute administrator." },
+        {
+          error:
+            user.role === "STUDENT"
+              ? "Your account is awaiting School Admin approval (or is deactivated). Once approved, you can sign in."
+              : "This account is deactivated. Contact your institute administrator.",
+        },
         { status: 403 }
       );
     }

@@ -30,6 +30,7 @@ import {
 } from "recharts";
 import { AppShell } from "@/components/AppShell";
 import { Badge, Button, Card, Input, LoadingState, PageHeader, Select, StatCard } from "@/components/ui";
+import { SchoolStudentInvitesPanel } from "@/components/SchoolStudentInvitesPanel";
 
 interface SchoolInfo {
   id: string;
@@ -124,7 +125,8 @@ export default function SchoolProfilePage() {
   const params = useParams<{ id: string }>();
   const schoolId = String(params?.id || "");
 
-  const [tab, setTab] = useState<"overview" | "students" | "fees" | "attendance">("overview");
+  const [tab, setTab] = useState<"overview" | "students" | "fees" | "attendance" | "approvals">("overview");
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [school, setSchool] = useState<SchoolInfo | null>(null);
   const [summary, setSummary] = useState<SchoolSummary | null>(null);
   const [classes, setClasses] = useState<Array<{ id: string; name: string; level: number }>>([]);
@@ -206,8 +208,27 @@ export default function SchoolProfilePage() {
   }, [schoolId, classFilter, feeFilter, searchQ, attDate, bulkClassId]);
 
   useEffect(() => {
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const tParam = qs.get("tab");
+      if (tParam === "approvals" || tParam === "students" || tParam === "fees" || tParam === "attendance") {
+        setTab(tParam);
+      }
+    } catch {
+      // ignore
+    }
+    if (schoolId) {
+      fetch(`/api/admin/schools/${schoolId}/student-invites`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d && typeof d.pendingCount === "number") {
+            setPendingApprovalsCount(d.pendingCount);
+          }
+        })
+        .catch(() => {});
+    }
     load();
-  }, [load]);
+  }, [load, schoolId]);
 
   const openFeeForStudent = (st?: StudentRow) => {
     setFeeStudentId(st?.id || students[0]?.id || "");
@@ -514,6 +535,13 @@ export default function SchoolProfilePage() {
           { id: "students", label: `Students (${students.length})` },
           { id: "fees", label: `Fee Collection (${payments.length})` },
           { id: "attendance", label: "Class Attendance" },
+          {
+            id: "approvals",
+            label:
+              pendingApprovalsCount > 0
+                ? `Student Invites & Approvals (${pendingApprovalsCount})`
+                : "Student Invites & Approvals",
+          },
         ] as const).map((tItem) => (
           <button
             key={tItem.id}
@@ -522,6 +550,8 @@ export default function SchoolProfilePage() {
             className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
               tab === tItem.id
                 ? "bg-[#1E3A8A] text-white"
+                : tItem.id === "approvals" && pendingApprovalsCount > 0
+                ? "bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-200"
                 : "text-[var(--fg-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--fg)]"
             }`}
           >
@@ -921,6 +951,18 @@ export default function SchoolProfilePage() {
             </table>
           </div>
         </Card>
+      )}
+
+      {/* TAB 5: STUDENT INVITES & APPROVALS */}
+      {tab === "approvals" && school && (
+        <SchoolStudentInvitesPanel
+          schoolId={school.id}
+          schoolName={school.name}
+          classes={classes}
+          onChanged={(cnt) => {
+            setPendingApprovalsCount(cnt);
+          }}
+        />
       )}
 
       {/* MODAL: RECORD FEE PAYMENT */}
