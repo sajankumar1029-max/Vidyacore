@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ApprovalStatus, ExamTrack, TestCategory } from "@prisma/client";
 import { requireApiUser, isAdminRole } from "@/lib/auth";
 import { mediumFilterForUser, normalizeMedium } from "@/lib/medium";
+import { sortQuestionsForExam } from "@/lib/question-parser";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog, sendNotification } from "@/lib/audit";
 
@@ -201,9 +202,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No valid questions selected." }, { status: 400 });
     }
 
-    // Group questions into sections by subject
-    const bySubject = new Map<string, { subjectName: string; qs: typeof questions }>();
-    for (const q of questions) {
+    // Group and auto-arrange questions into sections by subject (Physics -> Chemistry -> Maths -> Biology)
+    const sortedAll = sortQuestionsForExam(
+      questions.map((q) => ({ ...q, subjectName: q.subject.name, fileName: q.prompt }))
+    );
+    const bySubject = new Map<string, { subjectName: string; qs: typeof sortedAll }>();
+    for (const q of sortedAll) {
       const entry = bySubject.get(q.subjectId) ?? { subjectName: q.subject.name, qs: [] };
       entry.qs.push(q);
       bySubject.set(q.subjectId, entry);

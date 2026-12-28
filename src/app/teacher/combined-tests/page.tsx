@@ -14,9 +14,15 @@ import {
   Unlock,
   Layers,
   X,
+  ImagePlus,
+  Wand2,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useLang } from "@/components/LanguageContext";
+import {
+  ScreenshotDraftItem,
+  ScreenshotQuestionUploader,
+} from "@/components/ScreenshotQuestionUploader";
 import {
   Badge,
   Button,
@@ -49,6 +55,7 @@ interface CombinedQuestion {
   question: {
     id: string;
     prompt: string;
+    imageUrl?: string | null;
     type: string;
     difficulty: string;
     medium: string;
@@ -126,8 +133,8 @@ function CombinedTestsInner() {
   >([]);
   const [creating, setCreating] = useState(false);
 
-  // Section modal: pick from bank or write new question
-  const [modalSec, setModalSec] = useState<{ sec: CombinedSection; mode: "bank" | "write" } | null>(null);
+  // Section modal: pick from bank, write new question, or upload photo/screenshot
+  const [modalSec, setModalSec] = useState<{ sec: CombinedSection; mode: "bank" | "write" | "photo" } | null>(null);
   const [bankQs, setBankQs] = useState<BankQ[]>([]);
   const [bankSearch, setBankSearch] = useState("");
   const [pickedIds, setPickedIds] = useState<string[]>([]);
@@ -701,12 +708,34 @@ function CombinedTestsInner() {
                           <div className="flex flex-wrap gap-2">
                             {sec.status !== "READY" && (
                               <>
+                                <Button size="sm" variant="outline" onClick={() => setModalSec({ sec, mode: "photo" })}>
+                                  <ImagePlus className="h-3.5 w-3.5 text-blue-600" /> {t("Photo / Screenshot", "फ़ोटो / स्क्रीनशॉट")}
+                                </Button>
                                 <Button size="sm" variant="outline" onClick={() => openBankModal(sec, activeTest)}>
                                   <BookOpen className="h-3.5 w-3.5" /> {t("Add from Bank", "बैंक से जोड़ें")}
                                 </Button>
                                 <Button size="sm" onClick={() => openWriteModal(sec)}>
                                   <PenLine className="h-3.5 w-3.5" /> {t("Write Question", "नया प्रश्न लिखें")}
                                 </Button>
+                                {sec.questions.length > 1 && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={async () => {
+                                      const res = await fetch(`/api/tests/${activeTest.id}/sections/${sec.id}`, {
+                                        method: "PATCH",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ action: "AUTO_ARRANGE" }),
+                                      });
+                                      if (res.ok) {
+                                        setMsg(t(`Auto-arranged "${sec.name}" by question type & difficulty.`, `"${sec.name}" स्वतः व्यवस्थित किया गया।`));
+                                        await loadAll();
+                                      }
+                                    }}
+                                  >
+                                    <Wand2 className="h-3.5 w-3.5" /> {t("Auto-Arrange", "स्वतः व्यवस्थित")}
+                                  </Button>
+                                )}
                               </>
                             )}
                             <Button size="sm" variant={sec.status === "READY" ? "outline" : "ghost"} onClick={() => toggleSectionStatus(sec)}>
@@ -725,7 +754,7 @@ function CombinedTestsInner() {
                         {sec.questions.length === 0 ? (
                           <p className="rounded-xl border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--fg-muted)]">
                             {editable
-                              ? t("No questions yet. Add from the Question Bank or write a new question for this section.", "अभी कोई प्रश्न नहीं है। प्रश्न बैंक से जोड़ें या नया प्रश्न लिखें।")
+                              ? t("No questions yet. Upload a screenshot/photo, pick from Question Bank, or write a new question.", "अभी कोई प्रश्न नहीं है। फ़ोटो/स्क्रीनशॉट अपलोड करें, बैंक से जोड़ें या नया लिखें।")
                               : t("Waiting for assigned teacher to add questions to this section.", "संबंधित शिक्षक द्वारा प्रश्न जोड़ने की प्रतीक्षा है।")}
                           </p>
                         ) : (
@@ -734,16 +763,24 @@ function CombinedTestsInner() {
                               key={tq.id}
                               className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border)] p-3"
                             >
-                              <div className="min-w-0">
+                              <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="font-mono text-xs font-bold text-[#1E3A8A] dark:text-blue-400">
                                     Q{qIdx + 1}.
                                   </span>
                                   <Badge variant="neutral">{localizeQuestionType(tq.question.type, lang)}</Badge>
                                   <Badge variant="neutral">{localizeDifficulty(tq.question.difficulty, lang)}</Badge>
+                                  {tq.question.imageUrl && <Badge variant="cobalt">{t("Photo", "फ़ोटो")}</Badge>}
                                   <span className="text-[10px] text-[var(--fg-muted)]">{tq.question.chapter.name}</span>
                                 </div>
                                 <p className="mt-1 text-xs text-[var(--fg)]">{tq.question.prompt}</p>
+                                {tq.question.imageUrl && (
+                                  <img
+                                    src={tq.question.imageUrl}
+                                    alt={`Q${qIdx + 1}`}
+                                    className="mt-2 max-h-36 rounded-lg border border-[var(--border)] bg-slate-50 object-contain"
+                                  />
+                                )}
                               </div>
                               {editable && sec.status !== "READY" && (
                                 <button
@@ -774,7 +811,9 @@ function CombinedTestsInner() {
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-[var(--fg)]">
-                  {modalSec.mode === "bank"
+                  {modalSec.mode === "photo"
+                    ? t(`Upload Question Photos / Screenshots — ${modalSec.sec.name}`, `फ़ोटो / स्क्रीनशॉट से प्रश्न जोड़ें — ${modalSec.sec.name}`)
+                    : modalSec.mode === "bank"
                     ? t(`Add Questions to ${modalSec.sec.name}`, `${modalSec.sec.name} में प्रश्न जोड़ें`)
                     : t(`Write New Question — ${modalSec.sec.name}`, `नया प्रश्न लिखें — ${modalSec.sec.name}`)}
                 </h3>
@@ -787,7 +826,35 @@ function CombinedTestsInner() {
               </button>
             </div>
 
-            {modalSec.mode === "bank" ? (
+            {modalSec.mode === "photo" ? (
+              <ScreenshotQuestionUploader
+                subjects={catalog.subjects}
+                defaultSubjectId={modalSec.sec.subjectId || undefined}
+                defaultMedium={activeTest.medium}
+                examTrack={activeTest.examTrack}
+                onCancel={() => setModalSec(null)}
+                onSave={async (items: ScreenshotDraftItem[]) => {
+                  const res = await fetch(
+                    `/api/tests/${activeTest.id}/sections/${modalSec.sec.id}/questions`,
+                    {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ questions: items }),
+                    }
+                  );
+                  const d = await res.json();
+                  if (!res.ok) throw new Error(d.error || "Failed to save screenshot questions.");
+                  setMsg(
+                    t(
+                      `Saved & auto-arranged ${d.added} screenshot question(s) into "${modalSec.sec.name}".`,
+                      `"${modalSec.sec.name}" में ${d.added} फ़ोटो प्रश्न स्वतः व्यवस्थित कर जोड़े गए।`
+                    )
+                  );
+                  setModalSec(null);
+                  await loadAll();
+                }}
+              />
+            ) : modalSec.mode === "bank" ? (
               <div className="space-y-4">
                 <Input
                   value={bankSearch}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { sendNotification } from "@/lib/audit";
+import { sortQuestionsForExam } from "@/lib/question-parser";
 
 async function recalcTotalMarks(testId: string) {
   const sections = await prisma.testSection.findMany({
@@ -44,6 +45,33 @@ export async function PATCH(
   }
 
   const body = await req.json();
+
+  if (body.action === "AUTO_ARRANGE") {
+    const tqs = await prisma.testQuestion.findMany({
+      where: { sectionId },
+      include: {
+        question: {
+          select: { type: true, difficulty: true, prompt: true, subject: { select: { name: true } } },
+        },
+      },
+    });
+    const arranged = sortQuestionsForExam(
+      tqs.map((tq) => ({
+        id: tq.id,
+        subjectName: tq.question.subject.name,
+        type: tq.question.type,
+        difficulty: tq.question.difficulty,
+        fileName: tq.question.prompt,
+      }))
+    );
+    for (let i = 0; i < arranged.length; i++) {
+      await prisma.testQuestion.update({
+        where: { id: arranged[i].id },
+        data: { orderIndex: i },
+      });
+    }
+    return NextResponse.json({ ok: true, arrangedCount: arranged.length });
+  }
   const data: Record<string, unknown> = {};
   if (body.status === "OPEN" || body.status === "READY") data.status = body.status;
   if (typeof body.name === "string" && body.name.trim().length >= 2) data.name = body.name.trim();

@@ -11,6 +11,7 @@ import { localizeDifficulty, localizeQuestionType, localizeTrack } from "@/lib/i
 interface QItem {
   id: string;
   prompt: string;
+  imageUrl?: string | null;
   type: string;
   difficulty: string;
   examTrack: string;
@@ -257,6 +258,15 @@ function PracticeInner() {
                     </div>
 
                     <p className="mt-3 whitespace-pre-line text-sm font-medium leading-relaxed text-[var(--fg)]">{q.prompt}</p>
+                    {q.imageUrl && (
+                      <a href={q.imageUrl} target="_blank" rel="noreferrer" className="mt-3 block">
+                        <img
+                          src={q.imageUrl}
+                          alt="Question diagram"
+                          className="max-h-72 rounded-xl border border-[var(--border)] bg-white object-contain p-1 dark:bg-slate-900"
+                        />
+                      </a>
+                    )}
 
                     <div className="mt-4">
                       {isNum ? (

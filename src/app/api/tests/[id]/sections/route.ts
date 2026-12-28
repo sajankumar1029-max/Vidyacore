@@ -28,6 +28,7 @@ export async function GET(
                 select: {
                   id: true,
                   prompt: true,
+                  imageUrl: true,
                   type: true,
                   difficulty: true,
                   medium: true,

@@ -82,7 +82,8 @@ const createQSchema = z.object({
   medium: z.enum(["ENGLISH", "HINDI", "BILINGUAL"]).default("ENGLISH"),
   type: z.nativeEnum(QuestionType),
   difficulty: z.nativeEnum(Difficulty),
-  prompt: z.string().min(5),
+  prompt: z.string().min(3),
+  imageUrl: z.string().optional().nullable(),
   paragraphText: z.string().optional(),
   numericalAnswer: z.number().nullable().optional(),
   positiveMarks: z.number().default(4),
@@ -106,7 +107,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message || "Invalid question" }, { status: 400 });
   }
   const d = parsed.data;
-  const contentHash = createHash("sha256").update(d.prompt.trim().toLowerCase()).digest("hex").slice(0, 24);
+  const hashSeed = d.imageUrl ? `${d.prompt.trim().toLowerCase()}:${d.imageUrl}` : d.prompt.trim().toLowerCase();
+  const contentHash = createHash("sha256").update(hashSeed).digest("hex").slice(0, 24);
 
   const dup = await prisma.question.findFirst({ where: { contentHash } });
   if (dup) {
@@ -123,6 +125,7 @@ export async function POST(req: NextRequest) {
       type: d.type,
       difficulty: d.difficulty,
       prompt: d.prompt,
+      imageUrl: d.imageUrl || undefined,
       paragraphText: d.paragraphText,
       numericalAnswer: d.numericalAnswer ?? null,
       positiveMarks: d.positiveMarks,

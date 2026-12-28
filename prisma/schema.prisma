@@ -495,6 +495,7 @@ model Question {
   type           QuestionType
   difficulty     Difficulty
   prompt         String
+  imageUrl       String?
   paragraphText  String?
   matchPairs     Json?
   numericalAnswer Float?

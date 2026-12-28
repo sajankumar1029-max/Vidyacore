@@ -2,8 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, ClipboardList, FileCheck2, Users } from "lucide-react";
+import { CheckCircle2, ClipboardList, FileCheck2, Users, ImagePlus } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import {
+  ScreenshotDraftItem,
+  ScreenshotQuestionUploader,
+} from "@/components/ScreenshotQuestionUploader";
 import { Badge, Button, Card, Input, PageHeader, Select, Textarea } from "@/components/ui";
 
 interface Catalog {
@@ -13,6 +17,7 @@ interface Catalog {
 interface QLite {
   id: string;
   prompt: string;
+  imageUrl?: string | null;
   type: string;
   difficulty: string;
   subject: { name: string };
@@ -292,9 +297,65 @@ export default function TeacherManagePage() {
               </label>
             </div>
 
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)]/30 p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-[var(--fg)]">
+                    <ImagePlus className="mr-1.5 inline h-4 w-4 text-blue-600" />
+                    Add Questions via Photo / Screenshot (Auto-Arrange)
+                  </p>
+                  <p className="text-[11px] text-[var(--fg-muted)]">
+                    Upload or paste screenshots of questions — VidyaCore detects subject/type, arranges them in exam order, and adds them right into this test.
+                  </p>
+                </div>
+              </div>
+              <ScreenshotQuestionUploader
+                subjects={catalog.subjects}
+                defaultMedium={tMedium}
+                examTrack={tTrack}
+                saveLabel="Save Photos & Auto-Add to Test"
+                onSave={async (items: ScreenshotDraftItem[]) => {
+                  const newIds: string[] = [];
+                  for (const item of items) {
+                    const subj = catalog.subjects.find((s) => s.id === item.subjectId) || catalog.subjects[0];
+                    const chapId = item.chapterId || subj?.chapters[0]?.id;
+                    if (!subj || !chapId) continue;
+                    const res = await fetch("/api/questions", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        subjectId: subj.id,
+                        chapterId: chapId,
+                        examTrack: tTrack,
+                        medium: item.medium || tMedium,
+                        type: item.type,
+                        difficulty: item.difficulty,
+                        prompt: item.prompt,
+                        imageUrl: item.imageUrl,
+                        options: item.options,
+                        numericalAnswer: item.numericalAnswer,
+                        positiveMarks: Number(tPos),
+                        negativeMarks: Number(tNeg),
+                      }),
+                    });
+                    if (res.ok) {
+                      const created = await res.json();
+                      if (created.question?.id) newIds.push(created.question.id);
+                    }
+                  }
+                  if (newIds.length > 0) {
+                    const qRes = await fetch("/api/questions").then((r) => r.json());
+                    setQuestions(qRes.questions || []);
+                    setSelectedQs((prev) => Array.from(new Set([...prev, ...newIds])));
+                    setMsg(`Saved & auto-arranged ${newIds.length} screenshot question(s) into this test!`);
+                  }
+                }}
+              />
+            </div>
+
             <div className="border-t border-[var(--border)] pt-4">
               <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
-                Select Questions ({selectedQs.length} selected · {selectedQs.length * tPos} total marks)
+                Select Questions ({selectedQs.length} selected · {selectedQs.length * tPos} total marks · auto-arranged by subject, type &amp; difficulty)
               </p>
               <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                 {questions.map((q) => {
@@ -312,8 +373,12 @@ export default function TeacherManagePage() {
                           <Badge variant="cobalt">{q.subject.name}</Badge>
                           <Badge variant="neutral">{q.type}</Badge>
                           <Badge variant={q.difficulty === "HARD" ? "crimson" : "emerald"}>{q.difficulty}</Badge>
+                          {q.imageUrl && <Badge variant="amber">Photo</Badge>}
                         </div>
                         <p className="line-clamp-2 text-[var(--fg)]">{q.prompt}</p>
+                        {q.imageUrl && (
+                          <img src={q.imageUrl} alt="Question preview" className="mt-1.5 max-h-24 rounded-lg border border-[var(--border)] bg-slate-50 object-contain" />
+                        )}
                       </div>
                     </label>
                   );

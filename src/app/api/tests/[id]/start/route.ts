@@ -30,6 +30,7 @@ export async function POST(
                   type: true,
                   difficulty: true,
                   prompt: true,
+                  imageUrl: true,
                   paragraphText: true,
                   matchPairs: true,
                   positiveMarks: true,

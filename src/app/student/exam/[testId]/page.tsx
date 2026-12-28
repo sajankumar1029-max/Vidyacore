@@ -22,6 +22,7 @@ interface CBTQuestion {
   type: string;
   difficulty: string;
   prompt: string;
+  imageUrl?: string | null;
   paragraphText?: string | null;
   matchPairs?: Array<{ left: string; right: string }> | null;
   positiveMarks: number;
@@ -423,6 +424,21 @@ export default function CBTExamPage() {
             <p className="whitespace-pre-line text-base font-medium leading-relaxed text-[var(--fg)]">
               {curQ.prompt}
             </p>
+
+            {curQ.imageUrl && (
+              <div className="mt-4 overflow-hidden rounded-xl border border-[var(--border)] bg-white p-2 dark:bg-slate-900">
+                <a href={curQ.imageUrl} target="_blank" rel="noreferrer" title={t("Open full image", "पूरा चित्र देखें")}>
+                  <img
+                    src={curQ.imageUrl}
+                    alt={t("Question image", "प्रश्न का चित्र")}
+                    className="mx-auto max-h-96 w-auto rounded-lg object-contain"
+                  />
+                </a>
+                <p className="mt-1 text-center text-[10px] text-[var(--fg-muted)]">
+                  {t("Tap image to open full size", "ज़ूम करने के लिए चित्र पर टैप करें")}
+                </p>
+              </div>
+            )}
 
             {Array.isArray(curQ.matchPairs) && curQ.matchPairs.length > 0 && (
               <div className="mt-4 overflow-hidden rounded-xl border border-[var(--border)]">

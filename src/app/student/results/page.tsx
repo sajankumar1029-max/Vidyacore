@@ -51,6 +51,7 @@ function ResultsInner() {
             question: {
               id: string;
               prompt: string;
+              imageUrl?: string | null;
               type: string;
               difficulty: string;
               numericalAnswer: number | null;
@@ -207,6 +208,15 @@ function ResultsInner() {
                   <span className="text-[11px] font-mono text-[var(--fg-muted)]">{a?.timeSpentSec ?? 0}s</span>
                 </div>
                 <p className="mt-2 whitespace-pre-line text-sm font-medium text-[var(--fg)]">{q.prompt}</p>
+                {q.imageUrl && (
+                  <a href={q.imageUrl} target="_blank" rel="noreferrer" className="mt-2 block">
+                    <img
+                      src={q.imageUrl}
+                      alt="Question image"
+                      className="max-h-72 rounded-xl border border-[var(--border)] bg-white object-contain p-1 dark:bg-slate-900"
+                    />
+                  </a>
+                )}
                 {q.type === "INTEGER" || q.type === "NUMERICAL" ? (
                   <p className="mt-2 text-xs">
                     {t("Your answer", "आपका उत्तर")}: <span className="font-mono font-bold">{a?.numericAnswer ?? "—"}</span> · {t("Correct", "सही उत्तर")}: <span className="font-mono font-bold text-emerald-600">{q.numericalAnswer}</span>
