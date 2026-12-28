@@ -52,6 +52,105 @@ interface InviteView {
   status: "ACTIVE" | "USED" | "EXPIRED" | "REVOKED";
 }
 
+function buildTeacherInvitationMessage(
+  meta: {
+    url: string;
+    instituteName: string;
+    label: string;
+    expiresAt: string;
+    singleUse: boolean;
+    prefillEmail: string | null;
+  },
+  lang: "EN" | "HI" | "BOTH"
+): string {
+  const expiryStr = new Date(meta.expiresAt).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+  const roleLine =
+    meta.label && meta.label !== "Faculty Onboarding Link" ? meta.label : "Faculty";
+  const emailNoteEn = meta.prefillEmail
+    ? `\n• Please register using this email: ${meta.prefillEmail}`
+    : "";
+  const emailNoteHi = meta.prefillEmail
+    ? `\n• कृपया इसी ईमेल से पंजीकरण करें: ${meta.prefillEmail}`
+    : "";
+  const useNoteEn = meta.singleUse ? "Single-use personal link" : "Faculty onboarding link";
+  const useNoteHi = meta.singleUse
+    ? "यह केवल एक बार उपयोग योग्य व्यक्तिगत लिंक है"
+    : "यह फ़ैकल्टी ऑनबोर्डिंग लिंक है";
+
+  if (lang === "EN") {
+    return [
+      `Dear Teacher,`,
+      ``,
+      `You are warmly invited to join *${meta.instituteName}* (${roleLine}) on *VidyaCore*.`,
+      ``,
+      `Direct Joining Link:`,
+      `${meta.url}`,
+      ``,
+      `How to join (takes 2 minutes):`,
+      `1. Open the link above`,
+      `2. Enter your Name, Email, Mobile Number & create a password`,
+      `3. Select your Teaching Medium (English / Hindi / Both), Classes & Subjects`,
+      `4. Submit — your Teacher Dashboard will open automatically`,
+      ``,
+      `Important:`,
+      `• Valid until: ${expiryStr}`,
+      `• ${useNoteEn} — please do not forward it publicly${emailNoteEn}`,
+      ``,
+      `Warm regards,`,
+      `${meta.instituteName} Admin`,
+    ].join("\n");
+  }
+
+  if (lang === "HI") {
+    return [
+      `आदरणीय शिक्षक जी,`,
+      ``,
+      `आपको *${meta.instituteName}* (${roleLine}) की फ़ैकल्टी टीम में *VidyaCore* पर जुड़ने के लिए सादर आमंत्रित किया जाता है।`,
+      ``,
+      `सीधे जुड़ने का लिंक:`,
+      `${meta.url}`,
+      ``,
+      `जुड़ने की प्रक्रिया (केवल 2 मिनट):`,
+      `1. ऊपर दिए गए लिंक को खोलें`,
+      `2. अपना नाम, ईमेल, मोबाइल नंबर और नया पासवर्ड दर्ज करें`,
+      `3. शिक्षण माध्यम (English / हिंदी / दोनों), कक्षाएँ और विषय चुनें`,
+      `4. सबमिट करें — आपका Teacher Dashboard अपने आप खुल जाएगा`,
+      ``,
+      `महत्वपूर्ण सूचना:`,
+      `• अंतिम तिथि: ${expiryStr}`,
+      `• ${useNoteHi} — कृपया इसे सार्वजनिक रूप से साझा न करें${emailNoteHi}`,
+      ``,
+      `सादर,`,
+      `${meta.instituteName} प्रशासन`,
+    ].join("\n");
+  }
+
+  return [
+    `Dear Teacher / आदरणीय शिक्षक जी,`,
+    ``,
+    `You are warmly invited to join *${meta.instituteName}* (${roleLine}) on *VidyaCore*.`,
+    `आपको *${meta.instituteName}* (${roleLine}) में *VidyaCore* पर जुड़ने के लिए आमंत्रित किया जाता है।`,
+    ``,
+    `Direct Joining Link / सीधे जुड़ने का लिंक:`,
+    `${meta.url}`,
+    ``,
+    `Steps / जुड़ने की प्रक्रिया:`,
+    `1. Open the link above / ऊपर दिया गया लिंक खोलें`,
+    `2. Enter Name, Email, Mobile & Password / नाम, ईमेल, मोबाइल व पासवर्ड दर्ज करें`,
+    `3. Select Medium (English / Hindi / Both), Classes & Subjects / माध्यम, कक्षा व विषय चुनें`,
+    `4. Submit to open your Teacher Dashboard / सबमिट करते ही डैशबोर्ड खुल जाएगा`,
+    ``,
+    `Valid until / अंतिम तिथि: ${expiryStr} · ${useNoteEn}${emailNoteEn}`,
+    ``,
+    `Warm regards / सादर,`,
+    `${meta.instituteName} Admin`,
+  ].join("\n");
+}
+
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [allTeachers, setAllTeachers] = useState<UserRow[]>([]);
@@ -87,7 +186,18 @@ export default function AdminUsersPage() {
   const [inviteSingleUse, setInviteSingleUse] = useState(true);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
+  const [generatedInvite, setGeneratedInvite] = useState<{
+    url: string;
+    instituteName: string;
+    label: string;
+    expiresAt: string;
+    singleUse: boolean;
+    prefillEmail: string | null;
+  } | null>(null);
+  const [inviteLang, setInviteLang] = useState<"EN" | "HI" | "BOTH">("BOTH");
+  const [inviteMessage, setInviteMessage] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedMessage, setCopiedMessage] = useState(false);
 
   // Replace teacher modal state
   const [replaceTarget, setReplaceTarget] = useState<UserRow | null>(null);
@@ -214,16 +324,35 @@ export default function AdminUsersPage() {
         setErrMsg(data.error || "Could not generate invite link.");
         return;
       }
-      setGeneratedUrl(data.inviteUrl);
+      const meta = {
+        url: String(data.inviteUrl),
+        instituteName: String(data.instituteName || "VidyaCore"),
+        label: String(data.invite?.label || "Faculty Onboarding Link"),
+        expiresAt: String(data.invite?.expiresAt || new Date(Date.now() + 7 * 86400000).toISOString()),
+        singleUse: (data.invite?.maxUses ?? 1) === 1,
+        prefillEmail: (data.invite?.prefillEmail as string | null) ?? null,
+      };
+      setGeneratedUrl(meta.url);
+      setGeneratedInvite(meta);
+      setInviteMessage(buildTeacherInvitationMessage(meta, inviteLang));
       setCopiedUrl(false);
+      setCopiedMessage(false);
       setInviteLabel("");
       setInviteEmail("");
-      setMsg("Direct teacher invite link created! Share it via Copy, WhatsApp, or Email.");
+      setMsg("Direct teacher invite link & message ready! Share via Copy, WhatsApp, or Email.");
       load();
     } catch {
       setErrMsg("Network error while creating invite link.");
     } finally {
       setCreatingInvite(false);
+    }
+  };
+
+  const switchInviteLang = (nextLang: "EN" | "HI" | "BOTH") => {
+    setInviteLang(nextLang);
+    if (generatedInvite) {
+      setInviteMessage(buildTeacherInvitationMessage(generatedInvite, nextLang));
+      setCopiedMessage(false);
     }
   };
 
@@ -237,21 +366,26 @@ export default function AdminUsersPage() {
     }
   };
 
-  const copyInviteUrl = async (url: string) => {
+  const copyToClipboard = async (text: string, kind: "url" | "message") => {
     try {
-      await navigator.clipboard.writeText(url);
-      setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 2500);
+      await navigator.clipboard.writeText(text);
     } catch {
       // Fallback for older browsers / iPad permissions
-      const input = document.createElement("input");
-      input.value = url;
-      document.body.appendChild(input);
-      input.select();
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
       document.execCommand("copy");
-      document.body.removeChild(input);
+      document.body.removeChild(area);
+    }
+    if (kind === "url") {
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2500);
+    } else {
+      setCopiedMessage(true);
+      setTimeout(() => setCopiedMessage(false), 2500);
     }
   };
 
@@ -352,17 +486,21 @@ export default function AdminUsersPage() {
     (t) => t.isActive && t.teacherProfile && t.teacherProfile.id !== replaceTarget?.teacherProfile?.id
   );
 
+  const emailSubject = generatedInvite
+    ? `Invitation to Join ${generatedInvite.instituteName} (${
+        generatedInvite.label && generatedInvite.label !== "Faculty Onboarding Link"
+          ? generatedInvite.label
+          : "Faculty"
+      }) — VidyaCore`
+    : "VidyaCore Faculty Joining Invitation";
+  const shareBodyText = inviteMessage || generatedUrl || "";
   const whatsappShareUrl = generatedUrl
-    ? `https://wa.me/?text=${encodeURIComponent(
-        `Hello! You are invited to join VidyaCore as Faculty. Please open this direct link to enter your details and start teaching:\n\n${generatedUrl}`
-      )}`
+    ? `https://wa.me/?text=${encodeURIComponent(shareBodyText)}`
     : "#";
   const mailtoShareUrl = generatedUrl
-    ? `mailto:${encodeURIComponent(inviteEmail || "")}?subject=${encodeURIComponent(
-        "VidyaCore Faculty Joining Link"
-      )}&body=${encodeURIComponent(
-        `Hello,\n\nPlease use this direct joining link to enter your details and activate your teacher account on VidyaCore:\n\n${generatedUrl}\n\nThank you.`
-      )}`
+    ? `mailto:${encodeURIComponent(generatedInvite?.prefillEmail || "")}?subject=${encodeURIComponent(
+        emailSubject
+      )}&body=${encodeURIComponent(shareBodyText.replace(/\*/g, ""))}`
     : "#";
 
   const inviteBadgeVariant = (status: InviteView["status"]) => {
@@ -515,43 +653,97 @@ export default function AdminUsersPage() {
         </form>
 
         {generatedUrl && (
-          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/30">
-            <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-200">
-              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              Ready to share! Copy or send this link directly to the teacher (shown once for security):
-            </p>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                readOnly
-                value={generatedUrl}
-                onFocus={(e) => e.currentTarget.select()}
-                className="h-9 flex-1 rounded-lg border border-emerald-300 bg-white px-3 font-mono text-xs text-slate-800 dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-100"
-              />
-              <div className="flex flex-wrap gap-2">
+          <div className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                Ready-to-Send Invitation Message &amp; Link (shown once for security)
+              </p>
+              <div className="inline-flex rounded-lg border border-emerald-200 bg-white p-0.5 text-[11px] font-semibold dark:border-emerald-800 dark:bg-slate-900">
+                {([
+                  { key: "BOTH", label: "Bilingual (EN + HI)" },
+                  { key: "EN", label: "English" },
+                  { key: "HI", label: "हिंदी" },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => switchInviteLang(opt.key)}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 transition-colors ${
+                      inviteLang === opt.key
+                        ? "bg-emerald-700 text-white"
+                        : "text-slate-600 hover:bg-emerald-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-emerald-900/80 dark:text-emerald-200/80">
+                Direct Link
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  readOnly
+                  value={generatedUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="h-9 flex-1 rounded-lg border border-emerald-300 bg-white px-3 font-mono text-xs text-slate-800 dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-100"
+                />
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => copyInviteUrl(generatedUrl)}
-                  className="bg-emerald-700 hover:bg-emerald-800"
+                  variant="outline"
+                  onClick={() => copyToClipboard(generatedUrl, "url")}
+                  className="border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
                 >
                   {copiedUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedUrl ? "Copied!" : "Copy Link"}
+                  {copiedUrl ? "Link Copied!" : "Copy Link Only"}
                 </Button>
-                <a
-                  href={whatsappShareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-semibold text-white hover:bg-[#1ebe5d]"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
-                </a>
-                <a
-                  href={mailtoShareUrl}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-100"
-                >
-                  <Mail className="h-3.5 w-3.5" /> Email
-                </a>
               </div>
+            </div>
+
+            <div>
+              <label className="mb-1 flex items-center justify-between text-[11px] font-semibold text-emerald-900/80 dark:text-emerald-200/80">
+                <span>Invitation Message (you can edit before sending, e.g. add teacher&apos;s name)</span>
+              </label>
+              <textarea
+                rows={9}
+                value={inviteMessage}
+                onChange={(e) => {
+                  setInviteMessage(e.target.value);
+                  setCopiedMessage(false);
+                }}
+                className="w-full rounded-lg border border-emerald-300 bg-white p-3 text-xs leading-relaxed text-slate-800 focus:border-emerald-600 focus:outline-none dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => copyToClipboard(shareBodyText, "message")}
+                className="bg-emerald-700 hover:bg-emerald-800"
+              >
+                {copiedMessage ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedMessage ? "Message Copied!" : "Copy Full Message"}
+              </Button>
+              <a
+                href={whatsappShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-semibold text-white hover:bg-[#1ebe5d]"
+              >
+                <MessageCircle className="h-3.5 w-3.5" /> Send on WhatsApp
+              </a>
+              <a
+                href={mailtoShareUrl}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-100"
+              >
+                <Mail className="h-3.5 w-3.5" /> Send via Email
+              </a>
             </div>
           </div>
         )}
