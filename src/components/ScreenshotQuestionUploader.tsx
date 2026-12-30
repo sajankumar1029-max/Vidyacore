@@ -18,6 +18,7 @@ import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
 import { sortQuestionsForExam } from "@/lib/question-parser";
 import { attachOriginalPdfRef } from "@/lib/pdfjs-client";
+import { cropDiagramFromImageUrl } from "@/lib/diagram-cropper";
 import {
   PrintedPdfPaperBuilder,
   PrintedQuestionRow,
@@ -26,6 +27,8 @@ import {
 
 export interface ScreenshotDraftItem {
   imageUrl?: string;
+  sourceCropUrl?: string;
+  diagramOnlyUrl?: string;
   fileName?: string;
   prompt: string;
   type: string;
@@ -247,6 +250,10 @@ export function ScreenshotQuestionUploader({
 
   const previewUrlsRef = useRef<string[]>([]);
 
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [transcribingIds, setTranscribingIds] = useState<Record<number, boolean>>({});
+  const [transcribingAll, setTranscribingAll] = useState(false);
+
   const revokePreviewUrls = () => {
     for (const u of previewUrlsRef.current) {
       if (u.startsWith("blob:")) URL.revokeObjectURL(u);
@@ -255,7 +262,17 @@ export function ScreenshotQuestionUploader({
   };
 
   useEffect(() => {
+    let active = true;
+    fetch("/api/questions/transcribe-crop")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d && typeof d.configured === "boolean") {
+          setAiConfigured(d.configured);
+        }
+      })
+      .catch(() => {});
     return () => {
+      active = false;
       revokePreviewUrls();
     };
   }, []);
@@ -307,6 +324,197 @@ export function ScreenshotQuestionUploader({
       };
     } catch {
       return null;
+    }
+  };
+
+  const transcribeOneItem = async (
+    item: ScreenshotDraftItem
+  ): Promise<{ item: ScreenshotDraftItem; notConfigured?: boolean; error?: string }> => {
+    const sourceUrl = item.sourceCropUrl || item.imageUrl;
+    if (!sourceUrl) return { item, error: "No image attached to transcribe." };
+
+    const res = await fetch("/api/questions/transcribe-crop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        imageUrl: sourceUrl,
+        medium: item.medium || resolvedDefaultMedium,
+        examTrack,
+      }),
+    });
+    const data = await safeReadJson(res);
+    if (res.status === 503 || data.configured === false) {
+      setAiConfigured(false);
+      return {
+        item,
+        notConfigured: true,
+        error: String(
+          data.error ||
+            "Add GEMINI_API_KEY in Vercel → Settings → Environment Variables and redeploy to auto-type equations & diagrams."
+        ),
+      };
+    }
+    if (!res.ok) {
+      return {
+        item,
+        error: String(data.error || "Could not transcribe question image."),
+      };
+    }
+
+    setAiConfigured(true);
+    const nextType = String(data.type || item.type || "SINGLE_CHOICE");
+    const isNum = nextType === "INTEGER" || nextType === "NUMERICAL";
+    const matchedSubj =
+      subjects.find((s) =>
+        s.name.toLowerCase().includes(String(data.subjectHint || "").toLowerCase())
+      ) ||
+      subjects.find((s) => s.id === item.subjectId) ||
+      subjects[0];
+
+    let diagramOnlyUrl: string | undefined = undefined;
+    const hasDiagram = Boolean(data.hasDiagram);
+    if (hasDiagram && Array.isArray(data.diagramBox) && data.diagramBox.length === 4) {
+      try {
+        const blob = await cropDiagramFromImageUrl(
+          sourceUrl.split("?")[0],
+          data.diagramBox as [number, number, number, number]
+        );
+        if (blob) {
+          const uploadedDiag = await uploadCroppedImage(
+            blob,
+            "png",
+            `diagram_${Date.now()}_${Math.floor(Math.random() * 1000)}`
+          );
+          diagramOnlyUrl = uploadedDiag;
+        }
+      } catch {
+        // Fall back safely to keeping full source crop if diagram auto-crop fails
+      }
+    }
+
+    const nextOptions = isNum
+      ? []
+      : Array.isArray(data.options) && data.options.length > 0
+      ? (data.options as Array<{ label: string; text: string; isCorrect: boolean }>).map(
+          (o, idx) => ({
+            label: String(o.label || ["A", "B", "C", "D"][idx] || idx + 1),
+            text: String(o.text || ""),
+            isCorrect: Boolean(o.isCorrect),
+          })
+        )
+      : item.options;
+
+    return {
+      item: {
+        ...item,
+        prompt: String(data.prompt || item.prompt),
+        type: nextType,
+        subjectId: matchedSubj?.id || item.subjectId,
+        subjectName: matchedSubj?.name || item.subjectName,
+        chapterId: matchedSubj?.chapters[0]?.id || item.chapterId,
+        medium: data.medium === "HINDI" ? "HINDI" : item.medium,
+        options: nextOptions,
+        numericalAnswer:
+          isNum && typeof data.numericalAnswer === "number"
+            ? data.numericalAnswer
+            : isNum
+            ? item.numericalAnswer
+            : null,
+        hasDiagram,
+        hasMath: true,
+        sourceCropUrl: sourceUrl,
+        diagramOnlyUrl,
+        // If question has a cropped diagram, show ONLY the diagram; if no diagram, show clean typed LaTeX only!
+        imageUrl: hasDiagram ? diagramOnlyUrl || sourceUrl : undefined,
+        ocrEngine: "GEMINI_VISION_OCR",
+      },
+    };
+  };
+
+  const handleTranscribeSingle = async (idx: number) => {
+    const target = drafts[idx];
+    if (!target || !(target.sourceCropUrl || target.imageUrl)) return;
+    setError(null);
+    setTranscribingIds((p) => ({ ...p, [idx]: true }));
+    try {
+      const result = await transcribeOneItem(target);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setDrafts((prev) => prev.map((d, i) => (i === idx ? result.item : d)));
+      setInfo(
+        result.item.hasDiagram
+          ? t(
+              `Q${idx + 1}: Typed with LaTeX equations, arranged options & cropped diagram!`,
+              `Q${idx + 1}: समीकरण (LaTeX), व्यवस्थित विकल्प और चित्र तैयार!`
+            )
+          : t(
+              `Q${idx + 1}: Typed cleanly with LaTeX equations & arranged options!`,
+              `Q${idx + 1}: समीकरण (LaTeX) और विकल्प स्पष्ट रूप से टाइप किए गए!`
+            )
+      );
+    } finally {
+      setTranscribingIds((p) => ({ ...p, [idx]: false }));
+    }
+  };
+
+  const handleTranscribeAll = async () => {
+    const indices = drafts
+      .map((d, i) => ((d.sourceCropUrl || d.imageUrl) && d.ocrEngine !== "GEMINI_VISION_OCR" ? i : -1))
+      .filter((i) => i >= 0);
+    if (indices.length === 0) return;
+
+    setTranscribingAll(true);
+    setError(null);
+    let done = 0;
+    let diagCount = 0;
+    const BATCH = 3;
+    try {
+      for (let s = 0; s < indices.length; s += BATCH) {
+        const batchIdx = indices.slice(s, s + BATCH);
+        setInfo(
+          t(
+            `Typing equations & separating diagrams (${done}/${indices.length})…`,
+            `समीकरण टाइप और चित्र अलग किए जा रहे हैं (${done}/${indices.length})…`
+          )
+        );
+        const results = await Promise.all(
+          batchIdx.map(async (i) => {
+            setTranscribingIds((p) => ({ ...p, [i]: true }));
+            try {
+              const r = await transcribeOneItem(drafts[i]);
+              return { i, r };
+            } finally {
+              setTranscribingIds((p) => ({ ...p, [i]: false }));
+            }
+          })
+        );
+        const unconfigured = results.find((x) => x.r.notConfigured);
+        if (unconfigured) {
+          setError(unconfigured.r.error || "Vision AI is not configured yet.");
+          return;
+        }
+        setDrafts((prev) => {
+          const copy = [...prev];
+          for (const { i, r } of results) {
+            if (!r.error && copy[i]) {
+              copy[i] = r.item;
+              if (r.item.hasDiagram) diagCount++;
+            }
+          }
+          return copy;
+        });
+        done += results.filter((x) => !x.r.error).length;
+      }
+      setInfo(
+        t(
+          `Typed ${done}/${indices.length} question(s) with LaTeX equations, arranged options & ${diagCount} diagram crop(s)!`,
+          `${done}/${indices.length} प्रश्न LaTeX समीकरण, व्यवस्थित विकल्प और ${diagCount} चित्रों के साथ तैयार!`
+        )
+      );
+    } finally {
+      setTranscribingAll(false);
     }
   };
 
@@ -543,6 +751,7 @@ export function ScreenshotQuestionUploader({
 
                   const item: ScreenshotDraftItem = {
                     imageUrl,
+                    sourceCropUrl: imageUrl,
                     fileName: d.fileName,
                     prompt: d.prompt,
                     type: d.type,
@@ -988,6 +1197,18 @@ export function ScreenshotQuestionUploader({
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {drafts.some((d) => d.sourceCropUrl || d.imageUrl) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  loading={transcribingAll}
+                  onClick={handleTranscribeAll}
+                  className="bg-[#1E3A8A] text-white hover:bg-[#172f70]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {t("Type All Equations (AI)", "सभी समीकरण टाइप करें (AI)")}
+                </Button>
+              )}
               <Button type="button" size="sm" variant="outline" onClick={clearAllAnswers}>
                 {t("Clear All Answers", "सभी उत्तर हटाएँ")}
               </Button>
@@ -996,6 +1217,15 @@ export function ScreenshotQuestionUploader({
               </Button>
             </div>
           </div>
+
+          {aiConfigured === false && drafts.some((d) => d.sourceCropUrl || d.imageUrl) && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-3 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/25 dark:text-amber-200">
+              {t(
+                "To auto-type LaTeX equations (fractions, vectors, matrices), separate diagrams, and arrange all 4 options from PDF crops, add GEMINI_API_KEY (free key from Google AI Studio) in Vercel → Settings → Environment Variables and redeploy.",
+                "PDF से समीकरण (भिन्न, सदिश, मैट्रिक्स) स्वतः टाइप करने, चित्र अलग करने और सभी 4 विकल्प व्यवस्थित करने के लिए Vercel → Settings → Environment Variables में GEMINI_API_KEY जोड़ें और redeploy करें।"
+              )}
+            </div>
+          )}
 
           {/* Compact Answer Marking Status (no extra answer-key box) */}
           {(() => {
@@ -1217,9 +1447,70 @@ export function ScreenshotQuestionUploader({
                   </div>
 
                   <div className="space-y-3">
-                    {d.imageUrl && (
-                      <div className="rounded-xl border border-[var(--border)] bg-white p-2">
-                        <QuestionAttachment url={d.imageUrl} alt={`Question ${idx + 1}`} />
+                    {(d.imageUrl || d.sourceCropUrl) && (
+                      <div className="space-y-2 rounded-xl border border-[var(--border)] bg-white p-2 dark:bg-slate-900">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            {d.ocrEngine === "GEMINI_VISION_OCR"
+                              ? d.imageUrl
+                                ? d.imageUrl === d.diagramOnlyUrl
+                                  ? t("Attached Diagram Only", "केवल चित्र संलग्न")
+                                  : t("Original PDF Crop (Reference)", "मूल PDF क्रॉप (संदर्भ)")
+                                : t("Typed LaTeX Only (No Diagram)", "केवल टाइप किया गया समीकरण (कोई चित्र नहीं)")
+                              : t("Printed PDF Crop", "मुद्रित PDF क्रॉप")}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {d.sourceCropUrl && d.ocrEngine === "GEMINI_VISION_OCR" && (
+                              <>
+                                {d.diagramOnlyUrl && d.imageUrl !== d.diagramOnlyUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateDraft(idx, { imageUrl: d.diagramOnlyUrl })}
+                                    className="cursor-pointer rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1E3A8A] hover:bg-blue-100"
+                                  >
+                                    {t("Diagram Only", "केवल चित्र")}
+                                  </button>
+                                )}
+                                {d.imageUrl !== d.sourceCropUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateDraft(idx, { imageUrl: d.sourceCropUrl })}
+                                    className="cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    {t("Show Full Crop", "पूरा क्रॉप दिखाएँ")}
+                                  </button>
+                                )}
+                                {d.imageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateDraft(idx, { imageUrl: undefined })}
+                                    className="cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    {t("Hide Image", "छवि छुपाएँ")}
+                                  </button>
+                                )}
+                              </>
+                            )}
+                            {(d.sourceCropUrl || d.imageUrl) && (
+                              <button
+                                type="button"
+                                disabled={Boolean(transcribingIds[idx]) || transcribingAll}
+                                onClick={() => handleTranscribeSingle(idx)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#1E3A8A] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-[#172f70] disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                {transcribingIds[idx]
+                                  ? t("Typing…", "टाइप हो रहा है…")
+                                  : d.ocrEngine === "GEMINI_VISION_OCR"
+                                  ? t("Re-Type (AI)", "पुनः टाइप (AI)")
+                                  : t("Type Equations (AI)", "समीकरण टाइप करें (AI)")}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {d.imageUrl && (
+                          <QuestionAttachment url={d.imageUrl} alt={`Question ${idx + 1}`} />
+                        )}
                       </div>
                     )}
 
@@ -1287,7 +1578,7 @@ export function ScreenshotQuestionUploader({
                         {t("Question", "प्रश्न")}
                       </span>
                       <Textarea
-                        rows={2}
+                        rows={3}
                         value={d.prompt}
                         onFocus={() => setActiveField({ idx, kind: "prompt" })}
                         onChange={(e) => updateDraft(idx, { prompt: e.target.value })}
@@ -1295,9 +1586,9 @@ export function ScreenshotQuestionUploader({
                         className="bg-[var(--surface)] text-xs"
                       />
                       {showPromptPreview && (
-                        <div className="rounded-lg border border-blue-100 bg-blue-50/40 px-2.5 py-1.5 text-xs text-[var(--fg)] dark:border-blue-900/50 dark:bg-blue-950/20">
+                        <div className="rounded-lg border border-blue-100 bg-blue-50/40 px-2.5 py-2 text-xs leading-relaxed text-[var(--fg)] dark:border-blue-900/50 dark:bg-blue-950/20">
                           <span className="mr-1.5 text-[10px] font-bold uppercase text-blue-700 dark:text-blue-300">
-                            Preview:
+                            {t("Equation Preview:", "समीकरण पूर्वावलोकन:")}
                           </span>
                           <MathText text={d.prompt} />
                         </div>
