@@ -7,6 +7,7 @@ import {
   extractAnswerKeyEntries,
   isNoiseLine,
   isSectionHeaderLine,
+  normalizeDevanagariDigits,
   normalizeMathText,
   parseRawQuestionText,
   ParsedDraftQuestion,
@@ -24,6 +25,7 @@ export interface VisualPdfDraft extends ParsedDraftQuestion {
   previewDataUrl?: string;
   hasDiagram: boolean;
   hasMath: boolean;
+  optionsDetected?: boolean;
   pageNumber: number;
   questionNumber: number;
 }
@@ -47,7 +49,7 @@ interface TextLine {
 }
 
 const Q_START_RE =
-  /^(?:Q(?:uestion)?\s*\.?\s*(\d{1,3})\s*[\).:\-]\s*|प्रश्न\s*\.?\s*(\d{1,3})\s*[\).:\-]\s*|प्र\.?\s*(\d{1,3})\s*[\).:\-]\s*|(\d{1,3})\s*\.(?!\d)\s*)/i;
+  /^(?:Q(?:ue(?:s|stion)?)?\s*\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|प्रश्न\s*\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|प्र\s*\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|(\d{1,3})\s*[\).\]](?!\d)\s*)/i;
 
 const DIAGRAM_CUE_RE =
   /\b(figure|diagram|graph|circuit|shown|adjacent|picture|illustration|curve|block\s+diagram|ray\s+diagram|plot|table\s+below|given\s+below|following\s+equilibrium|following\s+reaction|structure\s+of|match\s+the\s+following)\b|चित्र|आकृति|ग्राफ|परिपथ|निम्नलिखित\s+अभिक्रिया|सारणी/i;
@@ -55,13 +57,29 @@ const DIAGRAM_CUE_RE =
 const MATH_CUE_RE =
   /[∫∑√±×÷≤≥≠≈∞πθαβγλμσωΔΩ∈∪∩²³⁴⁵⁶⁷⁸⁹⁰⁻⁺→⇒⇔∂∇ˆ⋅°]|\\frac|\\vec|\\int|\\sqrt|\b(sin|cos|tan|log|lim|dx|dy|mole|mol|atm|joule|newton|ohm|volt|ampere)\b/i;
 
-function groupIntoLines(items: TextBox[], lineTol = 8): TextLine[] {
-  const sorted = [...items].sort((a, b) => a.y - b.y || a.x - b.x);
+function computeMedianFontHeight(items: TextBox[]): number {
+  const heights = items
+    .filter((it) => it.str.trim().length > 0 && it.h > 4 && it.h < 120)
+    .map((it) => it.h)
+    .sort((a, b) => a - b);
+  if (heights.length === 0) return 18;
+  return heights[Math.floor(heights.length * 0.5)];
+}
+
+function groupIntoLines(items: TextBox[], explicitTol?: number): TextLine[] {
+  const sorted = [...items].sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
+  // Scale line tolerance proportionally to rendered font height so high-DPI PDFs
+  // don't shatter a single row (Q1 + formula, or (A) and (B) side-by-side) into fragments.
+  const medianH = computeMedianFontHeight(sorted);
+  const lineTol = explicitTol ?? Math.max(8, Math.round(medianH * 0.45));
   const lines: TextLine[] = [];
 
   for (const it of sorted) {
     if (!it.str.trim()) continue;
-    let target = lines.find((ln) => Math.abs(ln.y - it.y) <= lineTol);
+    let target = lines.find((ln) => {
+      const refBaseline = ln.items[0]?.baselineY ?? ln.bottomY;
+      return Math.abs(refBaseline - it.baselineY) <= lineTol;
+    });
     if (!target) {
       target = {
         y: it.y,
@@ -313,9 +331,10 @@ function detectTwoColumnSplit(items: TextBox[], pageW: number, pageH: number): n
   const leftCount = body.filter((it) => it.x + it.w < pageW * 0.51).length;
   const rightCount = body.filter((it) => it.x > pageW * 0.49).length;
   const crossing = body.filter((it) => it.x < midMin && it.x + it.w > midMax).length;
+  const maxCross = Math.max(3, Math.floor(body.length * 0.025));
 
-  // Classic JEE/NEET two-column layout: many items left, many items right, almost none crossing center
-  if (leftCount >= 8 && rightCount >= 8 && crossing <= 2) {
+  // Classic JEE/NEET two-column layout: many items left, many items right, very few crossing center
+  if (leftCount >= 8 && rightCount >= 8 && crossing <= maxCross) {
     // Pick exact cleanest vertical gutter between 46% and 54%
     let bestX = pageW * 0.5;
     let bestHits = Infinity;
@@ -326,7 +345,7 @@ function detectTwoColumnSplit(items: TextBox[], pageW: number, pageH: number): n
         bestX = x;
       }
     }
-    if (bestHits <= 2) return bestX;
+    if (bestHits <= maxCross) return bestX;
   }
   return null;
 }
@@ -449,8 +468,10 @@ export async function extractVisualPdfQuestions(
         line: TextLine;
         sectionSubject: string;
         sectionType: ParsedQuestionType | null;
+        afterSectionHeader: boolean;
       }> = [];
       const contentLines: TextLine[] = [];
+      let pendingSectionReset = false;
 
       for (const ln of colLines) {
         if (ln.y >= cutoffY) continue;
@@ -459,6 +480,7 @@ export async function extractVisualPdfQuestions(
           const tHit = detectSectionQuestionType(ln.text);
           if (sHit) activeSectionSubject = sHit;
           if (tHit) activeSectionType = tHit;
+          pendingSectionReset = true;
           skippedHeaders++;
           continue;
         }
@@ -474,13 +496,16 @@ export async function extractVisualPdfQuestions(
           line: ln,
           sectionSubject: activeSectionSubject,
           sectionType: activeSectionType,
+          afterSectionHeader: pendingSectionReset,
         });
+        pendingSectionReset = false;
       }
 
       if (contentLines.length === 0) continue;
 
-      // Find column's typical left text margin (helps distinguish real Q numbers from mid-line numbers)
-      const leftMargin = Math.min(...contentLines.map((l) => l.x));
+      // Track 10th-percentile left margin so stray stamps/watermarks don't skew column edge
+      const sortedXs = contentLines.map((l) => l.x).sort((a, b) => a - b);
+      const leftMargin = sortedXs[Math.floor(sortedXs.length * 0.1)] ?? sortedXs[0];
 
       interface QAnchor {
         qNum: number;
@@ -488,34 +513,53 @@ export async function extractVisualPdfQuestions(
         topY: number;
       }
       const anchors: QAnchor[] = [];
+      let sawSectionReset = false;
 
       for (let li = 0; li < contentLines.length; li++) {
+        if (lineMeta[li]?.afterSectionHeader) sawSectionReset = true;
         const ln = contentLines[li];
-        const m = Q_START_RE.exec(ln.text.trim());
+        const normText = normalizeDevanagariDigits(ln.text.trim());
+        const m = Q_START_RE.exec(normText);
         if (!m) continue;
 
         const qNum = Number(m[1] || m[2] || m[3] || m[4]);
         if (!qNum || qNum < 1 || qNum > 200) continue;
 
         // Must start near the column left edge (prevents splitting on centered/indented equations)
-        const nearLeft = ln.x <= leftMargin + Math.max(55, (col.x1 - col.x0) * 0.12);
+        const nearLeft = ln.x <= leftMargin + Math.max(65, (col.x1 - col.x0) * 0.14);
         if (!nearLeft) continue;
 
         // Skip plain numbers followed by units/decimals or standalone numbers ("1. 2. 3.")
-        const afterNum = ln.text.trim().slice(m[0].length).trim();
+        const afterNum = normText.slice(m[0].length).trim();
         if (afterNum.length < 2 && li + 1 >= contentLines.length) continue;
 
-        // Avoid splitting on numbered statement lists like "1. Statement I..." when question numbers are sequential
+        // Avoid splitting inside numeric option runs ("1. Carbon 2. Silicon..." or "1) ... 2) ... 3) ... 4) ...")
+        const looksPrefixed = /^(?:Q|प्र|प्रश्न|Que)/i.test(ln.text.trim());
+        const looksBareNumOption = !looksPrefixed && /^\d{1,2}\s*[\).\]]/.test(normText) && qNum >= 1 && qNum <= 4;
+        const hasInlineOpt2 = !looksPrefixed && /\s2\s*[\).\]]/.test(normText);
         const prevAnchor = anchors[anchors.length - 1];
         const refNum = prevAnchor ? prevAnchor.qNum : lastQNum;
-        const looksPrefixed = /^(?:Q|प्र|Question|प्रश्न)/i.test(ln.text.trim());
+        if (looksBareNumOption && prevAnchor && hasInlineOpt2) {
+          continue;
+        }
+        if (looksBareNumOption && prevAnchor && qNum <= prevAnchor.qNum && qNum !== 1 && !sawSectionReset) {
+          continue;
+        }
+        // Also guard against "1) 5 m/s" or "1. 5 m/s" immediately following a question stem
+        if (looksBareNumOption && prevAnchor && qNum === 1 && li - prevAnchor.lineIdx <= 4 && !sawSectionReset) {
+          const nextLineNorm = normalizeDevanagariDigits((contentLines[li + 1]?.text || "").trim());
+          if (/^2\s*[\).\]]/.test(nextLineNorm)) continue;
+        }
+
         if (!looksPrefixed && refNum > 0) {
-          // Reject tiny backward jumps unless starting a new section at Q1
-          if (qNum <= refNum && !(qNum === 1 && li > 1)) continue;
+          // Allow restarting at Q1 on a new section / fresh page / after a section banner
+          const allowRestart = qNum === 1 && (li === 0 || !prevAnchor || sawSectionReset || li > 1);
+          if (qNum <= refNum && !allowRestart) continue;
           // Reject absurd jumps like jumping from Q2 to Q99 on a random figure label
           if (qNum > refNum + 25) continue;
         }
 
+        sawSectionReset = false;
         anchors.push({
           qNum,
           lineIdx: li,
@@ -524,8 +568,9 @@ export async function extractVisualPdfQuestions(
       }
 
       if (anchors.length === 0) {
-        // Check if this page/column looks like a scanned image-only page (very little text)
-        if (pNum === 1 && rawBoxes.length < 8) {
+        // Keep image-only / scanned pages OR pages with non-standard numbering instead of silently dropping them
+        const isScannedPage = rawBoxes.length < 10;
+        if (isScannedPage || (allDrafts.length === 0 && contentLines.length >= 2)) {
           const bounds = trimCropBounds(
             ctx,
             col.x0,
@@ -535,29 +580,52 @@ export async function extractVisualPdfQuestions(
             canvas.width,
             canvas.height
           );
-          const enc = await canvasSliceToBlob(canvas, bounds.sx, bounds.sy, bounds.sw, bounds.sh);
-          allDrafts.push({
-            prompt: `Question Page ${pNum} — Refer to attached image`,
-            type: "SINGLE_CHOICE",
-            difficulty: "MEDIUM",
-            subjectHint: "General",
-            medium: "ENGLISH",
-            options: ["A", "B", "C", "D"].map((l) => ({
-              label: l,
-              text: `Option ${l}`,
-              isCorrect: false,
-            })),
-            numericalAnswer: null,
-            solutionText: "",
-            imageBlob: enc.blob,
-            imageExt: enc.ext,
-            previewDataUrl: enc.previewDataUrl,
-            hasDiagram: true,
-            hasMath: false,
-            pageNumber: pNum,
-            questionNumber: allDrafts.length + 1,
-            fileName: `${file.name}#P${pNum}`,
-          });
+          if (bounds.sh >= 48 && bounds.sw >= 80) {
+            const rawPageText = contentLines.map((l) => l.text).join("\n").trim();
+            const parsed = rawPageText
+              ? parseRawQuestionText(
+                  rawPageText,
+                  `Question Page ${pNum} — Refer to attached image`,
+                  {
+                    defaultSubject: activeSectionSubject || null,
+                    defaultType: activeSectionType,
+                  }
+                )
+              : null;
+            const optsDetected = Boolean(
+              parsed &&
+                parsed.options.length === 4 &&
+                parsed.options.every((o) => !/^(?:Option|विकल्प)\s+[A-D]$/i.test(o.text.trim()))
+            );
+            const enc = await canvasSliceToBlob(canvas, bounds.sx, bounds.sy, bounds.sw, bounds.sh);
+            allDrafts.push({
+              prompt: parsed?.prompt || `Question Page ${pNum} — Refer to attached image`,
+              type: parsed?.type || "SINGLE_CHOICE",
+              difficulty: parsed?.difficulty || "MEDIUM",
+              subjectHint: parsed?.subjectHint || activeSectionSubject || "General",
+              medium: parsed?.medium || "ENGLISH",
+              options:
+                parsed && (parsed.type === "INTEGER" || parsed.type === "NUMERICAL")
+                  ? []
+                  : parsed?.options ||
+                    ["A", "B", "C", "D"].map((l) => ({
+                      label: l,
+                      text: `Option ${l}`,
+                      isCorrect: false,
+                    })),
+              numericalAnswer: parsed?.numericalAnswer ?? null,
+              solutionText: parsed?.solutionText || "",
+              imageBlob: enc.blob,
+              imageExt: enc.ext,
+              previewDataUrl: enc.previewDataUrl,
+              hasDiagram: true,
+              hasMath: rawPageText ? MATH_CUE_RE.test(rawPageText) : false,
+              optionsDetected: optsDetected,
+              pageNumber: pNum,
+              questionNumber: allDrafts.length + 1,
+              fileName: `${file.name}#P${pNum}`,
+            });
+          }
         }
         continue;
       }
@@ -609,6 +677,9 @@ export async function extractVisualPdfQuestions(
             defaultType: meta?.sectionType ?? activeSectionType,
           }
         );
+        const optionsDetected =
+          parsed.options.length === 4 &&
+          parsed.options.every((o) => !/^(?:Option|विकल्प)\s+[A-D]$/i.test(o.text.trim()));
 
         const enc = await canvasSliceToBlob(canvas, bounds.sx, bounds.sy, bounds.sw, bounds.sh);
 
@@ -619,21 +690,22 @@ export async function extractVisualPdfQuestions(
           previewDataUrl: enc.previewDataUrl,
           hasDiagram,
           hasMath,
+          optionsDetected,
           pageNumber: pNum,
           questionNumber: a.qNum,
           fileName: `${file.name}#Q${a.qNum}`,
         });
 
         lastQNum = a.qNum;
-        if (allDrafts.length >= 80) break;
+        if (allDrafts.length >= 120) break;
       }
-      if (allDrafts.length >= 80) break;
+      if (allDrafts.length >= 120) break;
     }
 
     // Free memory quickly on iPad Safari
     canvas.width = 1;
     canvas.height = 1;
-    if (allDrafts.length >= 80) break;
+    if (allDrafts.length >= 120) break;
   }
   } finally {
     await destroy();

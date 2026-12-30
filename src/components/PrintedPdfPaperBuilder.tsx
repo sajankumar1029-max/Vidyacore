@@ -53,6 +53,7 @@ export function PrintedPdfPaperBuilder({
   originalPdfUrl,
   onSave,
   onReset,
+  onSeparateQuestions,
 }: {
   fileName: string;
   pages: UploadedPdfPage[];
@@ -64,6 +65,7 @@ export function PrintedPdfPaperBuilder({
   originalPdfUrl?: string | null;
   onSave: (items: ScreenshotDraftItem[]) => Promise<void>;
   onReset: () => void;
+  onSeparateQuestions?: () => void;
 }) {
   const { t } = useLang();
   const [rows, setRows] = useState<PrintedQuestionRow[]>(initialRows);
@@ -250,13 +252,24 @@ export function PrintedPdfPaperBuilder({
             )}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onReset}
-          className="cursor-pointer rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
-        >
-          {t("Change PDF", "दूसरा PDF चुनें")}
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onSeparateQuestions && (
+            <button
+              type="button"
+              onClick={onSeparateQuestions}
+              className="cursor-pointer rounded-lg bg-[#1E3A8A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#172f70]"
+            >
+              {t("Separate Each Question", "हर प्रश्न अलग करें")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onReset}
+            className="cursor-pointer rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+          >
+            {t("Change PDF", "दूसरा PDF चुनें")}
+          </button>
+        </div>
       </div>
 
       {err && (

@@ -697,37 +697,49 @@ export default function TeacherManagePage() {
                               </Button>
                             </div>
                           ) : (q.options || []).length > 0 ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="mr-1 text-[10px] font-semibold uppercase text-[var(--fg-muted)]">
-                                Mark Answer:
+                            <div className="space-y-1.5">
+                              <span className="block text-[10px] font-semibold uppercase text-[var(--fg-muted)]">
+                                Options (Tap correct answer):
                               </span>
-                              {(q.options || []).map((o) => {
-                                const isMulti = q.type === "MULTIPLE_CHOICE";
-                                const nextLabels = isMulti
-                                  ? o.isCorrect
-                                    ? correctOpts.filter((l) => l !== o.label)
-                                    : [...correctOpts, o.label]
-                                  : [o.label];
-                                return (
-                                  <button
-                                    key={o.id}
-                                    type="button"
-                                    disabled={savingAnsId === q.id}
-                                    onClick={() => {
-                                      if (nextLabels.length === 0) return;
-                                      saveQAnswer(q, { correctOptions: nextLabels });
-                                    }}
-                                    className={`h-7 min-w-7 cursor-pointer rounded-lg border px-2 font-mono text-xs font-bold transition-colors ${
-                                      o.isCorrect
-                                        ? "border-emerald-600 bg-emerald-600 text-white"
-                                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:border-[#1E3A8A]"
-                                    }`}
-                                    title={o.text}
-                                  >
-                                    {o.label}
-                                  </button>
-                                );
-                              })}
+                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                {(q.options || []).map((o) => {
+                                  const isMulti = q.type === "MULTIPLE_CHOICE";
+                                  const nextLabels = isMulti
+                                    ? o.isCorrect
+                                      ? correctOpts.filter((l) => l !== o.label)
+                                      : [...correctOpts, o.label]
+                                    : [o.label];
+                                  return (
+                                    <button
+                                      key={o.id}
+                                      type="button"
+                                      disabled={savingAnsId === q.id}
+                                      onClick={() => {
+                                        if (nextLabels.length === 0) return;
+                                        saveQAnswer(q, { correctOptions: nextLabels });
+                                      }}
+                                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                                        o.isCorrect
+                                          ? "border-emerald-600 bg-emerald-50 font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg)] hover:border-[#1E3A8A]"
+                                      }`}
+                                    >
+                                      <span
+                                        className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold ${
+                                          o.isCorrect
+                                            ? "bg-emerald-600 text-white"
+                                            : "bg-[var(--surface-muted)] text-[var(--fg-muted)]"
+                                        }`}
+                                      >
+                                        {o.label}
+                                      </span>
+                                      <span className="min-w-0 flex-1 truncate">
+                                        <MathText text={o.text} />
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             </div>
                           ) : null}
                         </div>

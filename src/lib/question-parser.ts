@@ -178,8 +178,18 @@ export function normalizeMathText(input: string): string {
   return out;
 }
 
+const DEVANAGARI_DIGITS = "०१२३४५६७८९";
+
+/** Converts Devanagari numerals (०-९) to ASCII digits (0-9) for reliable Q#/option detection. */
+export function normalizeDevanagariDigits(input: string): string {
+  return String(input || "").replace(/[०-९]/g, (ch) => {
+    const idx = DEVANAGARI_DIGITS.indexOf(ch);
+    return idx >= 0 ? String(idx) : ch;
+  });
+}
+
 const NOISE_LINE_RE =
-  /\b(academy|institute|classes|coaching|tutorials|public\s+school|vidyalaya|vidyacore|allen|aakash|resonance|fiitjee|motion|physics\s+wallah|bansal|narayana|chaitanya|gurukul|career\s+point|pvt\.?\s*ltd|regd\.?|estd\.?|all\s+rights\s+reserved|copyright|www\.|https?:\/\/|\.com\b|\.in\b|\.org\b|email\s*:|e-mail|toll\s*free|mob(?:ile)?\s*:|ph(?:one)?\s*:|contact\s*:|max(?:imum)?\.?\s*marks|total\s+marks|time\s*allowed|duration\s*:|time\s*:\s*\d|date\s*:|roll\s*no|student(?:'s)?\s*name|name\s+of\s+(?:the\s+)?(?:student|candidate|institute)|enrol?l?ment\s*no|batch\s*:|paper\s*code|test\s*code|booklet\s*(?:code|no|series)|question\s+paper\s+code|general\s+instructions|important\s+instructions|read\s+the\s+following\s+instructions|all\s+questions\s+are\s+compulsory|do\s+not\s+open|use\s+(?:only\s+)?blue|mark\s+your\s+response|space\s+for\s+rough\s+work|rough\s+work|minor\s+test|major\s+test|part\s+test|full\s+syllabus\s+test|all\s+india\s+test\s+series|mock\s+test|practice\s+paper|test\s+series|session\s*:?\s*20\d{2}|attempt\s+all|marking\s+scheme|each\s+question\s+carries|no\s+negative\s+marking|negative\s+marking\s+for|page\s+\d+(?:\s*(?:of|\/)\s*\d+)?)\b|©|रफ\s*कार्य|सामान्य\s*निर्देश|महत्वपूर्ण\s*निर्देश|सभी\s*प्रश्न\s*अनिवार्य|समय\s*:|पूर्णांक\s*:|दिनांक\s*:|अनुक्रमांक|विद्यार्थी\s*का\s*नाम/i;
+  /\b(academy|institute|coaching|tutorials|public\s+school|vidyalaya|vidyacore|allen(?:\s+career)?|aakash|resonance|fiitjee|motion\s+(?:education|classes|academy|iit|foundation)|physics\s+wallah|bansal\s+classes|narayana|chaitanya|gurukul|career\s+point|pvt\.?\s*ltd|regd\.?|estd\.?|all\s+rights\s+reserved|copyright|www\.|https?:\/\/|\.com\b|\.in\b|\.org\b|email\s*:|e-mail|toll\s*free|mob(?:ile)?\s*:|ph(?:one)?\s*:|contact\s*:|max(?:imum)?\.?\s*marks|total\s+marks|time\s*allowed|duration\s*:|time\s*:\s*\d|date\s*:|roll\s*no|student(?:'s)?\s*name|name\s+of\s+(?:the\s+)?(?:student|candidate|institute)|enrol?l?ment\s*no|batch\s*:|paper\s*code|test\s*code|booklet\s*(?:code|no|series)|question\s+paper\s+code|general\s+instructions|important\s+instructions|read\s+the\s+following\s+instructions|all\s+questions\s+are\s+compulsory|do\s+not\s+open|use\s+(?:only\s+)?blue|mark\s+your\s+response|space\s+for\s+rough\s+work|rough\s+work|minor\s+test|major\s+test|part\s+test|full\s+syllabus\s+test|all\s+india\s+test\s+series|mock\s+test|practice\s+paper|test\s+series|session\s*:?\s*20\d{2}|attempt\s+all|marking\s+scheme|each\s+question\s+carries|no\s+negative\s+marking|negative\s+marking\s+for|page\s+\d+(?:\s*(?:of|\/)\s*\d+)?)\b|©|रफ\s*कार्य|सामान्य\s*निर्देश|महत्वपूर्ण\s*निर्देश|सभी\s*प्रश्न\s*अनिवार्य|समय\s*:|पूर्णांक\s*:|दिनांक\s*:|अनुक्रमांक|विद्यार्थी\s*का\s*नाम/i;
 
 const PHONE_LIKE_RE = /(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\b0\d{2,4}-\d{6,8}\b/;
 
@@ -193,6 +203,10 @@ export function isNoiseLine(line: string): boolean {
   if (/^[\-_=\*\•\.·\s\|/\\]+$/.test(t)) return true;
   if (/^\d{1,3}\s*\/\s*\d{1,3}$/.test(t)) return true;
   if (PHONE_LIKE_RE.test(t) && t.length < 110) return true;
+  // Never discard lines that clearly start a numbered question
+  if (/^(?:Q(?:ue(?:s|stion)?)?\.?\s*\d|प्रश्न\s*\.?\s*\d|प्र\.?\s*\d|\d{1,3}\s*[\).])/i.test(normalizeDevanagariDigits(t))) {
+    return false;
+  }
   if (NOISE_LINE_RE.test(t) && !/[?]|(?:\([A-D1-4क-घ]\)\s*.+\([B-D2-4ख-घ]\))/i.test(t)) {
     return true;
   }
@@ -273,13 +287,22 @@ export function detectSectionSubject(line: string): string | null {
 /**
  * Returns true if a line is just a section/subject/question-type heading banner like
  * "SECTION - A : PHYSICS", "ONE OR MORE THAN ONE CORRECT", "INTEGER TYPE (0-9)", or "खंड - ख".
+ * Carefully avoids matching normal question sentences like "Particle of mass m..." or "Group 14 elements...".
  */
 export function isSectionHeaderLine(line: string): boolean {
   const t = line.trim();
   if (!t || t.length > 95 || t.includes("?")) return false;
+  if (/^\s*(?:Q(?:ue(?:s|stion)?)?\.?\s*\d|प्रश्न\s*\d|प्र\.?\s*\d|\d{1,3}\s*[\).])/i.test(normalizeDevanagariDigits(t))) {
+    return false;
+  }
   if (
-    /^(?:section|part|subject|group|खंड|खण्ड|भाग|विषय)\s*[\-:—]?\s*[A-Z0-9IVXक-घ]?/i.test(t)
+    /^(?:section|part|group|खंड|खण्ड|भाग)\s*(?:[\-:—]\s*[A-Z0-9IVXक-घ]{1,4}|\s+[A-D1-9IVXक-घ]{1,3})(?:\s*[\-:—\(].{0,65})?$/i.test(
+      t
+    )
   ) {
+    return true;
+  }
+  if (/^subject\s*[:\-—]\s*.{2,50}$/i.test(t)) {
     return true;
   }
   if (
@@ -289,11 +312,7 @@ export function isSectionHeaderLine(line: string): boolean {
   ) {
     return true;
   }
-  if (
-    detectSectionQuestionType(t) !== null &&
-    t.length <= 85 &&
-    !/^\s*(?:Q(?:uestion)?\.?\s*\d|प्रश्न\s*\d|\d+\s*\.)/i.test(t)
-  ) {
+  if (detectSectionQuestionType(t) !== null && t.length <= 85) {
     return true;
   }
   return false;
@@ -426,31 +445,32 @@ interface MarkerMatch {
  * and slices exact text between consecutive markers — NEVER truncating on '(' or math symbols!
  */
 function findSequentialOptionMarkers(text: string): MarkerMatch[] | null {
+  const norm = normalizeDevanagariDigits(text);
   const schemes: Array<{
     labels: string[];
     mapTo: string[];
     makeRe: (lbl: string) => RegExp;
   }> = [
-    // Style 1: (A) / [A] / A) / A. / A: (supports multi-line AND inline side-by-side)
+    // Style 1: (A) / [A] / A) / A. / A: (supports multi-line, inline, and tight parenthesized markers)
     {
       labels: ["A", "B", "C", "D"],
       mapTo: ["A", "B", "C", "D"],
       makeRe: (lbl) =>
-        new RegExp(`(?:^|[\\n\\s])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*[\\)\\.:])\\s*`, "i"),
+        new RegExp(`(?:(?:^|[\\n\\s\\t,;])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*[\\)\\.:])|(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]))\\s*`, "i"),
     },
-    // Style 2: (1) / [1] / 1) (common in NTA JEE/NEET PDFs)
+    // Style 2: (1) / [1] / 1) / 1. (common in NTA JEE/NEET & Hindi PDFs, Devanagari normalized)
     {
       labels: ["1", "2", "3", "4"],
       mapTo: ["A", "B", "C", "D"],
       makeRe: (lbl) =>
-        new RegExp(`(?:^|[\\n\\s])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*\\))\\s*`),
+        new RegExp(`(?:(?:^|[\\n\\s\\t,;])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*[\\)\\.])|(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]))\\s*`),
     },
     // Style 3: Hindi Board Papers (क) (ख) (ग) (घ)
     {
       labels: ["क", "ख", "ग", "घ"],
       mapTo: ["A", "B", "C", "D"],
       makeRe: (lbl) =>
-        new RegExp(`(?:^|[\\n\\s])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*[\\)\\.:])\\s*`),
+        new RegExp(`(?:(?:^|[\\n\\s\\t,;])(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]|${lbl}\\s*[\\)\\.:])|(?:\\(\\s*${lbl}\\s*\\)|\\[\\s*${lbl}\\s*\\]))\\s*`),
     },
   ];
 
@@ -461,34 +481,50 @@ function findSequentialOptionMarkers(text: string): MarkerMatch[] | null {
 
     for (let i = 0; i < scheme.labels.length; i++) {
       const re = scheme.makeRe(scheme.labels[i]);
-      const slice = text.slice(cursor);
-      const match = re.exec(slice);
+      const slice = norm.slice(cursor);
+      let match = re.exec(slice);
       if (!match) {
-        // Allow stopping after A/B/C? Only require all 4 for clean match (avoids false positives in prose)
         ok = false;
         break;
       }
-      const absStart = cursor + match.index;
-      const absEnd = absStart + match[0].length;
-      // Avoid matching a question's own leading "1." as numeric option 1
+      let absStart = cursor + match.index;
+      let absEnd = absStart + match[0].length;
+      // Avoid matching a question's own leading "1." or "1)" as numeric option 1
       if (scheme.labels[i] === "1" && absStart === 0 && !/^\s*[\(\[]/.test(slice)) {
-        // Try searching again after index 1
-        const nextMatch = re.exec(text.slice(cursor + 2));
+        const nextMatch = re.exec(norm.slice(cursor + 2));
         if (!nextMatch) {
           ok = false;
           break;
         }
-        const nStart = cursor + 2 + nextMatch.index;
-        found.push({ label: scheme.mapTo[i], start: nStart, end: nStart + nextMatch[0].length });
-        cursor = nStart + nextMatch[0].length;
-      } else {
-        found.push({ label: scheme.mapTo[i], start: absStart, end: absEnd });
-        cursor = absEnd;
+        absStart = cursor + 2 + nextMatch.index;
+        absEnd = absStart + nextMatch[0].length;
       }
+      // Guard Style 1 "A." / "B." from falsely matching inside units/acronyms like "e.g." or "V.A."
+      const rawToken = norm.slice(absStart, absEnd).trim();
+      if (/^[A-D]\.$/.test(rawToken) && absStart > 0 && /[A-Za-z0-9]$/.test(norm[absStart - 1])) {
+        const retry = re.exec(norm.slice(absEnd));
+        if (!retry) {
+          ok = false;
+          break;
+        }
+        absStart = absEnd + retry.index;
+        absEnd = absStart + retry[0].length;
+      }
+      // Guard numeric options like "1. 2. 3." inside a math equation (require option "1" to be after at least 6 chars of question)
+      if (scheme.labels[i] === "1" && absStart < 6) {
+        const retry = re.exec(norm.slice(absEnd));
+        if (!retry) {
+          ok = false;
+          break;
+        }
+        absStart = absEnd + retry.index;
+        absEnd = absStart + retry[0].length;
+      }
+      found.push({ label: scheme.mapTo[i], start: absStart, end: absEnd });
+      cursor = absEnd;
     }
 
     if (ok && found.length === 4) {
-      // Sanity check: for Style 1 ("A. ..."), verify none of the markers are glued inside a word
       return found;
     }
   }
@@ -705,9 +741,12 @@ export function parseRawQuestionText(
     }
   }
 
-  // Strip leading question number marker ("Q1.", "Q. 12)", "Question 3:", "12.", "प्रश्न 4:")
+  // Strip leading question number marker ("Q1.", "Q1 ", "Que. 12)", "Question 3:", "12.", "12)", "प्रश्न 4:", "प्र. 4", "१.")
   promptText = promptText
-    .replace(/^(?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]\s*|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-]\s*|\d{1,3}\s*[\).]\s+)/i, "")
+    .replace(
+      /^(?:Q(?:ue(?:s|stion)?)?\s*\.?\s*[\d०-९]{1,3}\s*(?:[\).:\-]\s*|\s+)|प्रश्न\s*\.?\s*[\d०-९]{1,3}\s*(?:[\).:\-]\s*|\s+)|प्र\s*\.?\s*[\d०-९]{1,3}\s*(?:[\).:\-]\s*|\s+)|[\d०-९]{1,3}\s*[\).\]]\s*)/i,
+      ""
+    )
     .trim();
 
   // Determine exact question type: explicit text > multiple/numeric answer > section header > smart no-options cue
@@ -894,14 +933,14 @@ export function splitBulkQuestionText(
   const { bodyText, answerEntries } = extractAnswerKeySection(normalized);
   normalized = bodyText;
 
-  // Insert newline before inline Q2. / Q.3 / Question 4: markers if PDF flattened lines
+  // Insert newline before inline Q2. / Q.3 / Que. 4 / Question 4: markers if PDF flattened lines
   normalized = normalized.replace(
-    /([^\n])\s+((?:Q(?:uestion)?\s*\.?\s*\d{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*\d{1,3}\s*[\).:\-])\s+)/gi,
+    /([^\n])\s+((?:Q(?:ue(?:s|stion)?)?\s*\.?\s*[\d०-९]{1,3}\s*[\).:\-]|प्रश्न\s*\.?\s*[\d०-९]{1,3}\s*[\).:\-]|प्र\s*\.?\s*[\d०-९]{1,3}\s*[\).:\-])\s+)/gi,
     "$1\n$2"
   );
 
   const Q_LINE_START =
-    /^\s*(?:Q(?:uestion)?\s*\.?\s*(\d{1,3})\s*[\).:\-]|प्रश्न\s*\.?\s*(\d{1,3})\s*[\).:\-]|(\d{1,3})\s*\.(?!\d)\s+)/i;
+    /^\s*(?:Q(?:ue(?:s|stion)?)?\s*\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|प्रश्न\s*\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|प्र\s*\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|(\d{1,3})\s*[\).](?!\d)\s*)/i;
 
   // Walk lines preserving active section subject & question type while discarding institute noise
   let activeSubject: string | null = null;
@@ -923,7 +962,9 @@ export function splitBulkQuestionText(
   } | null = null;
 
   let seenFirstNumbered = false;
-  const hasAnyNumbered = rawLines.some((ln) => Q_LINE_START.test(ln) && !isNoiseLine(ln));
+  const hasAnyNumbered = rawLines.some(
+    (ln) => Q_LINE_START.test(normalizeDevanagariDigits(ln)) && !isNoiseLine(ln)
+  );
 
   for (const rawLine of rawLines) {
     const t = rawLine.trim();
@@ -955,18 +996,36 @@ export function splitBulkQuestionText(
       continue;
     }
 
-    const qm = Q_LINE_START.exec(t);
+    const normLine = normalizeDevanagariDigits(t);
+    const qm = Q_LINE_START.exec(normLine);
     if (qm) {
-      seenFirstNumbered = true;
-      if (current) taggedBlocks.push(current);
-      const qNum = Number(qm[1] || qm[2] || qm[3]);
-      current = {
-        lines: [t],
-        qNum: Number.isFinite(qNum) ? qNum : null,
-        defaultSubject: activeSubject,
-        defaultType: activeType,
-      };
-      continue;
+      const qNum = Number(qm[1] || qm[2] || qm[3] || qm[4]);
+      const isPrefixed = /^(?:Q|प्र|प्रश्न|Que)/i.test(t);
+      const hasInlineOpt2 = /\s2\s*[\).\]]/.test(normLine);
+      const hasInlineOpt3 = /\s3\s*[\).\]]/.test(normLine);
+      // Avoid breaking inside numeric option lines ("1. Carbon 2. Silicon..." or "1) ... 2) ... 3) ... 4) ...")
+      const looksLikeOptionListItem =
+        !isPrefixed &&
+        current !== null &&
+        qNum >= 1 &&
+        qNum <= 4 &&
+        (hasInlineOpt2 ||
+          hasInlineOpt3 ||
+          (/^\s*\d\s*[\).\]]/.test(normLine) &&
+            current.qNum !== null &&
+            qNum <= current.qNum &&
+            qNum !== 1));
+      if (!looksLikeOptionListItem) {
+        seenFirstNumbered = true;
+        if (current) taggedBlocks.push(current);
+        current = {
+          lines: [t],
+          qNum: Number.isFinite(qNum) ? qNum : null,
+          defaultSubject: activeSubject,
+          defaultType: activeType,
+        };
+        continue;
+      }
     }
 
     // Skip anything before the first numbered question when the document is numbered

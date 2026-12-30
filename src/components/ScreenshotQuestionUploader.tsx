@@ -119,7 +119,8 @@ export function ScreenshotQuestionUploader({
   const [drafts, setDrafts] = useState<ScreenshotDraftItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
-  const [pdfMode, setPdfMode] = useState<"exact" | "visual" | "text">("exact");
+  const [pdfMode, setPdfMode] = useState<"visual" | "exact" | "text">("visual");
+  const lastPdfFileRef = useRef<File | null>(null);
   const [printedPdf, setPrintedPdf] = useState<{
     fileName: string;
     originalPdfUrl?: string | null;
@@ -256,7 +257,8 @@ export function ScreenshotQuestionUploader({
     }
   };
 
-  const uploadFiles = async (fileList: File[]) => {
+  const uploadFiles = async (fileList: File[], modeOverride?: "visual" | "exact" | "text") => {
+    const activePdfMode = modeOverride ?? pdfMode;
     if (fileList.length === 0) {
       setError(t("Please select at least one file.", "कृपया कम से कम एक फ़ाइल चुनें।"));
       return;
@@ -270,9 +272,10 @@ export function ScreenshotQuestionUploader({
       const incomingPdfs = fileList.filter(
         (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
       );
+      if (incomingPdfs[0]) lastPdfFileRef.current = incomingPdfs[0];
 
       // 0. Exact Printed PDF Mode (renders every page verbatim — zero OCR loss!)
-      if (pdfMode === "exact" && incomingPdfs.length > 0) {
+      if (activePdfMode === "exact" && incomingPdfs.length > 0) {
         const pdfFile = incomingPdfs[0];
         revokePreviewUrls();
         const { renderPdfPagesExact } = await import("@/lib/pdf-page-renderer");
@@ -414,11 +417,11 @@ export function ScreenshotQuestionUploader({
       }
 
       const pdfFiles =
-        pdfMode === "visual"
+        activePdfMode === "visual"
           ? incomingPdfs
           : [];
       const otherFiles =
-        pdfMode === "visual"
+        activePdfMode === "visual"
           ? fileList.filter(
               (f) => !(f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"))
             )
@@ -427,6 +430,7 @@ export function ScreenshotQuestionUploader({
       const collected: ScreenshotDraftItem[] = [];
       let totalSkippedHeaders = 0;
       let totalDiagrams = 0;
+      let totalOptionsDetected = 0;
       const fallbackPdfs: File[] = [];
 
       // 1. Visual PDF Cropping (keeps 100% EXACT math, chemical reactions, graphs & shapes!)
@@ -476,6 +480,7 @@ export function ScreenshotQuestionUploader({
                     }
                   }
                   if (d.hasDiagram) totalDiagrams++;
+                  if (d.optionsDetected) totalOptionsDetected++;
                   const matchedSubj =
                     subjects.find((s) =>
                       s.name.toLowerCase().includes((d.subjectHint || "").toLowerCase())
@@ -584,8 +589,8 @@ export function ScreenshotQuestionUploader({
         const cropCount = collected.filter((c) => c.ocrEngine === "PDF_VISUAL_CROP").length;
         setInfo(
           t(
-            `Cropped ${cropCount} question(s) [${typeSummary}] — exact math & ${totalDiagrams} diagram/shape(s) kept as-is. Skipped ${totalSkippedHeaders} institute header/footer line(s).`,
-            `PDF से ${cropCount} प्रश्न क्रॉप किए गए [${typeSummary}] — सटीक गणित व ${totalDiagrams} चित्र/आकृति सुरक्षित। ${totalSkippedHeaders} संस्थान हेडर/फुटर लाइनें हटाई गईं।`
+            `Separated ${cropCount} question(s) [${typeSummary}] — ${totalOptionsDetected} with options auto-filled under each question, exact math & ${totalDiagrams} diagram/shape(s) preserved. Skipped ${totalSkippedHeaders} header/footer line(s).`,
+            `PDF से ${cropCount} प्रश्न अलग किए गए [${typeSummary}] — ${totalOptionsDetected} में विकल्प स्वतः भरे गए, सटीक गणित व ${totalDiagrams} आकृतियाँ सुरक्षित। ${totalSkippedHeaders} हेडर/फुटर हटाए गए।`
           )
         );
         setOcrHint(
@@ -768,6 +773,18 @@ export function ScreenshotQuestionUploader({
             revokePreviewUrls();
             setPrintedPdf(null);
           }}
+          onSeparateQuestions={
+            lastPdfFileRef.current
+              ? () => {
+                  const file = lastPdfFileRef.current;
+                  if (!file) return;
+                  revokePreviewUrls();
+                  setPrintedPdf(null);
+                  setPdfMode("visual");
+                  void uploadFiles([file], "visual");
+                }
+              : undefined
+          }
         />
       ) : (
       <>
@@ -802,24 +819,13 @@ export function ScreenshotQuestionUploader({
         </p>
         <p className="mt-1 text-xs text-[var(--fg-muted)]">
           {t(
-            "Automatically separates questions and options, detects Single / Multiple / Integer / Numerical types (no options for Integer/Numerical — just a value box). Mark the answer directly on each question before saving.",
-            "प्रश्न और विकल्प स्वतः अलग किए जाते हैं, और पूर्णांक/संख्यात्मक प्रश्नों के लिए विकल्प नहीं बल्कि मान लिखने का स्थान मिलता है। सहेजने से पहले हर प्रश्न पर सही उत्तर चिह्नित करें।"
+            "Automatically separates every question with its own A/B/C/D options (or value box for Integer/Numerical) — ready to mark answers and build a test paper.",
+            "हर प्रश्न और उसके विकल्प (A/B/C/D) स्वतः अलग किए जाते हैं और पूर्णांक/संख्यात्मक प्रश्नों के लिए मान लिखने का बॉक्स मिलता है।"
           )}
         </p>
 
-        {/* PDF Mode Switch — Exact Printed PDF default (keeps formulas, shapes & layout 100% verbatim!) */}
+        {/* PDF Mode Switch — Separate Each Question default (keeps crisp lossless math + options under every Q!) */}
         <div className="mt-3 inline-flex flex-wrap justify-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
-          <button
-            type="button"
-            onClick={() => setPdfMode("exact")}
-            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
-              pdfMode === "exact"
-                ? "bg-[#1E3A8A] text-white"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
-          >
-            {t("As Printed in PDF (Exact Pages)", "बिल्कुल PDF जैसा (मूल पृष्ठ)")}
-          </button>
           <button
             type="button"
             onClick={() => setPdfMode("visual")}
@@ -829,7 +835,18 @@ export function ScreenshotQuestionUploader({
                 : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
             }`}
           >
-            {t("Crop Each Question", "प्रत्येक प्रश्न क्रॉप करें")}
+            {t("Separate Each Question (Crop + Options)", "हर प्रश्न अलग करें (क्रॉप + विकल्प)")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPdfMode("exact")}
+            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
+              pdfMode === "exact"
+                ? "bg-[#1E3A8A] text-white"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            {t("Full Printed Pages", "पूरे मूल पृष्ठ")}
           </button>
           <button
             type="button"
@@ -846,8 +863,8 @@ export function ScreenshotQuestionUploader({
         {pdfMode === "text" && (
           <p className="mt-2 max-w-xl rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
             {t(
-              "Note: Text-only mode drops diagrams and may distort formulas/matrices. For Maths, Physics, Chemistry & Hindi papers, use “As Printed in PDF (Exact Pages)”.",
-              "नोट: केवल टेक्स्ट मोड में चित्र हट जाते हैं और गणितीय सूत्र बिगड़ सकते हैं। गणित/विज्ञान/हिंदी प्रश्न-पत्रों के लिए 'बिल्कुल PDF जैसा (मूल पृष्ठ)' चुनें।"
+              "Note: Text-only mode drops diagrams and may distort formulas/matrices. For Maths, Physics, Chemistry & Hindi papers, use “Separate Each Question (Crop + Options)”.",
+              "नोट: केवल टेक्स्ट मोड में चित्र हट जाते हैं और गणितीय सूत्र बिगड़ सकते हैं। गणित/विज्ञान/हिंदी प्रश्न-पत्रों के लिए 'हर प्रश्न अलग करें (क्रॉप + विकल्प)' चुनें।"
             )}
           </p>
         )}
