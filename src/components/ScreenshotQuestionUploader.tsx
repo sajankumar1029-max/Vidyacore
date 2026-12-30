@@ -253,6 +253,8 @@ export function ScreenshotQuestionUploader({
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [transcribingIds, setTranscribingIds] = useState<Record<number, boolean>>({});
   const [transcribingAll, setTranscribingAll] = useState(false);
+  const [expandedEditors, setExpandedEditors] = useState<Record<number, boolean>>({});
+  const [showRefCropIds, setShowRefCropIds] = useState<Record<number, boolean>>({});
 
   const revokePreviewUrls = () => {
     for (const u of previewUrlsRef.current) {
@@ -845,22 +847,116 @@ export function ScreenshotQuestionUploader({
         .filter(Boolean)
         .join(" · ");
 
+      const existingCount = drafts.length;
       setDrafts((prev) => [...prev, ...collected]);
 
       if (pdfFiles.length > 0 && collected.some((c) => c.ocrEngine === "PDF_VISUAL_CROP")) {
         const cropCount = collected.filter((c) => c.ocrEngine === "PDF_VISUAL_CROP").length;
-        setInfo(
-          t(
-            `Separated ${cropCount} question(s) [${typeSummary}] — ${totalOptionsDetected} with options auto-filled under each question, exact math & ${totalDiagrams} diagram/shape(s) preserved. Skipped ${totalSkippedHeaders} header/footer line(s).`,
-            `PDF से ${cropCount} प्रश्न अलग किए गए [${typeSummary}] — ${totalOptionsDetected} में विकल्प स्वतः भरे गए, सटीक गणित व ${totalDiagrams} आकृतियाँ सुरक्षित। ${totalSkippedHeaders} हेडर/फुटर हटाए गए।`
-          )
-        );
-        setOcrHint(
-          t(
-            "Every cropped question keeps its original equations, chemical reactions, vectors & shapes intact. Verify the detected type (Single / Multiple / Integer) and correct answer(s), then click Save!",
-            "हर प्रश्न में समीकरण और आकृतियाँ बिल्कुल मूल PDF जैसी सुरक्षित हैं। प्रश्न प्रकार (Single / Multiple / Integer) और सही उत्तर जाँचकर सहेजें!"
-          )
-        );
+
+        // Check live Vision AI status so auto-typing kicks in immediately after upload
+        let aiReady = aiConfigured;
+        if (aiReady === null) {
+          try {
+            const chk = await fetch("/api/questions/transcribe-crop");
+            const chkJson = chk.ok ? await chk.json() : null;
+            aiReady = Boolean(chkJson?.configured);
+            setAiConfigured(aiReady);
+          } catch {
+            aiReady = false;
+          }
+        }
+
+        if (aiReady) {
+          setTranscribingAll(true);
+          let typedDone = 0;
+          let typedDiagrams = 0;
+          let firstErr = "";
+          const BATCH = 3;
+          try {
+            const targets = collected
+              .map((item, localIdx) => ({ item, globalIdx: existingCount + localIdx }))
+              .filter(({ item }) => item.ocrEngine === "PDF_VISUAL_CROP" && Boolean(item.sourceCropUrl || item.imageUrl));
+
+            for (let s = 0; s < targets.length; s += BATCH) {
+              const slice = targets.slice(s, s + BATCH);
+              setUploadStatus(
+                t(
+                  `AI typing exact equations & diagrams (${typedDone}/${targets.length})…`,
+                  `AI द्वारा सटीक समीकरण व चित्र टाइप किए जा रहे हैं (${typedDone}/${targets.length})…`
+                )
+              );
+              const results = await Promise.all(
+                slice.map(async ({ item, globalIdx }) => {
+                  setTranscribingIds((p) => ({ ...p, [globalIdx]: true }));
+                  try {
+                    const r = await transcribeOneItem(item);
+                    return { globalIdx, r };
+                  } finally {
+                    setTranscribingIds((p) => ({ ...p, [globalIdx]: false }));
+                  }
+                })
+              );
+
+              const unconfigured = results.find((x) => x.r.notConfigured);
+              if (unconfigured) {
+                setError(unconfigured.r.error || "Vision AI is not configured yet.");
+                return;
+              }
+
+              setDrafts((prev) => {
+                const copy = [...prev];
+                for (const { globalIdx, r } of results) {
+                  if (!r.error && copy[globalIdx]) {
+                    copy[globalIdx] = r.item;
+                  }
+                }
+                return copy;
+              });
+
+              for (const { r } of results) {
+                if (!r.error) {
+                  typedDone++;
+                  if (r.item.hasDiagram) typedDiagrams++;
+                } else if (!firstErr) {
+                  firstErr = r.error;
+                }
+              }
+            }
+
+            if (typedDone > 0) {
+              setInfo(
+                t(
+                  `Auto-typed ${typedDone}/${targets.length} question(s) with exact LaTeX equations, arranged options${typedDiagrams ? ` & ${typedDiagrams} diagram(s)` : ""}. No cropped text screenshots attached!`,
+                  `${typedDone}/${targets.length} प्रश्न सटीक LaTeX समीकरण, व्यवस्थित विकल्प${typedDiagrams ? ` और ${typedDiagrams} चित्रों` : ""} के साथ स्वतः टाइप हो गए!`
+                )
+              );
+              setOcrHint(
+                firstErr
+                  ? t(
+                      `Some question(s) needed retry (${firstErr}). Tap "Type Equations (AI)" on any untyped card.`,
+                      `कुछ प्रश्नों के लिए पुनः प्रयास करें (${firstErr})।`
+                    )
+                  : null
+              );
+            } else if (firstErr) {
+              setError(
+                t(
+                  `AI typing returned an error: ${firstErr}`,
+                  `AI टाइपिंग त्रुटि: ${firstErr}`
+                )
+              );
+            }
+          } finally {
+            setTranscribingAll(false);
+          }
+        } else {
+          setInfo(
+            t(
+              `Separated ${cropCount} question(s) [${typeSummary}] — add GEMINI_API_KEY in Vercel to auto-type equations & remove cropped screenshots.`,
+              `PDF से ${cropCount} प्रश्न अलग किए गए [${typeSummary}] — समीकरण स्वतः टाइप करने के लिए Vercel में GEMINI_API_KEY जोड़ें।`
+            )
+          );
+        }
       } else {
         setInfo(
           typeSummary
@@ -1447,6 +1543,193 @@ export function ScreenshotQuestionUploader({
                   </div>
 
                   <div className="space-y-3">
+                    {transcribingIds[idx] && (
+                      <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-semibold text-[#1E3A8A] dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+                        <Sparkles className="h-4 w-4 animate-pulse" />
+                        {t(
+                          "AI is typing exact question, equations, diagram & arranged options…",
+                          "AI सटीक प्रश्न, समीकरण, चित्र और व्यवस्थित विकल्प टाइप कर रहा है…"
+                        )}
+                      </div>
+                    )}
+
+                    {/* AI-TYPED CARD: Clean Textbook View (no cropped screenshot clutter!) */}
+                    {d.ocrEngine === "GEMINI_VISION_OCR" && !expandedEditors[idx] ? (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Select
+                              value={d.subjectId}
+                              onChange={(e) => {
+                                const s = subjects.find((x) => x.id === e.target.value);
+                                updateDraft(idx, {
+                                  subjectId: e.target.value,
+                                  subjectName: s?.name || "",
+                                  chapterId: s?.chapters[0]?.id || "",
+                                });
+                              }}
+                              className="h-7 w-32 text-[11px]"
+                            >
+                              {subjects.map((s) => (
+                                <option key={s.id} value={s.id}>{s.name}</option>
+                              ))}
+                            </Select>
+                            <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 p-0.5 text-[10px] font-semibold">
+                              {(
+                                [
+                                  { id: "SINGLE_CHOICE", label: t("Single", "एकल"), active: "bg-[#1E3A8A] text-white" },
+                                  { id: "MULTIPLE_CHOICE", label: t("Multiple", "एक से अधिक"), active: "bg-red-600 text-white" },
+                                  { id: "INTEGER", label: t("Integer", "पूर्णांक"), active: "bg-amber-600 text-white" },
+                                  { id: "NUMERICAL", label: t("Numerical", "संख्यात्मक"), active: "bg-teal-600 text-white" },
+                                ] as const
+                              ).map((pill) => {
+                                const isActive = d.type === pill.id;
+                                return (
+                                  <button
+                                    key={pill.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setDrafts((prev) =>
+                                        prev.map((item, i) => (i === idx ? changeDraftType(item, pill.id) : item))
+                                      )
+                                    }
+                                    className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
+                                      isActive
+                                        ? pill.active
+                                        : "text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]"
+                                    }`}
+                                  >
+                                    {pill.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedEditors((p) => ({ ...p, [idx]: true }))}
+                              className="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[10px] font-semibold text-[var(--fg)] hover:bg-[var(--surface-muted)]"
+                            >
+                              {t("Edit Text", "संपादित करें")}
+                            </button>
+                            {d.sourceCropUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setShowRefCropIds((p) => ({ ...p, [idx]: !p[idx] }))}
+                                className="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[10px] font-semibold text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+                              >
+                                {showRefCropIds[idx]
+                                  ? t("Hide Ref", "संदर्भ छुपाएँ")
+                                  : t("Compare PDF", "PDF से मिलान")}
+                              </button>
+                            )}
+                            {d.sourceCropUrl && (
+                              <button
+                                type="button"
+                                disabled={Boolean(transcribingIds[idx]) || transcribingAll}
+                                onClick={() => handleTranscribeSingle(idx)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#1E3A8A] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#172f70] disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3" /> {t("Re-Type", "पुनः टाइप")}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Optional temporary peek at original PDF crop (NOT saved unless teacher chooses) */}
+                        {showRefCropIds[idx] && d.sourceCropUrl && (
+                          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-900">
+                            <span className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                              {t("Reference Only (Not Attached)", "केवल मिलान हेतु (संलग्न नहीं)")}
+                            </span>
+                            <QuestionAttachment url={d.sourceCropUrl} alt={`PDF ref Q${idx + 1}`} compact />
+                          </div>
+                        )}
+
+                        {/* Rendered Typed Question + Equations */}
+                        <div className="rounded-xl border border-[var(--border)] bg-white p-3.5 text-sm leading-relaxed text-[var(--fg)] shadow-2xs dark:bg-slate-900/70">
+                          <MathText text={d.prompt} />
+                        </div>
+
+                        {/* Attached Diagram Only (when question actually contains a figure/graph/circuit) */}
+                        {d.hasDiagram && d.imageUrl && (
+                          <div className="rounded-xl border border-blue-200/70 bg-white p-2.5 dark:border-blue-900/50 dark:bg-slate-900">
+                            <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
+                              {t("Diagram / Figure", "आकृति / चित्र")}
+                            </span>
+                            <QuestionAttachment url={d.imageUrl} alt={`Diagram Q${idx + 1}`} />
+                          </div>
+                        )}
+
+                        {/* Arranged Options (KaTeX) OR Numeric Answer Input */}
+                        {isNumeric ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/90 bg-amber-50/45 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+                            <div>
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-300">
+                                {d.type === "INTEGER"
+                                  ? t("Integer Value Answer (No Options · Optional)", "पूर्णांक मान उत्तर (वैकल्पिक)")
+                                  : t("Numerical Value Answer (No Options · Optional)", "संख्यात्मक मान उत्तर (वैकल्पिक)")}
+                              </span>
+                            </div>
+                            <Input
+                              type="number"
+                              step={d.type === "INTEGER" ? "1" : "any"}
+                              value={d.numericalAnswer ?? ""}
+                              onChange={(e) =>
+                                updateDraft(idx, {
+                                  numericalAnswer: e.target.value === "" ? null : Number(e.target.value),
+                                })
+                              }
+                              className="h-9 w-36 bg-[var(--surface)] font-mono text-sm font-bold"
+                              placeholder={d.type === "INTEGER" ? t("e.g. 5", "उदा. 5") : t("e.g. 12.5", "उदा. 12.5")}
+                            />
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {d.options.map((o) => (
+                              <button
+                                key={o.label}
+                                type="button"
+                                onClick={() => setCorrectOpt(idx, o.label)}
+                                className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                                  o.isCorrect
+                                    ? "border-emerald-600 bg-emerald-50 font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                                    : "border-[var(--border)] bg-white text-[var(--fg)] hover:border-[#1E3A8A] dark:bg-slate-900/60"
+                                }`}
+                                title={t("Tap to mark answer (optional)", "सही उत्तर चुनें (वैकल्पिक)")}
+                              >
+                                <span
+                                  className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
+                                    o.isCorrect
+                                      ? "bg-emerald-600 text-white"
+                                      : "bg-[var(--surface-muted)] text-[#1E3A8A] dark:text-blue-300"
+                                  }`}
+                                >
+                                  {o.label}
+                                </span>
+                                <span className="min-w-0 flex-1 overflow-x-auto">
+                                  <MathText text={o.text} />
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      /* FULL EDITOR MODE (Untyped fallback OR user tapped Edit Text) */
+                      <>
+                    {d.ocrEngine === "GEMINI_VISION_OCR" && (
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedEditors((p) => ({ ...p, [idx]: false }))}
+                          className="cursor-pointer rounded-md bg-emerald-700 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-emerald-800"
+                        >
+                          {t("Done Editing", "हो गया")}
+                        </button>
+                      </div>
+                    )}
                     {(d.imageUrl || d.sourceCropUrl) && (
                       <div className="space-y-2 rounded-xl border border-[var(--border)] bg-white p-2 dark:bg-slate-900">
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -1471,22 +1754,13 @@ export function ScreenshotQuestionUploader({
                                     {t("Diagram Only", "केवल चित्र")}
                                   </button>
                                 )}
-                                {d.imageUrl !== d.sourceCropUrl && (
-                                  <button
-                                    type="button"
-                                    onClick={() => updateDraft(idx, { imageUrl: d.sourceCropUrl })}
-                                    className="cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
-                                  >
-                                    {t("Show Full Crop", "पूरा क्रॉप दिखाएँ")}
-                                  </button>
-                                )}
                                 {d.imageUrl && (
                                   <button
                                     type="button"
                                     onClick={() => updateDraft(idx, { imageUrl: undefined })}
                                     className="cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
                                   >
-                                    {t("Hide Image", "छवि छुपाएँ")}
+                                    {t("Remove Image", "छवि हटाएँ")}
                                   </button>
                                 )}
                               </>
@@ -1667,6 +1941,8 @@ export function ScreenshotQuestionUploader({
                           ))}
                         </div>
                       </div>
+                    )}
+                      </>
                     )}
                   </div>
                 </div>
