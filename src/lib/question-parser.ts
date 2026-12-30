@@ -232,32 +232,32 @@ export function detectSectionQuestionType(line: string): ParsedQuestionType | nu
   const t = line.trim().toLowerCase();
   if (!t || t.includes("?")) return null;
   if (
-    /multiple\s*(?:correct|choice|option|answer)|one\s+or\s+more\s+(?:than\s+one|correct)|more\s+than\s+one\s+(?:option|correct|answer)|multi[\s\-]*correct|एक\s+से\s+अधिक/.test(
+    /multiple\s*(?:correct|choice|option|answer)|one\s+or\s+more\s+(?:than\s+one|correct|options?)|more\s+than\s+one\s+(?:option|correct|answer)|multi[\s\-]*correct|\bmsq\b|may\s+have\s+more\s+than\s+one|एक\s*(?:से|या)\s*अधिक/.test(
       t
     )
   ) {
     return "MULTIPLE_CHOICE";
   }
   if (
-    /single\s*(?:correct|choice|option|answer)|only\s+one\s+(?:option|correct|answer)|one\s+option\s+correct|single[\s\-]*digit\s+choice|केवल\s+एक|एक\s+ही\s+विकल्प/.test(
-      t
-    )
-  ) {
-    return "SINGLE_CHOICE";
-  }
-  if (
-    /integer\s*(?:type|value|answer|based|question)|single\s*digit\s*integer|non[\s\-]*negative\s*integer|0\s*(?:to|\-|–)\s*9|पूर्णांक\s*(?:प्रकार|आधारित|मान)/.test(
+    /integer\s*(?:type|value|answer|based|question|range|digit)|single[\s\-]*digit\s*(?:integer|answer|non[\s\-]*negative)|non[\s\-]*negative\s*integer|integral\s*value|\b0{1,2}\s*(?:to|\-|–)\s*0?9\b|पूर्णांक/.test(
       t
     )
   ) {
     return "INTEGER";
   }
   if (
-    /numerical\s*(?:type|value|answer|based|question)|decimal\s*(?:type|value|answer)|integer\s*\/\s*numerical|संख्यात्मक/.test(
+    /numerical\s*(?:type|value|answer|based|question)|decimal\s*(?:type|value|answer|notation|place)|truncated\s*\/\s*rounded|rounded?\s*off\s+to|\bnat\b|संख्यात्मक/.test(
       t
     )
   ) {
     return "NUMERICAL";
+  }
+  if (
+    /single\s*(?:correct|choice|option|answer)|only\s+one\s+(?:option|of\s+the|correct|answer)|one\s+option\s+(?:is\s+)?correct|one\s+and\s+only\s+one|\bscq\b|केवल\s+एक|एक\s+ही\s+विकल्प/.test(
+      t
+    )
+  ) {
+    return "SINGLE_CHOICE";
   }
   if (/(?:assertion[\s\-&]+reason|अभिकथन)/.test(t)) {
     return "ASSERTION_REASON";
@@ -276,7 +276,7 @@ export function detectSectionQuestionType(line: string): ParsedQuestionType | nu
  */
 export function detectSectionSubject(line: string): string | null {
   const t = line.trim();
-  if (!t || t.includes("?") || t.length > 90) return null;
+  if (!t || t.includes("?") || t.length > 120) return null;
   if (/\b(physics|भौतिक)\b/i.test(t)) return "Physics";
   if (/\b(chemistry|रसायन)\b/i.test(t)) return "Chemistry";
   if (/\b(mathematics|maths|गणित)\b/i.test(t)) return "Mathematics";
@@ -285,35 +285,41 @@ export function detectSectionSubject(line: string): string | null {
 }
 
 /**
- * Returns true if a line is just a section/subject/question-type heading banner like
- * "SECTION - A : PHYSICS", "ONE OR MORE THAN ONE CORRECT", "INTEGER TYPE (0-9)", or "खंड - ख".
+ * Returns true if a line is just a section/subject/question-type heading or instruction banner like
+ * "SECTION - A : PHYSICS", "ONE OR MORE THAN ONE CORRECT", "The answer to each question is a SINGLE DIGIT INTEGER (0-9)", or "खंड - ख".
  * Carefully avoids matching normal question sentences like "Particle of mass m..." or "Group 14 elements...".
  */
 export function isSectionHeaderLine(line: string): boolean {
   const t = line.trim();
-  if (!t || t.length > 95 || t.includes("?")) return false;
+  if (!t || t.length > 320 || t.includes("?")) return false;
   if (/^\s*(?:Q(?:ue(?:s|stion)?)?\.?\s*\d|प्रश्न\s*\d|प्र\.?\s*\d|\d{1,3}\s*[\).])/i.test(normalizeDevanagariDigits(t))) {
     return false;
   }
   if (
+    t.length <= 95 &&
     /^(?:section|part|group|खंड|खण्ड|भाग)\s*(?:[\-:—]\s*[A-Z0-9IVXक-घ]{1,4}|\s+[A-D1-9IVXक-घ]{1,3})(?:\s*[\-:—\(].{0,65})?$/i.test(
       t
     )
   ) {
     return true;
   }
-  if (/^subject\s*[:\-—]\s*.{2,50}$/i.test(t)) {
+  if (t.length <= 95 && /^subject\s*[:\-—]\s*.{2,50}$/i.test(t)) {
     return true;
   }
   if (
+    t.length <= 95 &&
     /^(?:physics|chemistry|mathematics|maths|biology|botany|zoology|भौतिक\s*विज्ञान|रसायन\s*विज्ञान|गणित|जीव\s*विज्ञान)\s*(?:[\-:—\(].{0,55})?$/i.test(
       t
     )
   ) {
     return true;
   }
-  if (detectSectionQuestionType(t) !== null && t.length <= 85) {
-    return true;
+  if (detectSectionQuestionType(t) !== null) {
+    // Only treat long lines (>95 chars) as instruction headers if they look like exam instructions
+    if (t.length <= 95) return true;
+    if (/\b(section|question|each\s+question|option|correct|answer|ranging|inclusive|rounded|decimal|marks|attempt)\b|प्रश्न|विकल्प|उत्तर/i.test(t)) {
+      return true;
+    }
   }
   return false;
 }
@@ -399,21 +405,21 @@ export function detectTypeFromText(text: string): ParsedQuestionType {
   if (lower.includes("match the following") || lower.includes("column i") || lower.includes("column-i") || lower.includes("सुमेलित") || lower.includes("स्तंभ मिलान")) return "MATCH_FOLLOWING";
   if (lower.includes("passage") || lower.includes("comprehension") || lower.includes("गद्यांश")) return "PARAGRAPH";
   if (
-    /more\s+than\s+one|one\s+or\s+more|multiple\s*(?:correct|choice|answer)|select\s+all\s+correct|which\s+of\s+the\s+following\s+(?:statements?|options?|relations?)\s+are\s+(?:true|correct)|एक\s+से\s+अधिक/.test(
+    /more\s+than\s+one|one\s+or\s+more|multiple\s*(?:correct|choice|option|answer)|may\s+have\s+more\s+than\s+one|\bmsq\b|select\s+all\s+correct|which\s+of\s+the\s+following\s+(?:statements?|options?|relations?)\s+are\s+(?:true|correct)|एक\s*(?:से|या)\s*अधिक/.test(
       lower
     )
   ) {
     return "MULTIPLE_CHOICE";
   }
   if (
-    /nearest\s+integer|integer\s+(?:value|type|answer|from\s+0)|single[\s\-]*digit\s+integer|non[\s\-]*negative\s+integer|in\s+integer|पूर्णांक/.test(
+    /nearest\s+integer|integral\s+value|integer\s+(?:value|type|answer|from\s+0|ranging)|single[\s\-]*digit\s*(?:integer|non[\s\-]*negative)|non[\s\-]*negative\s*integer|in\s+integer|\b0{1,2}\s*(?:to|\-|–)\s*0?9\b|पूर्णांक/.test(
       lower
     )
   ) {
     return "INTEGER";
   }
   if (
-    /numerical\s+(?:value|type|answer)|decimal\s+(?:place|value)|rounded\s+off|round\s+off|two\s+decimal|संख्यात्मक/.test(
+    /numerical\s+(?:value|type|answer)|decimal\s+(?:place|value|notation)|rounded?\s+off|round\s+off|two\s+decimal|truncated|\bnat\b|संख्यात्मक/.test(
       lower
     )
   ) {
@@ -423,7 +429,7 @@ export function detectTypeFromText(text: string): ParsedQuestionType {
 }
 
 const NUMERIC_PROMPT_CUE_RE =
-  /_{2,}|\.{4,}|\b(is\s+equal\s+to\s*_+|value\s+of\s+[a-zα-ωθλμ]\s+is|find\s+the\s+(?:value|number|sum|ratio|magnitude|minimum|maximum|total)|how\s+many|nearest\s+integer|numerical\s+value|in\s+(?:m\/s|cm|kg|joule|volt|ampere|ohm|kelvin|atm|sec|hz|nm|ev|kcal)\s*\.?\s*$)/i;
+  /_{2,}|\.{4,}|\b(is\s+equal\s+to\s*_+|value\s+of\s+[a-zα-ωθλμ]\s+is|find\s+the\s+(?:value|number|sum|ratio|magnitude|minimum|maximum|total|integral)|calculate\s+the\s+(?:value|number|sum|magnitude|ratio)|determine\s+the\s+(?:value|number|sum)|number\s+of\s+[a-z]+|how\s+many|nearest\s+integer|integral\s+value|numerical\s+value|fill\s+in\s+the\s+blank|in\s+(?:m\/s|cm|kg|joule|volt|ampere|ohm|kelvin|atm|sec|hz|nm|ev|kcal)\s*\.?\s*$)|का\s+मान|की\s+संख्या|कितने\s+/i;
 
 export function detectDifficultyFromText(text: string): ParsedDifficulty {
   const lower = text.toLowerCase();
@@ -684,11 +690,17 @@ export function applyAnswerKeyEntry(
   }
 
   if (entry.kind === "single") {
-    // If question is already known to be INTEGER/NUMERICAL and entry carries a numeric 1-4 value
+    const hasPlaceholderOpts =
+      next.options.length > 0 &&
+      next.options.every((o) => /^(?:Option|विकल्प)\s+[A-D]$/i.test(o.text.trim()));
+    // If question is INTEGER/NUMERICAL (or has no real options and looks numeric) and entry carries a numeric 1-4 value
     if (
-      (next.type === "INTEGER" || next.type === "NUMERICAL") &&
-      typeof entry.value === "number"
+      typeof entry.value === "number" &&
+      (next.type === "INTEGER" ||
+        next.type === "NUMERICAL" ||
+        (hasPlaceholderOpts && NUMERIC_PROMPT_CUE_RE.test(next.prompt)))
     ) {
+      next.type = Number.isInteger(entry.value) ? "INTEGER" : "NUMERICAL";
       next.options = [];
       next.numericalAnswer = entry.value;
       return next;
@@ -811,25 +823,48 @@ function extractAnswerKeySection(rawText: string): {
   answerEntries: Record<number, AnswerKeyEntry>;
 } {
   const answerEntries: Record<number, AnswerKeyEntry> = {};
-  const keyHeaderRe = /\n\s*(?:answer\s*key|answers|उत्तर\s*माला|उत्तरमाला)\s*[:\-]?\s*\n?([\s\S]{4,})$/i;
+  const keyHeaderRe = /(?:^|\n)\s*(?:answer\s*key|answers?\s*key|answers|उत्तर\s*माला|उत्तरमाला)\s*[:\-]?\s*\n?([\s\S]{4,})$/i;
   const m = keyHeaderRe.exec(rawText);
   if (!m) return { bodyText: rawText, answerEntries };
 
-  const keyBlock = m[1];
+  // Normalize "(A)(C)" / "(A) (C)" into "(A, C)" and "(04)" into "4" before tokenizing
+  const keyBlock = normalizeDevanagariDigits(m[1])
+    .replace(/\(([A-Da-d])\)\s*(?=\([A-Da-d]\))/g, "($1,")
+    .replace(/,\s*\(/g, ", ");
+
+  const rawPairs: Array<{ qNum: number; raw: string; entry: AnswerKeyEntry }> = [];
   const pairRe =
     /(\d{1,3})\s*[\.\-\):]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ](?!\s*[\.\-:]|\s*\d+\s*\))){1,3}|[A-Da-d]{2,4}|[A-Da-dकखगघ]|-?\d+(?:\.\d+)?)\s*[\)\]]?/g;
   let pm: RegExpExecArray | null;
-  let count = 0;
   while ((pm = pairRe.exec(keyBlock)) !== null) {
     const qNum = Number(pm[1]);
-    const entry = parseAnswerTokenValue(pm[2]);
+    const raw = pm[2].trim();
+    const entry = parseAnswerTokenValue(raw);
     if (qNum >= 1 && qNum <= 250 && entry) {
-      answerEntries[qNum] = entry;
-      count++;
+      rawPairs.push({ qNum, raw, entry });
     }
   }
 
-  if (count >= 2) {
+  // If the Answer Key uses letter options (A/B/C/D or क/ख/ग/घ), then ANY pure-digit
+  // entry (including 1, 2, 3, 4 or 04) is unambiguously an INTEGER/NUMERICAL answer!
+  const hasLetterAnswers = rawPairs.some((p) => /[A-Da-dकखगघ]/.test(p.raw));
+  for (const p of rawPairs) {
+    if (
+      hasLetterAnswers &&
+      /^-?\d+(?:\.\d+)?$/.test(p.raw) &&
+      typeof p.entry.value === "number"
+    ) {
+      answerEntries[p.qNum] = {
+        kind: "number",
+        value: p.entry.value,
+        isInteger: Number.isInteger(p.entry.value),
+      };
+    } else {
+      answerEntries[p.qNum] = p.entry;
+    }
+  }
+
+  if (rawPairs.length >= 2) {
     return { bodyText: rawText.slice(0, m.index).trim(), answerEntries };
   }
   return { bodyText: rawText, answerEntries };

@@ -134,6 +134,59 @@ export function ScreenshotQuestionUploader({
   const [dragging, setDragging] = useState(false);
   const [ocrHint, setOcrHint] = useState<string | null>(null);
   const [activeField, setActiveField] = useState<{ idx: number; kind: "prompt" | "option"; label?: string } | null>(null);
+  const [rangeFrom, setRangeFrom] = useState("1");
+  const [rangeTo, setRangeTo] = useState("");
+  const [rangeType, setRangeType] = useState<"SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "INTEGER" | "NUMERICAL">("SINGLE_CHOICE");
+
+  const changeDraftType = (d: ScreenshotDraftItem, nextType: string): ScreenshotDraftItem => {
+    const isNum = nextType === "INTEGER" || nextType === "NUMERICAL";
+    if (isNum) {
+      return {
+        ...d,
+        type: nextType,
+        options: [],
+      };
+    }
+    const existingOpts =
+      d.options.length > 0
+        ? d.options
+        : ["A", "B", "C", "D"].map((l) => ({
+            label: l,
+            text: d.medium === "HINDI" ? `विकल्प ${l}` : `Option ${l}`,
+            isCorrect: false,
+          }));
+    // When switching Multiple -> Single, keep at most 1 marked answer
+    let keptFirst = false;
+    const normalizedOpts =
+      nextType === "SINGLE_CHOICE"
+        ? existingOpts.map((o) => {
+            if (o.isCorrect && !keptFirst) {
+              keptFirst = true;
+              return o;
+            }
+            return { ...o, isCorrect: false };
+          })
+        : existingOpts;
+    return {
+      ...d,
+      type: nextType,
+      options: normalizedOpts,
+      numericalAnswer: null,
+    };
+  };
+
+  const applyRangeTypeToDrafts = () => {
+    const from = Math.max(1, Number(rangeFrom) || 1);
+    const to = Math.min(drafts.length, Number(rangeTo) || drafts.length);
+    if (from > to) return;
+    setDrafts((prev) =>
+      prev.map((d, idx) => {
+        const qNo = idx + 1;
+        if (qNo < from || qNo > to) return d;
+        return changeDraftType(d, rangeType);
+      })
+    );
+  };
 
   const isDraftAnswered = (d: ScreenshotDraftItem): boolean => {
     const isNum = d.type === "INTEGER" || d.type === "NUMERICAL";
@@ -969,6 +1022,79 @@ export function ScreenshotQuestionUploader({
             );
           })()}
 
+          {/* Type Breakdown + Quick Bulk Range Type Bar */}
+          {(() => {
+            const cntSingle = drafts.filter((d) => d.type === "SINGLE_CHOICE" || d.type === "ASSERTION_REASON" || d.type === "MATCH_FOLLOWING" || d.type === "PARAGRAPH").length;
+            const cntMulti = drafts.filter((d) => d.type === "MULTIPLE_CHOICE").length;
+            const cntInt = drafts.filter((d) => d.type === "INTEGER").length;
+            const cntNum = drafts.filter((d) => d.type === "NUMERICAL").length;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 px-3 py-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                  <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[#1E3A8A] dark:bg-blue-950 dark:text-blue-300">
+                    {t("Single", "एकल")}: {cntSingle}
+                  </span>
+                  <span className="rounded-md bg-red-100 px-2 py-0.5 text-red-700 dark:bg-red-950 dark:text-red-300">
+                    {t("Multiple", "बहुविकल्पी+")}: {cntMulti}
+                  </span>
+                  <span className="rounded-md bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                    {t("Integer", "पूर्णांक")}: {cntInt}
+                  </span>
+                  {cntNum > 0 && (
+                    <span className="rounded-md bg-teal-100 px-2 py-0.5 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
+                      {t("Numerical", "संख्यात्मक")}: {cntNum}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-[var(--fg-muted)]">
+                    {t("Set Q", "सेट Q")}
+                  </span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={drafts.length}
+                    value={rangeFrom}
+                    onChange={(e) => setRangeFrom(e.target.value)}
+                    className="h-7 w-12 text-center font-mono text-xs"
+                  />
+                  <span className="text-[var(--fg-muted)]">–</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={drafts.length}
+                    value={rangeTo || String(drafts.length)}
+                    onChange={(e) => setRangeTo(e.target.value)}
+                    className="h-7 w-12 text-center font-mono text-xs"
+                  />
+                  <Select
+                    value={rangeType}
+                    onChange={(e) =>
+                      setRangeType(
+                        e.target.value as "SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "INTEGER" | "NUMERICAL"
+                      )
+                    }
+                    className="h-7 w-28 text-[11px]"
+                  >
+                    <option value="SINGLE_CHOICE">Single</option>
+                    <option value="MULTIPLE_CHOICE">Multiple</option>
+                    <option value="INTEGER">Integer</option>
+                    <option value="NUMERICAL">Numerical</option>
+                  </Select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={applyRangeTypeToDrafts}
+                    className="h-7 px-2.5 text-[11px]"
+                  >
+                    {t("Apply", "लागू करें")}
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* 1-click Math Symbol & LaTeX Toolbar */}
           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/50 p-2">
             <div className="mb-1 flex items-center justify-between">
@@ -1093,7 +1219,7 @@ export function ScreenshotQuestionUploader({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Select
                         value={d.subjectId}
                         onChange={(e) => {
@@ -1104,42 +1230,46 @@ export function ScreenshotQuestionUploader({
                             chapterId: s?.chapters[0]?.id || "",
                           });
                         }}
-                        className="h-8 text-[11px]"
+                        className="h-8 w-36 text-[11px]"
                       >
                         {subjects.map((s) => (
                           <option key={s.id} value={s.id}>{s.name}</option>
                         ))}
                       </Select>
-                      <Select
-                        value={d.type}
-                        onChange={(e) => {
-                          const nextType = e.target.value;
-                          const num = nextType === "INTEGER" || nextType === "NUMERICAL";
-                          updateDraft(idx, {
-                            type: nextType,
-                            options: num
-                              ? []
-                              : d.options.length > 0
-                              ? d.options
-                              : ["A", "B", "C", "D"].map((l) => ({
-                                  label: l,
-                                  text: d.medium === "HINDI" ? `विकल्प ${l}` : `Option ${l}`,
-                                  isCorrect: false,
-                                })),
-                          });
-                        }}
-                        className="h-8 text-[11px]"
-                      >
-                        <option value="SINGLE_CHOICE">Single MCQ</option>
-                        <option value="MULTIPLE_CHOICE">Multiple MCQ</option>
-                        <option value="ASSERTION_REASON">Assertion/Reason</option>
-                        <option value="INTEGER">Integer</option>
-                        <option value="NUMERICAL">Numerical</option>
-                      </Select>
+                      <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 p-0.5 text-[11px] font-semibold">
+                        {(
+                          [
+                            { id: "SINGLE_CHOICE", label: t("Single", "एकल"), active: "bg-[#1E3A8A] text-white" },
+                            { id: "MULTIPLE_CHOICE", label: t("Multiple", "एक से अधिक"), active: "bg-red-600 text-white" },
+                            { id: "INTEGER", label: t("Integer", "पूर्णांक"), active: "bg-amber-600 text-white" },
+                            { id: "NUMERICAL", label: t("Numerical", "संख्यात्मक"), active: "bg-teal-600 text-white" },
+                          ] as const
+                        ).map((pill) => {
+                          const isActive = d.type === pill.id;
+                          return (
+                            <button
+                              key={pill.id}
+                              type="button"
+                              onClick={() =>
+                                setDrafts((prev) =>
+                                  prev.map((item, i) => (i === idx ? changeDraftType(item, pill.id) : item))
+                                )
+                              }
+                              className={`cursor-pointer rounded-md px-2 py-1 transition-colors ${
+                                isActive
+                                  ? pill.active
+                                  : "text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]"
+                              }`}
+                            >
+                              {pill.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                       <Select
                         value={d.difficulty}
                         onChange={(e) => updateDraft(idx, { difficulty: e.target.value })}
-                        className="h-8 text-[11px]"
+                        className="h-8 w-24 text-[11px]"
                       >
                         <option value="EASY">Easy</option>
                         <option value="MEDIUM">Medium</option>

@@ -96,11 +96,12 @@ export async function renderPdfPagesExact(
     const pageQNums: number[] = [];
     try {
       const tc = await page.getTextContent();
+      const yBucketSize = Math.max(7, Math.round(scale * 4));
       const linesMap = new Map<number, Array<{ x: number; str: string }>>();
       for (const it of tc.items as Array<{ str?: string; transform?: number[] }>) {
         if (!it.str || !it.str.trim() || !it.transform) continue;
         const tx = pdfjs.Util.transform(vp.transform, it.transform);
-        const bucket = Math.round(tx[5] / 9);
+        const bucket = Math.round(tx[5] / yBucketSize);
         const arr = linesMap.get(bucket) || [];
         arr.push({ x: tx[4], str: it.str });
         linesMap.set(bucket, arr);
@@ -126,7 +127,11 @@ export async function renderPdfPagesExact(
           if (tHit) activeType = tHit;
           continue;
         }
-        if (isNoiseLine(fullLine)) continue;
+        if (isNoiseLine(fullLine)) {
+          const tHit = detectSectionQuestionType(fullLine);
+          if (tHit && fullLine.length <= 320) activeType = tHit;
+          continue;
+        }
 
         // Check both start of line and potential 2nd-column start inside same Y bucket
         const chunks: string[] = [];

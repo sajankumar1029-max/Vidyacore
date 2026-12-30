@@ -441,12 +441,25 @@ export async function extractVisualPdfQuestions(
           },
         ];
 
-    // Also save page lines for Answer Key extraction later
-    fullDocTextParts.push(
-      groupIntoLines(rawBoxes)
-        .map((l) => l.text)
-        .join("\n")
-    );
+    // Save uncropped full-page lines for Answer Key extraction AND full-width section/type banners
+    // (so two-column splitting NEVER slices centered "SECTION II : MULTIPLE CORRECT" banners in half!)
+    const fullPageLines = groupIntoLines(rawBoxes);
+    fullDocTextParts.push(fullPageLines.map((l) => l.text).join("\n"));
+
+    const fullWidthTypeBanners: Array<{ y: number; type: ParsedQuestionType | null; subject: string | null }> = [];
+    if (colSplitX) {
+      for (const fl of fullPageLines) {
+        if (fl.text.length > 320 || fl.text.includes("?")) continue;
+        // Only track banners that actually span across the column divider (or full header band)
+        if (fl.x < colSplitX && fl.maxX > colSplitX) {
+          const tHit = detectSectionQuestionType(fl.text);
+          const sHit = detectSectionSubject(fl.text);
+          if (tHit || sHit) {
+            fullWidthTypeBanners.push({ y: fl.y, type: tHit, subject: sHit });
+          }
+        }
+      }
+    }
 
     let lastQNum = allDrafts.length > 0 ? allDrafts[allDrafts.length - 1].questionNumber : 0;
 
@@ -472,9 +485,18 @@ export async function extractVisualPdfQuestions(
       }> = [];
       const contentLines: TextLine[] = [];
       let pendingSectionReset = false;
+      let bannerCursor = 0;
 
       for (const ln of colLines) {
         if (ln.y >= cutoffY) continue;
+        // Apply any full-width section banner positioned above this line
+        while (bannerCursor < fullWidthTypeBanners.length && fullWidthTypeBanners[bannerCursor].y <= ln.y + 4) {
+          const b = fullWidthTypeBanners[bannerCursor];
+          if (b.subject) activeSectionSubject = b.subject;
+          if (b.type) activeSectionType = b.type;
+          pendingSectionReset = true;
+          bannerCursor++;
+        }
         if (isSectionHeaderLine(ln.text)) {
           const sHit = detectSectionSubject(ln.text);
           const tHit = detectSectionQuestionType(ln.text);
@@ -485,9 +507,9 @@ export async function extractVisualPdfQuestions(
           continue;
         }
         if (isPageFooterOrHeader(ln, canvas.height, pNum)) {
-          // Capture explicit question-type cues even on instruction/marking lines
+          // Capture explicit question-type cues even on long instruction/marking lines (up to 320 chars)
           const tHit = detectSectionQuestionType(ln.text);
-          if (tHit && ln.text.length <= 95) activeSectionType = tHit;
+          if (tHit && ln.text.length <= 320) activeSectionType = tHit;
           skippedHeaders++;
           continue;
         }
