@@ -13,6 +13,9 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const subjectId = sp.get("subjectId");
   const chapterId = sp.get("chapterId");
+  const topicId = sp.get("topicId");
+  const classLabel = sp.get("classLabel");
+  const subtopic = sp.get("subtopic")?.trim();
   const difficulty = sp.get("difficulty");
   const examTrack = sp.get("examTrack");
   const type = sp.get("type");
@@ -20,10 +23,24 @@ export async function GET(req: NextRequest) {
   const pyqOnly = sp.get("pyqOnly") === "true";
   const bookmarked = sp.get("bookmarked") === "true";
   const q = sp.get("q")?.trim();
+  const rawLimit = Number(sp.get("limit") || 150);
+  const limit = Number.isFinite(rawLimit) ? Math.min(300, Math.max(20, Math.floor(rawLimit))) : 150;
 
-  const where: Record<string, unknown> = {};
+  const where: Record<string, unknown> = {
+    subject: { instituteId: user.instituteId },
+  };
   if (subjectId && subjectId !== "ALL") where.subjectId = subjectId;
   if (chapterId && chapterId !== "ALL") where.chapterId = chapterId;
+  if (topicId && topicId !== "ALL") where.topicId = topicId;
+  if (classLabel && classLabel !== "ALL") {
+    where.OR = [
+      { classLabel },
+      { chapter: { classLabel } },
+    ];
+  }
+  if (subtopic && subtopic !== "ALL") {
+    where.topic = { subtopic: { contains: subtopic, mode: "insensitive" } };
+  }
   if (difficulty && difficulty !== "ALL") where.difficulty = difficulty;
   if (examTrack && examTrack !== "ALL") where.examTrack = examTrack;
   if (type && type !== "ALL") where.type = type;
@@ -44,7 +61,9 @@ export async function GET(req: NextRequest) {
     where,
     include: {
       subject: { select: { id: true, name: true, color: true } },
-      chapter: { select: { id: true, name: true } },
+      chapter: { select: { id: true, name: true, classLabel: true } },
+      topic: { select: { id: true, name: true, subtopic: true } },
+      createdBy: { select: { id: true, user: { select: { fullName: true } } } },
       options: {
         orderBy: { orderIndex: "asc" },
         select: {
@@ -69,7 +88,7 @@ export async function GET(req: NextRequest) {
         : {}),
     },
     orderBy: { createdAt: "desc" },
-    take: 100,
+    take: limit,
   });
 
   return NextResponse.json({ questions });
@@ -78,6 +97,10 @@ export async function GET(req: NextRequest) {
 const createQSchema = z.object({
   subjectId: z.string(),
   chapterId: z.string(),
+  topicId: z.string().optional().nullable(),
+  topicName: z.string().optional().nullable(),
+  subtopic: z.string().optional().nullable(),
+  classLabel: z.string().optional().nullable(),
   examTrack: z.nativeEnum(ExamTrack),
   medium: z.enum(["ENGLISH", "HINDI", "BILINGUAL"]).default("ENGLISH"),
   type: z.nativeEnum(QuestionType),
@@ -115,12 +138,44 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Duplicate question detected in the Question Bank." }, { status: 409 });
   }
 
+  let resolvedTopicId: string | undefined = d.topicId || undefined;
+  const cleanTopicName = d.topicName?.trim() || "";
+  const cleanSubtopic = d.subtopic?.trim() || "";
+  if (!resolvedTopicId && (cleanTopicName || cleanSubtopic)) {
+    const existingTopic = await prisma.topic.findFirst({
+      where: {
+        chapterId: d.chapterId,
+        name: cleanTopicName || cleanSubtopic,
+        subtopic: cleanSubtopic || null,
+      },
+      select: { id: true },
+    });
+    if (existingTopic) {
+      resolvedTopicId = existingTopic.id;
+    } else {
+      const createdTopic = await prisma.topic.create({
+        data: {
+          chapterId: d.chapterId,
+          name: cleanTopicName || cleanSubtopic,
+          subtopic: cleanSubtopic || null,
+        },
+        select: { id: true },
+      });
+      resolvedTopicId = createdTopic.id;
+    }
+  }
+
   const isNum = d.type === "INTEGER" || d.type === "NUMERICAL";
+  const tags: string[] = [d.examTrack, d.difficulty];
+  if (d.classLabel?.trim()) tags.push(d.classLabel.trim());
+  if (cleanSubtopic) tags.push(cleanSubtopic);
 
   const question = await prisma.question.create({
     data: {
       subjectId: d.subjectId,
       chapterId: d.chapterId,
+      topicId: resolvedTopicId,
+      classLabel: d.classLabel?.trim() || undefined,
       createdById: user.teacherId ?? undefined,
       examTrack: d.examTrack,
       medium: normalizeMedium(d.medium),
@@ -136,8 +191,9 @@ export async function POST(req: NextRequest) {
       yearAsked: d.yearAsked ?? null,
       isAiGenerated: d.isAiGenerated,
       approvalStatus: isAdminRole(user.role) || user.role === "TEACHER" ? "APPROVED" : "PENDING_APPROVAL",
+      visibility: "INSTITUTE",
       contentHash,
-      tags: [d.examTrack, d.difficulty],
+      tags,
       options: !isNum && d.options?.length
         ? { create: d.options.map((o, i) => ({ ...o, orderIndex: i })) }
         : undefined,
@@ -145,7 +201,14 @@ export async function POST(req: NextRequest) {
         ? { create: { solutionText: d.solutionText, keyConcept: d.keyConcept } }
         : undefined,
     },
-    include: { options: true, solution: true, subject: true, chapter: true },
+    include: {
+      options: true,
+      solution: true,
+      subject: true,
+      chapter: true,
+      topic: true,
+      createdBy: { select: { id: true, user: { select: { fullName: true } } } },
+    },
   });
 
   return NextResponse.json({ question }, { status: 201 });

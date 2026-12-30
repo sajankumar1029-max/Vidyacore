@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, ClipboardList, FileCheck2, Users, ImagePlus, Camera, FileUp, Trash2 } from "lucide-react";
+import { CheckCircle2, ClipboardList, FileCheck2, FolderOpen, Users, ImagePlus, Camera, FileUp, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import {
   ScreenshotDraftItem,
@@ -29,8 +29,11 @@ interface QLite {
   imageUrl?: string | null;
   type: string;
   difficulty: string;
+  classLabel?: string | null;
   numericalAnswer?: number | null;
   subject: { name: string };
+  chapter?: { name: string; classLabel?: string | null } | null;
+  topic?: { name: string; subtopic?: string | null } | null;
   options?: Array<{ id: string; label: string; text: string; isCorrect?: boolean }>;
 }
 
@@ -82,9 +85,23 @@ export default function TeacherManagePage() {
   const [selectedQs, setSelectedQs] = useState<string[]>([]);
 
   useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const urlTab = sp.get("tab");
+    const urlQIds = (sp.get("qIds") || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (urlTab === "test" || urlQIds.length > 0) {
+      setTab("test");
+    }
+    if (urlQIds.length > 0) {
+      setSelectedQs(urlQIds);
+      setMsg(`Loaded ${urlQIds.length} question(s) from the shared Question Library — set test details & schedule below!`);
+    }
+
     Promise.all([
       fetch("/api/catalog").then((r) => r.json()),
-      fetch("/api/questions").then((r) => r.json()),
+      fetch("/api/questions?limit=250").then((r) => r.json()),
     ]).then(([cat, qRes]) => {
       setCatalog({ subjects: cat.subjects || [], batches: cat.batches || [] });
       setQuestions(qRes.questions || []);
@@ -600,7 +617,7 @@ export default function TeacherManagePage() {
                     throw new Error(errs[0] || "Could not save any uploaded questions.");
                   }
 
-                  const qRes = await safeReadJson(await fetch("/api/questions"));
+                  const qRes = await safeReadJson(await fetch("/api/questions?limit=250"));
                   setQuestions((qRes.questions as QLite[]) || []);
                   setSelectedQs((prev) => Array.from(new Set([...prev, ...newIds])));
                   setMsg(
@@ -611,9 +628,17 @@ export default function TeacherManagePage() {
             </div>
 
             <div className="border-t border-[var(--border)] pt-4">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
-                Select Questions ({selectedQs.length} selected · {selectedQs.length * tPos} total marks · filtered for {tTrack.replace("_", " ")})
-              </p>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--fg-muted)]">
+                  Select Questions ({selectedQs.length} selected · {selectedQs.length * tPos} total marks · filtered for {tTrack.replace("_", " ")})
+                </p>
+                <Link href="/teacher/library">
+                  <Button type="button" size="sm" variant="outline" className="h-7 gap-1.5 text-[11px]">
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Browse Question Library
+                  </Button>
+                </Link>
+              </div>
               <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
                 {questions
                   .filter((q) => isSubjectAllowedForTrack(q.subject.name, tTrack))
@@ -628,6 +653,13 @@ export default function TeacherManagePage() {
                       : q.numericalAnswer !== null && q.numericalAnswer !== undefined
                       ? String(q.numericalAnswer)
                       : "";
+                  const clsLabel = q.classLabel || q.chapter?.classLabel;
+                  const crumbs = [
+                    clsLabel,
+                    q.chapter?.name,
+                    q.topic?.name,
+                    q.topic?.subtopic,
+                  ].filter(Boolean);
                   return (
                     <div
                       key={q.id}
@@ -660,6 +692,11 @@ export default function TeacherManagePage() {
                             </Badge>
                             {q.imageUrl && <Badge variant="amber">Attachment</Badge>}
                           </div>
+                          {crumbs.length > 0 && (
+                            <p className="mb-1 text-[10px] font-medium text-[var(--fg-muted)]">
+                              {crumbs.join(" › ")}
+                            </p>
+                          )}
                           <p className="line-clamp-2 text-[var(--fg)]"><MathText text={q.prompt} /></p>
                           {q.imageUrl && (
                             <div className="mt-1.5 max-w-xs">

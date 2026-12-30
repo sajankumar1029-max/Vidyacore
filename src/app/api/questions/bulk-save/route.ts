@@ -134,6 +134,25 @@ export async function POST(req: NextRequest) {
             orderIndex: oi,
           }));
 
+      const classLabel =
+        item.classLabel !== undefined
+          ? String(item.classLabel || "").trim() || undefined
+          : body.classLabel
+          ? String(body.classLabel).trim() || undefined
+          : undefined;
+      const topicId =
+        item.topicId !== undefined
+          ? String(item.topicId || "").trim() || undefined
+          : body.topicId
+          ? String(body.topicId).trim() || undefined
+          : undefined;
+      const subtopic =
+        item.subtopic !== undefined
+          ? String(item.subtopic || "").trim()
+          : body.subtopic
+          ? String(body.subtopic).trim()
+          : "";
+
       return {
         idx,
         prompt,
@@ -145,6 +164,9 @@ export async function POST(req: NextRequest) {
         examTrack,
         subjectId: subj.id,
         chapterId,
+        classLabel,
+        topicId,
+        subtopic,
         positiveMarks: toFiniteOr(item.positiveMarks, defaultPos),
         negativeMarks: toFiniteOr(item.negativeMarks, defaultNeg),
         numericalAnswer: isNumeric ? toNullableFinite(item.numericalAnswer) : null,
@@ -196,10 +218,15 @@ export async function POST(req: NextRequest) {
         continue;
       }
       try {
+        const tags = [p.examTrack, p.medium, "BULK_UPLOAD"];
+        if (p.classLabel) tags.push(p.classLabel);
+        if (p.subtopic) tags.push(p.subtopic);
         const created = await prisma.question.create({
           data: {
             subjectId: p.subjectId,
             chapterId: p.chapterId,
+            topicId: p.topicId,
+            classLabel: p.classLabel,
             createdById: user.teacherId ?? undefined,
             examTrack: p.examTrack,
             medium: p.medium,
@@ -211,8 +238,9 @@ export async function POST(req: NextRequest) {
             positiveMarks: p.positiveMarks,
             negativeMarks: p.negativeMarks,
             approvalStatus: "APPROVED",
+            visibility: "INSTITUTE",
             contentHash: p.contentHash,
-            tags: [p.examTrack, p.medium, "BULK_UPLOAD"],
+            tags,
             options: p.options.length > 0 ? { create: p.options } : undefined,
             solution: p.solutionText ? { create: { solutionText: p.solutionText } } : undefined,
           },
