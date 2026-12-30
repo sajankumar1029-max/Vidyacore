@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
 import { readStoredFile } from "@/lib/storage";
 import { normalizeMathText } from "@/lib/question-parser";
+import { callGeminiGenerateContent, getGeminiModelChain } from "@/lib/gemini-client";
 
 export const maxDuration = 60;
 
@@ -45,7 +46,7 @@ export async function GET() {
   if (error) return error;
   return NextResponse.json({
     configured: Boolean(process.env.GEMINI_API_KEY),
-    model: process.env.GEMINI_MODEL || "gemini-2.0-flash",
+    model: getGeminiModelChain()[0],
   });
 }
 
@@ -134,49 +135,31 @@ export async function POST(req: NextRequest) {
       `Default medium if ambiguous: ${defaultMedium}.`,
     ].join("\n");
 
-    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
-    const apiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: instruction },
-                {
-                  inlineData: {
-                    mimeType: mimeType === "image/jpg" ? "image/jpeg" : mimeType.split(";")[0],
-                    data: buffer.toString("base64"),
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
-          },
-        }),
-      }
-    );
-
-    if (!apiRes.ok) {
-      const detail = await apiRes.text().catch(() => "");
-      return NextResponse.json(
+    const ai = await callGeminiGenerateContent({
+      apiKey,
+      parts: [
+        { text: instruction },
         {
-          error: `Vision AI request failed (${apiRes.status}). ${detail.slice(0, 180)}`,
+          inlineData: {
+            mimeType: mimeType === "image/jpg" ? "image/jpeg" : mimeType.split(";")[0],
+            data: buffer.toString("base64"),
+          },
         },
-        { status: 502 }
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+      },
+    });
+
+    if (!ai.ok || !ai.text) {
+      return NextResponse.json(
+        { error: ai.error || "Vision AI request failed." },
+        { status: ai.status >= 400 && ai.status < 600 ? ai.status : 502 }
       );
     }
 
-    const data = await apiRes.json();
-    const rawText = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
-    if (!rawText) {
-      return NextResponse.json({ error: "Vision AI returned an empty response." }, { status: 502 });
-    }
+    const rawText = ai.text;
 
     const parsed = JSON.parse(rawText.replace(/^```json\s*|\s*```$/g, "").trim());
     const qType = VALID_TYPES.has(String(parsed?.type || ""))

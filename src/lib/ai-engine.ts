@@ -319,28 +319,20 @@ export async function generateTeacherQuestionDrafts(params: {
     take: count,
   });
 
-  // Optional live Gemini call if configured
+  // Optional live Gemini call if configured (supports 2026 AQ.* Auth keys via x-goog-api-key header)
   if (process.env.GEMINI_API_KEY) {
     try {
+      const { callGeminiGenerateContent } = await import("./gemini-client");
       const prompt = `Generate ${count} original ${params.examTrack} ${params.difficulty} ${params.questionType} questions for ${params.subjectName} chapter "${params.chapterName}". Return STRICT JSON array with fields: prompt, options ([{label,text,isCorrect}] for MCQ), numericalAnswer (number if numeric), solutionText, keyConcept.`;
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
-        }
-      );
-      if (resp.ok) {
-        const json = await resp.json();
-        const text: string = json?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-        const match = text.match(/\[[\s\S]*\]/);
+      const ai = await callGeminiGenerateContent({
+        parts: [{ text: prompt }],
+      });
+      if (ai.ok && ai.text) {
+        const match = ai.text.match(/\[[\s\S]*\]/);
         if (match) {
           const parsed = JSON.parse(match[0]) as GeneratedDraftQuestion[];
           return {
-            engine: "GEMINI_2_FLASH",
+            engine: ai.model.toUpperCase().replace(/[^A-Z0-9]+/g, "_"),
             drafts: parsed.map((d) => ({
               ...d,
               type: params.questionType,

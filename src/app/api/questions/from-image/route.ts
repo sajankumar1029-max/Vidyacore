@@ -5,6 +5,7 @@ import mammoth from "mammoth";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { saveUploadedFile } from "@/lib/storage";
+import { callGeminiGenerateContent } from "@/lib/gemini-client";
 import {
   detectSubjectFromText,
   normalizeMathText,
@@ -28,8 +29,7 @@ async function extractWithGeminiMultimodal(
   defaultMedium: string,
   isPdf: boolean
 ): Promise<ParsedDraftQuestion[] | null> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
+  if (!process.env.GEMINI_API_KEY) return null;
 
   try {
     const prompt = [
@@ -54,37 +54,23 @@ async function extractWithGeminiMultimodal(
       `Default medium if unclear: ${defaultMedium}.`,
     ].join("\n");
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                {
-                  inlineData: {
-                    mimeType: mimeType === "image/jpg" ? "image/jpeg" : mimeType,
-                    data: buffer.toString("base64"),
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
+    const ai = await callGeminiGenerateContent({
+      parts: [
+        { text: prompt },
+        {
+          inlineData: {
+            mimeType: mimeType === "image/jpg" ? "image/jpeg" : mimeType.split(";")[0],
+            data: buffer.toString("base64"),
           },
-        }),
-      }
-    );
-
-    if (!res.ok) return null;
-    const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!raw) return null;
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+      },
+    });
+    if (!ai.ok || !ai.text) return null;
+    const raw = ai.text;
     const parsed = JSON.parse(raw.replace(/^```json\s*|\s*```$/g, "").trim());
     const arr = Array.isArray(parsed) ? parsed : [parsed];
     return arr
