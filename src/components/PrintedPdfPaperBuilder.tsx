@@ -180,13 +180,17 @@ export function PrintedPdfPaperBuilder({
       setErr(t("Add at least 1 question.", "कम से कम 1 प्रश्न जोड़ें।"));
       return;
     }
-    if (!allMarked) {
+    const invalidInt = rows.findIndex(
+      (r) =>
+        r.type === "INTEGER" &&
+        r.numericalAnswer.trim() !== "" &&
+        (!Number.isFinite(Number(r.numericalAnswer)) || !Number.isInteger(Number(r.numericalAnswer)))
+    );
+    if (invalidInt !== -1) {
       setErr(
         t(
-          `Please mark the correct answer on ${missingLabels.slice(0, 10).join(", ")}${
-            missingLabels.length > 10 ? ` +${missingLabels.length - 10} more` : ""
-          } before saving.`,
-          `सहेजने से पहले ${missingLabels.slice(0, 10).join(", ")} पर सही उत्तर चिह्नित करें।`
+          `Q${invalidInt + 1}: Integer-type questions require a whole number.`,
+          `Q${invalidInt + 1}: पूर्णांक प्रश्न के लिए पूर्ण संख्या लिखें।`
         )
       );
       return;
@@ -198,6 +202,7 @@ export function PrintedPdfPaperBuilder({
       const subj =
         subjects.find((s) => s.id === r.subjectId) || fallbackSubject;
       const isNum = r.type === "INTEGER" || r.type === "NUMERICAL";
+      const hasNumVal = r.numericalAnswer.trim() !== "" && Number.isFinite(Number(r.numericalAnswer));
       return {
         imageUrl: pageObj.imageUrl,
         fileName: `${fileName}#P${pageObj.pageNumber}#Q${qNo}`,
@@ -218,7 +223,7 @@ export function PrintedPdfPaperBuilder({
               text: label,
               isCorrect: r.selectedOptions.includes(label),
             })),
-        numericalAnswer: isNum ? Number(r.numericalAnswer) : null,
+        numericalAnswer: isNum && hasNumVal ? Number(r.numericalAnswer) : null,
         solutionText: "",
         ocrEngine: "PDF_EXACT_PRINTED",
         hasDiagram: true,
@@ -508,8 +513,8 @@ export function PrintedPdfPaperBuilder({
                     `सभी ${rows.length}/${rows.length} उत्तर चिह्नित — सहेजने के लिए तैयार!`
                   )
                 : t(
-                    `Marked ${rows.length - missingLabels.length}/${rows.length} · Remaining: ${missingLabels.slice(0, 6).join(", ")}${missingLabels.length > 6 ? ` +${missingLabels.length - 6}` : ""}`,
-                    `${rows.length - missingLabels.length}/${rows.length} पूर्ण · शेष: ${missingLabels.slice(0, 6).join(", ")}`
+                    `Answer key optional for now · Marked ${rows.length - missingLabels.length}/${rows.length} (you can save now & mark later)`,
+                    `उत्तर-कुंजी अभी वैकल्पिक है · ${rows.length - missingLabels.length}/${rows.length} पूर्ण (अभी सहेज सकते हैं)`
                   )}
             </span>
           </div>
@@ -644,7 +649,6 @@ export function PrintedPdfPaperBuilder({
             <Button
               type="button"
               loading={saving}
-              disabled={!allMarked}
               onClick={handleSave}
               className="bg-emerald-700 hover:bg-emerald-800"
             >

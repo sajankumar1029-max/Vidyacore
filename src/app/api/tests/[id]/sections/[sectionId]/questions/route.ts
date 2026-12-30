@@ -192,30 +192,19 @@ export async function POST(
         };
       });
 
-      // Require faculty to mark every answer directly before saving into section
-      const unansweredBatch: string[] = [];
+      // Answer key is optional for now — validate whole-number rule only when an answer IS entered
       for (const p of prepared) {
-        const isNum = p.qType === "INTEGER" || p.qType === "NUMERICAL";
-        if (isNum) {
-          if (p.numericalAnswer === null || !Number.isFinite(p.numericalAnswer)) {
-            unansweredBatch.push(`Q${p.idx + 1}`);
-          } else if (p.qType === "INTEGER" && !Number.isInteger(p.numericalAnswer)) {
-            return NextResponse.json(
-              { error: `Q${p.idx + 1}: Integer-type questions require a whole number.` },
-              { status: 400 }
-            );
-          }
-        } else if (!p.options.some((o: { isCorrect: boolean }) => o.isCorrect)) {
-          unansweredBatch.push(`Q${p.idx + 1}`);
+        if (
+          p.qType === "INTEGER" &&
+          p.numericalAnswer !== null &&
+          Number.isFinite(p.numericalAnswer) &&
+          !Number.isInteger(p.numericalAnswer)
+        ) {
+          return NextResponse.json(
+            { error: `Q${p.idx + 1}: Integer-type questions require a whole number.` },
+            { status: 400 }
+          );
         }
-      }
-      if (unansweredBatch.length > 0) {
-        return NextResponse.json(
-          {
-            error: `Please mark the correct answer on ${unansweredBatch.join(", ")} before saving.`,
-          },
-          { status: 400 }
-        );
       }
 
       // ONE batch duplicate lookup

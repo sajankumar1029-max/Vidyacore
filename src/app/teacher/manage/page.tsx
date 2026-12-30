@@ -651,12 +651,12 @@ export default function TeacherManagePage() {
                             <Badge variant="cobalt">{q.subject.name}</Badge>
                             <Badge variant="neutral">{q.type}</Badge>
                             <Badge variant={q.difficulty === "HARD" ? "crimson" : "emerald"}>{q.difficulty}</Badge>
-                            <Badge variant={answered ? "emerald" : "crimson"}>
+                            <Badge variant={answered ? "emerald" : "amber"}>
                               {answered
                                 ? isNum
                                   ? `Ans: ${q.numericalAnswer}`
                                   : `Ans: ${correctOpts.join(", ")}`
-                                : "Mark Answer Required"}
+                                : "Answer Optional"}
                             </Badge>
                             {q.imageUrl && <Badge variant="amber">Attachment</Badge>}
                           </div>

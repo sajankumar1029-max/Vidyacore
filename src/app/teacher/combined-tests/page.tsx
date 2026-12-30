@@ -995,7 +995,7 @@ function CombinedTestsInner() {
                                         ? isNum
                                           ? `${t("Ans", "उत्तर")}: ${q.numericalAnswer}`
                                           : `${t("Ans", "उत्तर")}: ${correctOpts.join(", ")}`
-                                        : t("Mark Answer Required", "उत्तर चिह्नित करें")}
+                                        : t("Answer Optional", "उत्तर वैकल्पिक")}
                                     </Badge>
                                     {q.imageUrl && <Badge variant="cobalt">{t("Photo", "फ़ोटो")}</Badge>}
                                     <span className="text-[10px] text-[var(--fg-muted)]">{q.chapter.name}</span>

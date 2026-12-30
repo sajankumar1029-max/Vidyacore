@@ -766,14 +766,18 @@ export function ScreenshotQuestionUploader({
 
   const handleSaveAll = async () => {
     if (drafts.length === 0) return;
-    const missing = drafts
-      .map((d, i) => (isDraftAnswered(d) ? null : `Q${i + 1}`))
-      .filter((x): x is string => Boolean(x));
-    if (missing.length > 0) {
+    const badIntIdx = drafts.findIndex(
+      (d) =>
+        d.type === "INTEGER" &&
+        d.numericalAnswer !== null &&
+        d.numericalAnswer !== undefined &&
+        (!Number.isFinite(d.numericalAnswer) || !Number.isInteger(d.numericalAnswer))
+    );
+    if (badIntIdx !== -1) {
       setError(
         t(
-          `Please mark the correct answer on ${missing.join(", ")} before saving. (For Integer/Numerical questions, write the value directly.)`,
-          `सहेजने से पहले ${missing.join(", ")} का सही उत्तर चिह्नित करें। (पूर्णांक/संख्यात्मक प्रश्नों के लिए मान सीधे लिखें।)`
+          `Q${badIntIdx + 1}: Integer-type questions require a whole number.`,
+          `Q${badIntIdx + 1}: पूर्णांक प्रश्न के लिए पूर्ण संख्या लिखें।`
         )
       );
       return;
@@ -1014,8 +1018,8 @@ export function ScreenshotQuestionUploader({
                         `सभी ${drafts.length}/${drafts.length} उत्तर चिह्नित — सहेजने के लिए तैयार!`
                       )
                     : t(
-                        `Mark the correct answer directly on each question before saving (${drafts.length - missingQs.length}/${drafts.length} done · remaining: ${missingQs.slice(0, 8).join(", ")}${missingQs.length > 8 ? ` +${missingQs.length - 8} more` : ""})`,
-                        `सहेजने से पहले प्रत्येक प्रश्न पर सही उत्तर चिह्नित करें (${drafts.length - missingQs.length}/${drafts.length} पूर्ण · शेष: ${missingQs.slice(0, 8).join(", ")}${missingQs.length > 8 ? ` +${missingQs.length - 8}` : ""})`
+                        `Answer key is optional for now (${drafts.length - missingQs.length}/${drafts.length} marked) — you can save now and mark or edit answers anytime later.`,
+                        `उत्तर-कुंजी अभी वैकल्पिक है (${drafts.length - missingQs.length}/${drafts.length} पूर्ण) — आप अभी सहेज सकते हैं और उत्तर बाद में भी चिह्नित कर सकते हैं।`
                       )}
                 </span>
               </div>
@@ -1167,12 +1171,12 @@ export function ScreenshotQuestionUploader({
                           ? "Match"
                           : t("Single Correct", "एकल सही")}
                       </Badge>
-                      <Badge variant={hasAnswer ? "emerald" : "crimson"}>
+                      <Badge variant={hasAnswer ? "emerald" : "amber"}>
                         {hasAnswer
                           ? isNumeric
                             ? `${t("Ans", "उत्तर")}: ${d.numericalAnswer}`
                             : `${t("Ans", "उत्तर")}: ${selectedLabels.join(", ")}`
-                          : t("Mark Answer Required", "उत्तर चिह्नित करें")}
+                          : t("Answer Optional", "उत्तर वैकल्पिक")}
                       </Badge>
                       <Badge variant="neutral">{engineBadge(d.ocrEngine)}</Badge>
                       {d.hasDiagram && (
@@ -1306,13 +1310,13 @@ export function ScreenshotQuestionUploader({
                         <div>
                           <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-300">
                             {d.type === "INTEGER"
-                              ? t("Integer Value Answer (No Options) *", "पूर्णांक मान उत्तर (कोई विकल्प नहीं) *")
-                              : t("Numerical Value Answer (No Options) *", "संख्यात्मक मान उत्तर (कोई विकल्प नहीं) *")}
+                              ? t("Integer Value Answer (No Options · Optional)", "पूर्णांक मान उत्तर (कोई विकल्प नहीं · वैकल्पिक)")
+                              : t("Numerical Value Answer (No Options · Optional)", "संख्यात्मक मान उत्तर (कोई विकल्प नहीं · वैकल्पिक)")}
                           </span>
                           <span className="text-[11px] text-amber-800/80 dark:text-amber-200/80">
                             {d.type === "INTEGER"
-                              ? t("Write the whole-number answer directly before saving.", "सहेजने से पहले पूर्णांक उत्तर सीधे लिखें।")
-                              : t("Write the numerical value directly before saving.", "सहेजने से पहले संख्यात्मक मान सीधे लिखें।")}
+                              ? t("Optional for now — enter the whole number or mark later.", "अभी वैकल्पिक — पूर्णांक अभी लिखें या बाद में।")
+                              : t("Optional for now — enter the numerical value or mark later.", "अभी वैकल्पिक — संख्यात्मक मान अभी लिखें या बाद में।")}
                           </span>
                         </div>
                         <Input
@@ -1332,12 +1336,12 @@ export function ScreenshotQuestionUploader({
                       <div className="space-y-2 rounded-xl border border-blue-200/70 bg-blue-50/25 p-2.5 dark:border-blue-900/40 dark:bg-blue-950/15">
                         <div className="flex flex-wrap items-center justify-between gap-1">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
-                            {t("Options (Mark Answer Here) *", "विकल्प (यहीं उत्तर चिह्नित करें) *")}
+                            {t("Options (Answer Key Optional)", "विकल्प (उत्तर-कुंजी वैकल्पिक)")}
                           </span>
                           <span className="text-[10px] text-[var(--fg-muted)]">
                             {d.type === "MULTIPLE_CHOICE"
-                              ? t("Tap all correct letters before saving", "सहेजने से पहले सभी सही विकल्पों पर टैप करें")
-                              : t("Tap the correct letter before saving", "सहेजने से पहले सही विकल्प पर टैप करें")}
+                              ? t("Tap all correct letters (or mark later)", "सही विकल्प चुनें (या बाद में चिह्नित करें)")
+                              : t("Tap the correct letter (or mark later)", "सही विकल्प चुनें (या बाद में चिह्नित करें)")}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1386,8 +1390,8 @@ export function ScreenshotQuestionUploader({
                 {missingCount > 0 && (
                   <span className="mr-auto text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                     {t(
-                      `${missingCount} question(s) still need an answer marked before saving.`,
-                      `${missingCount} प्रश्नों का उत्तर अभी चिह्नित करना शेष है।`
+                      `${missingCount} question(s) without an answer yet — optional for now, you can save and mark later.`,
+                      `${missingCount} प्रश्नों का उत्तर अभी खाली है — अभी सहेजें और बाद में चिह्नित करें।`
                     )}
                   </span>
                 )}
