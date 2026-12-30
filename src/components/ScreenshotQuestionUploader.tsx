@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import {
   Camera,
   FileUp,
@@ -17,6 +17,7 @@ import { useLang } from "./LanguageContext";
 import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
 import { sortQuestionsForExam } from "@/lib/question-parser";
+import { attachOriginalPdfRef } from "@/lib/pdfjs-client";
 import {
   PrintedPdfPaperBuilder,
   PrintedQuestionRow,
@@ -121,6 +122,7 @@ export function ScreenshotQuestionUploader({
   const [pdfMode, setPdfMode] = useState<"exact" | "visual" | "text">("exact");
   const [printedPdf, setPrintedPdf] = useState<{
     fileName: string;
+    originalPdfUrl?: string | null;
     pages: UploadedPdfPage[];
     initialRows: PrintedQuestionRow[];
   } | null>(null);
@@ -189,20 +191,69 @@ export function ScreenshotQuestionUploader({
     );
   };
 
+  const previewUrlsRef = useRef<string[]>([]);
+
+  const revokePreviewUrls = () => {
+    for (const u of previewUrlsRef.current) {
+      if (u.startsWith("blob:")) URL.revokeObjectURL(u);
+    }
+    previewUrlsRef.current = [];
+  };
+
+  useEffect(() => {
+    return () => {
+      revokePreviewUrls();
+    };
+  }, []);
+
   const uploadCroppedImage = async (blob: Blob, ext: "webp" | "png", name: string): Promise<string> => {
-    const fd = new FormData();
     const safeBase = name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "question";
     const file = new File([blob], `${safeBase}.${ext}`, {
       type: ext === "webp" ? "image/webp" : "image/png",
     });
-    fd.append("file", file);
-    fd.append("folder", "questions");
-    const res = await fetch("/api/upload", { method: "POST", body: fd });
-    const data = await safeReadJson(res);
-    if (!res.ok || !data.fileUrl) {
-      throw new Error(String(data.error || "Failed to upload cropped question image."));
+
+    let lastErr: Error | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("folder", "questions");
+        const res = await fetch("/api/upload", { method: "POST", body: fd });
+        const data = await safeReadJson(res);
+        if (!res.ok || !data.fileUrl) {
+          throw new Error(String(data.error || "Failed to upload rendered question image."));
+        }
+        return String(data.fileUrl);
+      } catch (e) {
+        lastErr = e instanceof Error ? e : new Error("Image upload failed.");
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
     }
-    return String(data.fileUrl);
+    throw lastErr || new Error("Failed to upload rendered question image.");
+  };
+
+  const MAX_ORIG_PDF_BYTES = 4 * 1024 * 1024; // Stay safely under Vercel's 4.5 MB body limit
+
+  const uploadOriginalPdf = async (
+    file: File
+  ): Promise<{ fileUrl: string; storedName: string } | null> => {
+    if (file.size > MAX_ORIG_PDF_BYTES) return null;
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "questions");
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = await safeReadJson(res);
+      if (!res.ok || !data.fileUrl || !data.storedName) return null;
+      return {
+        fileUrl: String(data.fileUrl),
+        storedName: String(data.storedName),
+      };
+    } catch {
+      return null;
+    }
   };
 
   const uploadFiles = async (fileList: File[]) => {
@@ -223,8 +274,12 @@ export function ScreenshotQuestionUploader({
       // 0. Exact Printed PDF Mode (renders every page verbatim — zero OCR loss!)
       if (pdfMode === "exact" && incomingPdfs.length > 0) {
         const pdfFile = incomingPdfs[0];
+        revokePreviewUrls();
         const { renderPdfPagesExact } = await import("@/lib/pdf-page-renderer");
-        const rendered = await renderPdfPagesExact(pdfFile, (label) => setUploadStatus(label));
+        const [origPdf, rendered] = await Promise.all([
+          uploadOriginalPdf(pdfFile),
+          renderPdfPagesExact(pdfFile, (label) => setUploadStatus(label)),
+        ]);
 
         if (rendered.pages.length === 0) {
           setError(
@@ -248,12 +303,19 @@ export function ScreenshotQuestionUploader({
           );
           const batchRes = await Promise.all(
             slice.map(async (p) => {
-              let imageUrl = p.previewDataUrl;
-              try {
-                imageUrl = await uploadCroppedImage(p.blob, p.ext, `printed_p${p.pageNumber}_${Date.now()}`);
-              } catch {
-                // Keep data URL fallback only if storage upload fails
+              if (p.previewDataUrl.startsWith("blob:")) {
+                previewUrlsRef.current.push(p.previewDataUrl);
               }
+              const rawImageUrl = await uploadCroppedImage(
+                p.blob,
+                p.ext,
+                `printed_p${p.pageNumber}_${Date.now()}`
+              );
+              const imageUrl = attachOriginalPdfRef(
+                rawImageUrl,
+                origPdf?.storedName,
+                p.pageNumber
+              );
               return {
                 pageNumber: p.pageNumber,
                 imageUrl,
@@ -306,13 +368,46 @@ export function ScreenshotQuestionUploader({
 
         setPrintedPdf({
           fileName: pdfFile.name,
+          originalPdfUrl: origPdf?.fileUrl || null,
           pages: uploadedPages,
           initialRows,
         });
+        const extraNotes: string[] = [];
+        if (incomingPdfs.length > 1) {
+          extraNotes.push(
+            t(
+              `Opened "${pdfFile.name}" (${incomingPdfs.length - 1} extra PDF skipped).`,
+              `"${pdfFile.name}" खोली गई (${incomingPdfs.length - 1} अतिरिक्त PDF छोड़ी गई)।`
+            )
+          );
+        }
+        if (rendered.truncated) {
+          extraNotes.push(
+            t(
+              `First 25 of ${rendered.totalPagesInPdf} pages loaded.`,
+              `${rendered.totalPagesInPdf} में से पहले 25 पृष्ठ लोड हुए।`
+            )
+          );
+        }
+        if (!origPdf && pdfFile.size > MAX_ORIG_PDF_BYTES) {
+          extraNotes.push(
+            t(
+              "PDF exceeds 4 MB so only lossless page images were stored (Native PDF toggle disabled).",
+              "PDF 4 MB से बड़ी है, इसलिए केवल उच्च गुणवत्ता वाली पृष्ठ छवियाँ सहेजी गई हैं।"
+            )
+          );
+        } else if (origPdf) {
+          extraNotes.push(
+            t(
+              "Original untouched PDF saved — use Native PDF toggle anytime.",
+              "मूल PDF सुरक्षित है — कभी भी 'मूल PDF' विकल्प चुनें।"
+            )
+          );
+        }
         setInfo(
           t(
-            `Rendered ${uploadedPages.length} exact printed page(s)${rendered.truncated ? ` (first 25 of ${rendered.totalPagesInPdf})` : ""}. Mark the answer key below and click Save!`,
-            `${uploadedPages.length} मूल PDF पृष्ठ तैयार। नीचे सही उत्तर चिह्नित करें और सहेजें!`
+            `Rendered ${uploadedPages.length} crisp lossless printed page(s). ${extraNotes.join(" ")} Mark the answer key below and click Save!`,
+            `${uploadedPages.length} स्पष्ट मूल PDF पृष्ठ तैयार। ${extraNotes.join(" ")} नीचे सही उत्तर चिह्नित करें और सहेजें!`
           )
         );
         return;
@@ -339,9 +434,10 @@ export function ScreenshotQuestionUploader({
         const { extractVisualPdfQuestions } = await import("@/lib/pdf-visual-splitter");
         for (const pdfFile of pdfFiles) {
           try {
-            const result = await extractVisualPdfQuestions(pdfFile, (label) =>
-              setUploadStatus(label)
-            );
+            const [origPdf, result] = await Promise.all([
+              uploadOriginalPdf(pdfFile),
+              extractVisualPdfQuestions(pdfFile, (label) => setUploadStatus(label)),
+            ]);
             totalSkippedHeaders += result.skippedHeaders;
             if (result.drafts.length === 0) {
               fallbackPdfs.push(pdfFile);
@@ -363,13 +459,20 @@ export function ScreenshotQuestionUploader({
                   let imageUrl: string | undefined;
                   if (d.imageBlob) {
                     try {
-                      imageUrl = await uploadCroppedImage(
+                      const rawUrl = await uploadCroppedImage(
                         d.imageBlob,
-                        d.imageExt || "webp",
+                        d.imageExt || "png",
                         `q${d.questionNumber}_p${d.pageNumber}`
                       );
-                    } catch {
-                      imageUrl = d.previewDataUrl;
+                      imageUrl = attachOriginalPdfRef(
+                        rawUrl,
+                        origPdf?.storedName,
+                        d.pageNumber
+                      );
+                    } finally {
+                      if (d.previewDataUrl?.startsWith("blob:")) {
+                        URL.revokeObjectURL(d.previewDataUrl);
+                      }
                     }
                   }
                   if (d.hasDiagram) totalDiagrams++;
@@ -647,6 +750,7 @@ export function ScreenshotQuestionUploader({
       {printedPdf ? (
         <PrintedPdfPaperBuilder
           fileName={printedPdf.fileName}
+          originalPdfUrl={printedPdf.originalPdfUrl}
           pages={printedPdf.pages}
           initialRows={printedPdf.initialRows}
           subjects={subjects}
@@ -654,12 +758,14 @@ export function ScreenshotQuestionUploader({
           defaultMedium={resolvedDefaultMedium}
           saveLabel={saveLabel}
           onReset={() => {
+            revokePreviewUrls();
             setPrintedPdf(null);
             setInfo(null);
             setError(null);
           }}
           onSave={async (items) => {
             await onSave(items);
+            revokePreviewUrls();
             setPrintedPdf(null);
           }}
         />
@@ -737,6 +843,14 @@ export function ScreenshotQuestionUploader({
             {t("Extract Text Only", "केवल टेक्स्ट निकालें")}
           </button>
         </div>
+        {pdfMode === "text" && (
+          <p className="mt-2 max-w-xl rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+            {t(
+              "Note: Text-only mode drops diagrams and may distort formulas/matrices. For Maths, Physics, Chemistry & Hindi papers, use “As Printed in PDF (Exact Pages)”.",
+              "नोट: केवल टेक्स्ट मोड में चित्र हट जाते हैं और गणितीय सूत्र बिगड़ सकते हैं। गणित/विज्ञान/हिंदी प्रश्न-पत्रों के लिए 'बिल्कुल PDF जैसा (मूल पृष्ठ)' चुनें।"
+            )}
+          </p>
+        )}
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <Button
             type="button"

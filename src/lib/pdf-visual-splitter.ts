@@ -12,6 +12,11 @@ import {
   ParsedDraftQuestion,
   ParsedQuestionType,
 } from "./question-parser";
+import {
+  canvasToCrispBlob,
+  getPdfRenderScale,
+  loadPdfDocument,
+} from "./pdfjs-client";
 
 export interface VisualPdfDraft extends ParsedDraftQuestion {
   imageBlob?: Blob;
@@ -285,51 +290,17 @@ function canvasSliceToBlob(
   sw: number,
   sh: number
 ): Promise<{ blob: Blob; ext: "webp" | "png"; previewDataUrl: string }> {
-  return new Promise((resolve, reject) => {
-    const out = document.createElement("canvas");
-    out.width = sw;
-    out.height = sh;
-    const octx = out.getContext("2d");
-    if (!octx) {
-      reject(new Error("Canvas context unavailable"));
-      return;
-    }
-    octx.fillStyle = "#FFFFFF";
-    octx.fillRect(0, 0, sw, sh);
-    octx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-
-    const tryWebp = () =>
-      out.toBlob(
-        (blob) => {
-          if (blob && blob.type === "image/webp") {
-            resolve({
-              blob,
-              ext: "webp",
-              previewDataUrl: out.toDataURL("image/webp", 0.85),
-            });
-          } else {
-            out.toBlob(
-              (pngBlob) => {
-                if (!pngBlob) {
-                  reject(new Error("Failed to encode cropped question image."));
-                  return;
-                }
-                resolve({
-                  blob: pngBlob,
-                  ext: "png",
-                  previewDataUrl: out.toDataURL("image/png"),
-                });
-              },
-              "image/png"
-            );
-          }
-        },
-        "image/webp",
-        0.9
-      );
-
-    tryWebp();
-  });
+  const out = document.createElement("canvas");
+  out.width = sw;
+  out.height = sh;
+  const octx = out.getContext("2d");
+  if (!octx) {
+    return Promise.reject(new Error("Canvas context unavailable"));
+  }
+  octx.fillStyle = "#FFFFFF";
+  octx.fillRect(0, 0, sw, sh);
+  octx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  return canvasToCrispBlob(out);
 }
 
 function detectTwoColumnSplit(items: TextBox[], pageW: number, pageH: number): number | null {
@@ -373,12 +344,9 @@ export async function extractVisualPdfQuestions(
   pageCount: number;
   skippedHeaders: number;
 }> {
-  onProgress?.("Loading PDF engine…");
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-
+  onProgress?.("Loading PDF engine with math fonts & CMaps…");
   const arrayBuffer = await file.arrayBuffer();
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+  const { pdfjs, doc, destroy } = await loadPdfDocument(new Uint8Array(arrayBuffer));
   const maxPages = Math.min(doc.numPages, 30);
 
   const allDrafts: VisualPdfDraft[] = [];
@@ -387,12 +355,12 @@ export async function extractVisualPdfQuestions(
   let activeSectionSubject = "";
   let activeSectionType: ParsedQuestionType | null = null;
 
+  try {
   for (let pNum = 1; pNum <= maxPages; pNum++) {
     onProgress?.(`Rendering & analyzing page ${pNum} of ${maxPages}…`);
     const page = await doc.getPage(pNum);
     const baseVp = page.getViewport({ scale: 1 });
-    // Crisp 2x Retina scale capped at 1700px wide for fast iPad Safari memory & clean Supabase uploads
-    const scale = Math.min(2.0, Math.max(1.25, 1650 / Math.max(1, baseVp.width)));
+    const scale = getPdfRenderScale(baseVp.width, baseVp.height);
     const vp = page.getViewport({ scale });
 
     const canvas = document.createElement("canvas");
@@ -404,8 +372,12 @@ export async function extractVisualPdfQuestions(
     ctx.fillStyle = "#FFFFFF";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // pdfjs-dist v5 render accepts canvas + canvasContext
-    await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
+    await page.render({
+      canvas,
+      canvasContext: ctx,
+      viewport: vp,
+      intent: "print",
+    }).promise;
 
     const textContent = await page.getTextContent();
     const rawBoxes: TextBox[] = [];
@@ -662,6 +634,9 @@ export async function extractVisualPdfQuestions(
     canvas.width = 1;
     canvas.height = 1;
     if (allDrafts.length >= 80) break;
+  }
+  } finally {
+    await destroy();
   }
 
   // Extract trailing Answer Key across entire PDF and apply single/multi/integer/numerical answers!

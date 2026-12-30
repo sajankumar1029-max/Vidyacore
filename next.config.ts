@@ -16,6 +16,28 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        source: "/pdfjs/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
+        source: "/pdfjs/wasm/:file(.*\\.wasm)",
+        headers: [
+          {
+            key: "Content-Type",
+            value: "application/wasm",
+          },
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
     ];
   },
   turbopack: {

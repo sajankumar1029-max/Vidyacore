@@ -11,6 +11,8 @@ import {
   ZoomOut,
   FileText,
   Sparkles,
+  ExternalLink,
+  Image as ImageIcon,
 } from "lucide-react";
 import { Button, Input, Select } from "./ui";
 import { useLang } from "./LanguageContext";
@@ -48,6 +50,7 @@ export function PrintedPdfPaperBuilder({
   defaultSubjectId,
   defaultMedium,
   saveLabel,
+  originalPdfUrl,
   onSave,
   onReset,
 }: {
@@ -58,6 +61,7 @@ export function PrintedPdfPaperBuilder({
   defaultSubjectId?: string;
   defaultMedium: "ENGLISH" | "HINDI";
   saveLabel?: string;
+  originalPdfUrl?: string | null;
   onSave: (items: ScreenshotDraftItem[]) => Promise<void>;
   onReset: () => void;
 }) {
@@ -66,6 +70,7 @@ export function PrintedPdfPaperBuilder({
   const [activePage, setActivePage] = useState<number>(pages[0]?.pageNumber || 1);
   const [activeQIdx, setActiveQIdx] = useState<number>(0);
   const [zoom, setZoom] = useState<number>(100);
+  const [previewMode, setPreviewMode] = useState<"image" | "pdf">("image");
   const [rangeFrom, setRangeFrom] = useState<string>("1");
   const [rangeTo, setRangeTo] = useState<string>(String(initialRows.length || 10));
   const [rangeType, setRangeType] = useState<PrintedQuestionRow["type"]>("SINGLE_CHOICE");
@@ -270,7 +275,33 @@ export function PrintedPdfPaperBuilder({
                 {t(`Page ${activePage} of ${pages.length}`, `पृष्ठ ${activePage} / ${pages.length}`)}
               </span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              {originalPdfUrl && (
+                <div className="mr-1 inline-flex rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode("image")}
+                    className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[11px] font-semibold ${
+                      previewMode === "image"
+                        ? "bg-[#1E3A8A] text-white"
+                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                    }`}
+                  >
+                    <ImageIcon className="h-3 w-3" /> {t("Page", "पृष्ठ")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode("pdf")}
+                    className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-[11px] font-semibold ${
+                      previewMode === "pdf"
+                        ? "bg-[#1E3A8A] text-white"
+                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                    }`}
+                  >
+                    <FileText className="h-3 w-3" /> {t("Native PDF", "मूल PDF")}
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 disabled={activePage <= 1}
@@ -287,23 +318,38 @@ export function PrintedPdfPaperBuilder({
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(70, z - 20))}
-                className="ml-1 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)]"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
-              <span className="min-w-[38px] text-center font-mono text-[11px] font-semibold">
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(220, z + 20))}
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)]"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
+              {previewMode === "image" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.max(70, z - 20))}
+                    className="ml-1 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)]"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="min-w-[38px] text-center font-mono text-[11px] font-semibold">
+                    {zoom}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.min(220, z + 20))}
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)]"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+              {originalPdfUrl && (
+                <a
+                  href={`${originalPdfUrl}#page=${activePage}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="ml-1 inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50 dark:text-blue-300"
+                  title={t("Open original untouched PDF", "मूल PDF खोलें")}
+                >
+                  <ExternalLink className="h-3 w-3" /> {t("Original PDF", "मूल PDF")}
+                </a>
+              )}
             </div>
           </div>
 
@@ -331,16 +377,25 @@ export function PrintedPdfPaperBuilder({
             </div>
           )}
 
-          <div className="max-h-[560px] flex-1 overflow-auto bg-slate-100 p-2 dark:bg-slate-950">
-            {currentPageObj && (
-              <img
-                src={currentPageObj.previewDataUrl || currentPageObj.imageUrl}
-                alt={`Printed PDF Page ${currentPageObj.pageNumber}`}
-                style={{ width: `${zoom}%`, maxWidth: "none" }}
-                className="mx-auto block h-auto rounded-lg bg-white shadow-sm"
-              />
-            )}
-          </div>
+          {previewMode === "pdf" && originalPdfUrl ? (
+            <iframe
+              key={`orig-pdf-p${activePage}`}
+              src={`${originalPdfUrl}#page=${activePage}`}
+              title={`Original PDF Page ${activePage}`}
+              className="h-[560px] w-full flex-1 bg-white"
+            />
+          ) : (
+            <div className="max-h-[560px] flex-1 overflow-auto bg-slate-100 p-2 dark:bg-slate-950">
+              {currentPageObj && (
+                <img
+                  src={currentPageObj.previewDataUrl || currentPageObj.imageUrl}
+                  alt={`Printed PDF Page ${currentPageObj.pageNumber}`}
+                  style={{ width: `${zoom}%`, maxWidth: "none" }}
+                  className="mx-auto block h-auto rounded-lg bg-white shadow-sm"
+                />
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right: Fast Answer Key & Question Mapping */}
