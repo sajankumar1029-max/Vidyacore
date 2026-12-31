@@ -266,10 +266,10 @@ export function parseGeminiJsonSafe<T = unknown>(raw: string): T {
           i += 5;
           continue;
         }
-        // Keep \n / \r / \t ONLY when NOT followed by an ASCII letter
-        // (so "\n[Given" is a newline, while "\neq", "\nu", "\theta", "\times", "\right" stay LaTeX!)
+        // Keep \n / \r / \t when NOT followed by a lowercase ASCII letter
+        // (so "\nChoose" and "\n[Given" are newlines, while "\neq", "\nu", "\theta", "\times", "\right" stay LaTeX!)
         const afterNext = src[i + 2] || "";
-        if ((next === "n" || next === "r" || next === "t") && !/[a-zA-Z]/.test(afterNext)) {
+        if ((next === "n" || next === "r" || next === "t") && !/[a-z]/.test(afterNext)) {
           out += "\\" + next;
           i++;
           continue;

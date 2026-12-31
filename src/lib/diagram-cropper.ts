@@ -300,12 +300,13 @@ export async function cropDiagramFromImageUrl(
       wctx.drawImage(img, 0, 0);
       const data = wctx.getImageData(0, 0, w, h).data;
 
-      // 1. Expand edges outward ONLY if diagram lines/gates/labels are sliced right at the cut border
-      const maxExpandBottom = Math.min(Math.round(h * 0.08), 90);
-      const maxExpandX = Math.min(Math.round(w * 0.06), 70);
-      const cleanGap = 5;
+      // 1. Expand edges outward ONLY if diagram lines/gates/labels/structures are sliced right at the cut border.
+      // Bottom allows up to 45% expansion so a sliced 2nd row of chemical structures (IV, V, VI) is captured completely!
+      const maxExpandBottom = Math.min(Math.round(h * 0.45), Math.max(0, h - ey));
+      const maxExpandX = Math.min(Math.round(w * 0.08), 90);
+      const cleanGap = 8;
 
-      // Expand bottom (e.g. bottom wire of logic gates, x-axis tick labels like "1 2 3 4 5" and "V (m³)")
+      // Expand bottom (e.g. bottom wire of logic gates, x-axis tick labels "1 2 3 4 5", "V (m³)", row-2 compounds (IV)-(VI))
       if (ey < h && rowHasInk(data, w, sx, ex, Math.min(h - 1, ey - 1))) {
         let whiteRun = 0;
         const limit = Math.min(h - 1, ey + maxExpandBottom);

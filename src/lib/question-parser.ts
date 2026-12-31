@@ -144,18 +144,28 @@ const PDF_MATH_GLYPH_MAP: Array<[RegExp, string]> = [
 export function normalizeMathText(input: string): string {
   let out = String(input || "")
     .replace(/\r\n?/g, "\n")
-    // Decode literal escaped "\n" from AI/JSON strings without touching LaTeX commands (\nu, \neq, \nabla, \not, \neg, etc.)
-    .replace(/\\n(?![a-zA-Z])/g, "\n");
+    // Decode literal escaped "\n" from AI/JSON strings (including "\nChoose", "\n[Given:")
+    // without touching lowercase LaTeX commands (\nu, \neq, \nabla, \not, \neg, etc.)
+    .replace(/\\n(?![a-z])/g, "\n");
   for (const [re, rep] of PDF_MATH_GLYPH_MAP) {
     out = out.replace(re, rep);
   }
+  // Remove runs of 2+ empty standalone roman-numeral placeholders like "(I)\n\n(II)\n\n(III)"
+  // produced when AI tries to list drawn chemical structures that are shown in the diagram.
+  const preLines = out.split("\n");
+  const isBareRoman = (s: string) => /^\(?(?:I|II|III|IV|V|VI|VII|VIII|IX|X)\)?\.?$/i.test(s.trim());
+  const nonEmptyRomanCount = preLines.filter((l) => isBareRoman(l)).length;
+  const cleanedLines =
+    nonEmptyRomanCount >= 2 ? preLines.filter((l) => !isBareRoman(l)) : preLines;
+
   // Clean stray standalone PUA / combining-arrow-only lines dumped by PDF equation editors
-  out = out
-    .split("\n")
+  out = cleanedLines
     .map((line) => line.replace(/[ \t]{2,}/g, " ").trim())
     .filter((line) => !/^[\uF000-\uF8FF\u20D7\u02C6\s]*$/.test(line) || line === "")
     .map((line) =>
       line
+        // Remove markdown underscore emphasis like "_correct_" outside math expressions
+        .replace(/(?<![a-zA-Z0-9$_])_([A-Za-z][A-Za-z ]{0,24})_(?![a-zA-Z0-9$_])/g, "$1")
         // Fix spaced parentheses created by MathType glyph positioning: "( )" -> "()"
         .replace(/\(\s+\)/g, "()")
         // Clean stray consecutive hats dumped before vector equations: "ˆˆ ˆ" -> ""

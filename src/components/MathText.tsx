@@ -18,7 +18,15 @@ export function MathText({
   className?: string;
 }) {
   const parts = useMemo(() => {
-    const src = String(text || "");
+    const rawLines = String(text || "")
+      .replace(/\\n(?![a-z])/g, "\n")
+      .split("\n");
+    const isBareRoman = (s: string) => /^\(?(?:I|II|III|IV|V|VI|VII|VIII|IX|X)\)?\.?$/i.test(s.trim());
+    const romanCount = rawLines.filter((l) => isBareRoman(l)).length;
+    const src = (romanCount >= 2 ? rawLines.filter((l) => !isBareRoman(l)) : rawLines)
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
     if (!src) return [];
     const tokens = src.split(MATH_TOKEN_RE);
     return tokens.map((tok, i) => {
@@ -42,7 +50,8 @@ export function MathText({
           return { key: i, text: tok };
         }
       }
-      return { key: i, text: tok };
+      const cleanTok = tok.replace(/(?<![a-zA-Z0-9$_])_([A-Za-z][A-Za-z ]{0,24})_(?![a-zA-Z0-9$_])/g, "$1");
+      return { key: i, text: cleanTok };
     });
   }, [text]);
 
