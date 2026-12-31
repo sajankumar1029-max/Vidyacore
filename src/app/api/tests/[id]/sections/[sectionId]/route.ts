@@ -72,41 +72,7 @@ export async function PATCH(
     }
     return NextResponse.json({ ok: true, arrangedCount: arranged.length });
   }
-  if (body.status === "READY") {
-    const secQs = await prisma.testQuestion.findMany({
-      where: { sectionId },
-      orderBy: { orderIndex: "asc" },
-      include: {
-        question: {
-          select: {
-            type: true,
-            numericalAnswer: true,
-            options: { select: { isCorrect: true } },
-          },
-        },
-      },
-    });
-    const missing = secQs
-      .map((tq, i) => {
-        const q = tq.question;
-        const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
-        if (isNum) {
-          if (q.numericalAnswer === null || !Number.isFinite(q.numericalAnswer)) return `Q${i + 1}`;
-          if (q.type === "INTEGER" && !Number.isInteger(q.numericalAnswer)) return `Q${i + 1}`;
-          return null;
-        }
-        return q.options.some((o) => o.isCorrect) ? null : `Q${i + 1}`;
-      })
-      .filter((x): x is string => Boolean(x));
-    if (missing.length > 0) {
-      return NextResponse.json(
-        {
-          error: `Mark the correct answer on ${section.name} (${missing.join(", ")}) before marking this section Ready.`,
-        },
-        { status: 400 }
-      );
-    }
-  }
+  // Answer keys are optional when marking a section READY (teachers can add or update them anytime).
 
   const data: Record<string, unknown> = {};
   if (body.status === "OPEN" || body.status === "READY") data.status = body.status;

@@ -430,20 +430,6 @@ function CombinedTestsInner() {
   const toggleSectionStatus = async (sec: CombinedSection) => {
     if (!activeTest) return;
     const next = sec.status === "READY" ? "OPEN" : "READY";
-    if (next === "READY") {
-      const missing = sec.questions
-        .map((tq, i) => (isQAnswered(tq.question) ? null : `Q${i + 1}`))
-        .filter((x): x is string => Boolean(x));
-      if (missing.length > 0) {
-        setErr(
-          t(
-            `Mark the correct answer on ${sec.name} (${missing.join(", ")}) before marking this section Ready.`,
-            `इस अनुभाग को तैयार चिह्नित करने से पहले ${sec.name} (${missing.join(", ")}) का उत्तर चिह्नित करें।`
-          )
-        );
-        return;
-      }
-    }
     setErr(null);
     const res = await fetch(`/api/tests/${activeTest.id}/sections/${sec.id}`, {
       method: "PATCH",
@@ -465,23 +451,6 @@ function CombinedTestsInner() {
 
   const publishOrSubmit = async (approvalStatus: "PENDING_APPROVAL" | "PUBLISHED") => {
     if (!activeTest) return;
-    const missingList: string[] = [];
-    for (const sec of activeTest.sections) {
-      sec.questions.forEach((tq, i) => {
-        if (!isQAnswered(tq.question)) {
-          missingList.push(`${sec.name} Q${i + 1}`);
-        }
-      });
-    }
-    if (missingList.length > 0) {
-      setErr(
-        t(
-          `Cannot submit yet — mark answers directly on: ${missingList.slice(0, 10).join(", ")}${missingList.length > 10 ? ` (+${missingList.length - 10} more)` : ""}.`,
-          `अभी जमा नहीं किया जा सकता — कृपया इन प्रश्नों पर उत्तर चिह्नित करें: ${missingList.slice(0, 10).join(", ")}${missingList.length > 10 ? ` (+${missingList.length - 10})` : ""}।`
-        )
-      );
-      return;
-    }
     setErr(null);
     const res = await fetch(`/api/tests/${activeTest.id}`, {
       method: "PATCH",
@@ -883,8 +852,8 @@ function CombinedTestsInner() {
                     {totalQs > 0 && unansweredTotal > 0 && (
                       <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
                         {t(
-                          `${unansweredTotal} question(s) need answers marked directly below before submitting this paper for approval.`,
-                          `अनुमोदन के लिए भेजने से पहले नीचे दिए गए ${unansweredTotal} प्रश्नों पर उत्तर चिह्नित करें।`
+                          `${unansweredTotal} question(s) do not have an answer key yet (optional — you can submit now and mark answers later).`,
+                          `${unansweredTotal} प्रश्नों की उत्तर-कुंजी अभी खाली है (वैकल्पिक — आप अभी जमा कर सकते हैं और बाद में उत्तर जोड़ सकते हैं)।`
                         )}
                       </div>
                     )}

@@ -257,18 +257,6 @@ export default function TeacherManagePage() {
       setErr("Select at least one question from the bank.");
       return;
     }
-    const missingAnswers = selectedQs
-      .map((id, i) => {
-        const q = questions.find((x) => x.id === id);
-        return q && !isQAnswered(q) ? `Q${i + 1}` : null;
-      })
-      .filter((x): x is string => Boolean(x));
-    if (missingAnswers.length > 0) {
-      setErr(
-        `Mark the correct answer on ${missingAnswers.join(", ")} before saving & submitting the test for approval.`
-      );
-      return;
-    }
     setSaving(true);
     setMsg(null);
     setErr(null);

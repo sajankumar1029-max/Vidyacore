@@ -275,26 +275,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const unansweredQs = questions
-      .map((q, i) => {
-        const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
-        if (isNum) {
-          if (q.numericalAnswer === null || !Number.isFinite(q.numericalAnswer)) return `Q${i + 1}`;
-          if (q.type === "INTEGER" && !Number.isInteger(q.numericalAnswer)) return `Q${i + 1}`;
-          return null;
-        }
-        return q.options.some((o) => o.isCorrect) ? null : `Q${i + 1}`;
-      })
-      .filter((x): x is string => Boolean(x));
-
-    if (unansweredQs.length > 0 && d.publishNow) {
-      return NextResponse.json(
-        {
-          error: `Please mark the correct answer on ${unansweredQs.join(", ")} before submitting the test for approval.`,
-        },
-        { status: 400 }
-      );
-    }
+    // Answer keys are optional while creating/submitting CBT tests (teachers can add or update them later).
 
     // Group and auto-arrange questions into sections by subject (Physics -> Chemistry -> Maths / Biology)
     const sortedAll = sortQuestionsForExam(

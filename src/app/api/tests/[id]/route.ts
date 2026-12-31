@@ -85,23 +85,9 @@ export async function PATCH(
         }
       }
 
-      const missingLabels: string[] = [];
       let totalQuestions = 0;
       for (const sec of targetTest.sections) {
-        sec.questions.forEach((tq, i) => {
-          totalQuestions++;
-          const q = tq.question;
-          const isNum = q.type === "INTEGER" || q.type === "NUMERICAL";
-          if (isNum) {
-            if (q.numericalAnswer === null || !Number.isFinite(q.numericalAnswer)) {
-              missingLabels.push(`${sec.name} Q${i + 1}`);
-            } else if (q.type === "INTEGER" && !Number.isInteger(q.numericalAnswer)) {
-              missingLabels.push(`${sec.name} Q${i + 1}`);
-            }
-          } else if (!q.options.some((o) => o.isCorrect)) {
-            missingLabels.push(`${sec.name} Q${i + 1}`);
-          }
-        });
+        totalQuestions += sec.questions.length;
       }
 
       if (totalQuestions === 0) {
@@ -111,15 +97,7 @@ export async function PATCH(
         );
       }
 
-      if (missingLabels.length > 0) {
-        return NextResponse.json(
-          {
-            error: `Mark the correct answer on all questions before submitting (${missingLabels.slice(0, 10).join(", ")}${missingLabels.length > 10 ? ` +${missingLabels.length - 10} more` : ""}).`,
-          },
-          { status: 400 }
-        );
-      }
-
+      // Answer keys are optional while creating/submitting tests (grading safely awards 0 pending when unset).
       updateData.approvalStatus = body.approvalStatus;
     } else if (isAdmin) {
       updateData.approvalStatus = body.approvalStatus;

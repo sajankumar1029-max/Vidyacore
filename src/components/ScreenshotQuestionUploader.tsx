@@ -215,8 +215,8 @@ export function ScreenshotQuestionUploader({
     );
     setInfo(
       t(
-        "Cleared all selected answers. Mark the correct answer on each question before saving.",
-        "सभी उत्तर हटा दिए गए हैं। सहेजने से पहले प्रत्येक प्रश्न पर सही उत्तर चिह्नित करें।"
+        "Cleared all selected answers. Answer keys are optional — you can mark them anytime.",
+        "सभी उत्तर हटा दिए गए हैं। उत्तर-कुंजी वैकल्पिक है — आप कभी भी जोड़ सकते हैं।"
       )
     );
   };

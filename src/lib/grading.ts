@@ -27,8 +27,8 @@ export function evaluateAnswer(
       return { isCorrect: null, marksAwarded: 0 };
     }
     const expected = question.numericalAnswer;
-    if (expected === null || expected === undefined) {
-      return { isCorrect: false, marksAwarded: -negativeMarks };
+    if (expected === null || expected === undefined || !Number.isFinite(expected)) {
+      return { isCorrect: null, marksAwarded: 0 };
     }
     const tol = question.type === "INTEGER" ? 0.001 : (question.numericalTolerance ?? 0.01);
     const correct = Math.abs(numericAnswer - expected) <= tol;
@@ -47,6 +47,10 @@ export function evaluateAnswer(
     .filter((o) => o.isCorrect)
     .map((o) => o.label.trim().toUpperCase())
     .sort();
+  if (correctLabels.length === 0) {
+    // Answer key not set yet — do not penalize students with negative marks
+    return { isCorrect: null, marksAwarded: 0 };
+  }
   const chosenLabels = [...new Set(selectedOptions.map((s) => s.trim().toUpperCase()))].sort();
 
   if (question.type === "MULTIPLE_CHOICE") {
