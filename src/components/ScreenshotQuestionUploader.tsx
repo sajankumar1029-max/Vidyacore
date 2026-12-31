@@ -25,6 +25,8 @@ import {
   AnswerKeyEntry,
   applyAnswerKeyEntry,
   getDraftQuestionNumber,
+  isSolutionOrKeyDocumentText,
+  isSolutionOrKeyFilename,
   sortQuestionsForExam,
 } from "@/lib/question-parser";
 import { attachOriginalPdfRef } from "@/lib/pdfjs-client";
@@ -651,12 +653,60 @@ export function ScreenshotQuestionUploader({
       return;
     }
     setUploading(true);
-    setUploadStatus(t("Preparing file(s)…", "फ़ाइल तैयार की जा रही है…"));
+    setUploadStatus(t("Checking files (Question Paper vs Answer Key / Solutions)…", "फ़ाइलों की जाँच हो रही है (प्रश्न-पत्र व उत्तर-कुंजी/हल)…"));
     setError(null);
     setInfo(null);
     setOcrHint(null);
     try {
-      const incomingPdfs = fileList.filter(
+      // Auto-detect Answer Key / Hints & Solutions files (by filename OR page 1-2 content!)
+      const questionFileList: File[] = [];
+      const detectedSolutionFiles: File[] = [];
+      const { peekPdfHeaderText } = await import("@/lib/pdf-visual-splitter");
+
+      for (const f of fileList) {
+        const lower = f.name.toLowerCase();
+        const isPdf = f.type === "application/pdf" || lower.endsWith(".pdf");
+        const isTxt = f.type.startsWith("text/") || lower.endsWith(".txt") || lower.endsWith(".md");
+        let isSol = isSolutionOrKeyFilename(f.name);
+        if (!isSol && isPdf) {
+          const sample = await peekPdfHeaderText(f);
+          if (sample && isSolutionOrKeyDocumentText(sample)) {
+            isSol = true;
+          }
+        } else if (!isSol && isTxt) {
+          try {
+            const sample = (await f.text()).slice(0, 6000);
+            if (isSolutionOrKeyDocumentText(sample)) {
+              isSol = true;
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (isSol) detectedSolutionFiles.push(f);
+        else questionFileList.push(f);
+      }
+
+      // If faculty uploaded ONLY a Solution / Answer Key file while questions are already on screen,
+      // match it directly onto existing questions instead of creating fake question cards!
+      if (questionFileList.length === 0 && detectedSolutionFiles.length > 0) {
+        if (drafts.length > 0) {
+          setUploading(false);
+          setUploadStatus(null);
+          await handleUploadSolutionFiles(detectedSolutionFiles);
+          return;
+        }
+        setError(
+          t(
+            `Detected "${detectedSolutionFiles.map((f) => f.name).join(", ")}" as an Answer Key / Solutions file. Please upload the Question Paper first (or upload both together)!`,
+            `"${detectedSolutionFiles.map((f) => f.name).join(", ")}" उत्तर-कुंजी / हल फ़ाइल प्रतीत होती है। कृपया पहले प्रश्न-पत्र अपलोड करें (या दोनों साथ अपलोड करें)!`
+          )
+        );
+        return;
+      }
+
+      const effectiveFiles = questionFileList.length > 0 ? questionFileList : fileList;
+      const incomingPdfs = effectiveFiles.filter(
         (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
       );
       if (incomingPdfs[0]) lastPdfFileRef.current = incomingPdfs[0];
@@ -809,10 +859,10 @@ export function ScreenshotQuestionUploader({
           : [];
       const otherFiles =
         activePdfMode === "visual"
-          ? fileList.filter(
+          ? effectiveFiles.filter(
               (f) => !(f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"))
             )
-          : fileList;
+          : effectiveFiles;
 
       const collected: ScreenshotDraftItem[] = [];
       let totalSkippedHeaders = 0;
@@ -958,6 +1008,73 @@ export function ScreenshotQuestionUploader({
         return;
       }
 
+      // If an Answer Key / Hints & Solutions PDF/file was uploaded together with the Question Paper,
+      // parse it separately and merge every answer & solution straight onto its matching question!
+      let autoAnsMatched = 0;
+      let autoSolMatched = 0;
+      const autoSolNoteNames = detectedSolutionFiles.map((f) => f.name).join(", ");
+      if (detectedSolutionFiles.length > 0) {
+        setUploadStatus(
+          t(
+            `Matching answers & solutions from ${autoSolNoteNames}…`,
+            `${autoSolNoteNames} से उत्तर-कुंजी व हल मिलाया जा रहा है…`
+          )
+        );
+        try {
+          const solFd = new FormData();
+          for (const sf of detectedSolutionFiles) solFd.append("files", sf);
+          const solRes = await fetch("/api/questions/parse-solutions", {
+            method: "POST",
+            body: solFd,
+          });
+          const solData = await safeReadJson(solRes);
+          if (solRes.ok) {
+            const ansMap = (solData.answers as Record<string, AnswerKeyEntry>) || {};
+            const solMap = (solData.solutions as Record<string, string>) || {};
+            for (let i = 0; i < collected.length; i++) {
+              const cur = collected[i];
+              const qNum = getDraftQuestionNumber(cur.fileName, i);
+              const fallbackNum = i + 1;
+              const entry =
+                ansMap[qNum] ?? ansMap[String(qNum)] ?? ansMap[fallbackNum] ?? ansMap[String(fallbackNum)];
+              const solTxt =
+                solMap[qNum] ?? solMap[String(qNum)] ?? solMap[fallbackNum] ?? solMap[String(fallbackNum)];
+              if (entry) {
+                const updated = applyAnswerKeyEntry(
+                  {
+                    prompt: cur.prompt,
+                    type: (cur.type || "SINGLE_CHOICE") as Parameters<typeof applyAnswerKeyEntry>[0]["type"],
+                    difficulty: (cur.difficulty || "MEDIUM") as Parameters<typeof applyAnswerKeyEntry>[0]["difficulty"],
+                    subjectHint: cur.subjectName || "General",
+                    medium: cur.medium,
+                    options: cur.options,
+                    numericalAnswer: cur.numericalAnswer,
+                    solutionText: cur.solutionText,
+                  },
+                  entry
+                );
+                collected[i] = {
+                  ...cur,
+                  type: updated.type,
+                  options: updated.options,
+                  numericalAnswer: updated.numericalAnswer,
+                };
+                autoAnsMatched++;
+              }
+              if (solTxt && solTxt.trim()) {
+                collected[i] = {
+                  ...collected[i],
+                  solutionText: solTxt.trim(),
+                };
+                autoSolMatched++;
+              }
+            }
+          }
+        } catch (solErr) {
+          console.warn("Auto-solution matching warning:", solErr);
+        }
+      }
+
       const cSingle = collected.filter((c) => c.type === "SINGLE_CHOICE").length;
       const cMulti = collected.filter((c) => c.type === "MULTIPLE_CHOICE").length;
       const cInt = collected.filter((c) => c.type === "INTEGER").length;
@@ -973,6 +1090,17 @@ export function ScreenshotQuestionUploader({
 
       const existingCount = drafts.length;
       setDrafts((prev) => [...prev, ...collected]);
+      if (autoSolMatched > 0) {
+        const expPatch: Record<number, boolean> = {};
+        collected.forEach((c, i) => {
+          if (c.solutionText && c.solutionText.trim()) expPatch[existingCount + i] = true;
+        });
+        setExpandedSolutions((prev) => ({ ...prev, ...expPatch }));
+      }
+      const solMatchedSuffix =
+        detectedSolutionFiles.length > 0
+          ? ` · Auto-detected "${autoSolNoteNames}" as Solutions (matched ${autoAnsMatched} answer(s) & ${autoSolMatched} solution(s))!`
+          : "";
 
       if (pdfFiles.length > 0 && collected.some((c) => c.ocrEngine === "PDF_VISUAL_CROP")) {
         const cropCount = collected.filter((c) => c.ocrEngine === "PDF_VISUAL_CROP").length;
@@ -1050,8 +1178,8 @@ export function ScreenshotQuestionUploader({
             if (typedDone > 0) {
               setInfo(
                 t(
-                  `Auto-typed ${typedDone}/${targets.length} question(s) with exact LaTeX equations, arranged options${typedDiagrams ? ` & ${typedDiagrams} diagram(s)` : ""}. No cropped text screenshots attached!`,
-                  `${typedDone}/${targets.length} प्रश्न सटीक LaTeX समीकरण, व्यवस्थित विकल्प${typedDiagrams ? ` और ${typedDiagrams} चित्रों` : ""} के साथ स्वतः टाइप हो गए!`
+                  `Auto-typed ${typedDone}/${targets.length} question(s) with exact LaTeX equations, arranged options${typedDiagrams ? ` & ${typedDiagrams} diagram(s)` : ""}. No cropped text screenshots attached!${solMatchedSuffix}`,
+                  `${typedDone}/${targets.length} प्रश्न सटीक LaTeX समीकरण, व्यवस्थित विकल्प${typedDiagrams ? ` और ${typedDiagrams} चित्रों` : ""} के साथ स्वतः टाइप हो गए!${solMatchedSuffix}`
                 )
               );
               setOcrHint(
@@ -1076,20 +1204,20 @@ export function ScreenshotQuestionUploader({
         } else {
           setInfo(
             t(
-              `Separated ${cropCount} question(s) [${typeSummary}] — add GEMINI_API_KEY in Vercel to auto-type equations & remove cropped screenshots.`,
-              `PDF से ${cropCount} प्रश्न अलग किए गए [${typeSummary}] — समीकरण स्वतः टाइप करने के लिए Vercel में GEMINI_API_KEY जोड़ें।`
+              `Separated ${cropCount} question(s) [${typeSummary}] — add GEMINI_API_KEY in Vercel to auto-type equations & remove cropped screenshots.${solMatchedSuffix}`,
+              `PDF से ${cropCount} प्रश्न अलग किए गए [${typeSummary}] — समीकरण स्वतः टाइप करने के लिए Vercel में GEMINI_API_KEY जोड़ें।${solMatchedSuffix}`
             )
           );
         }
       } else {
         setInfo(
-          typeSummary
+          (typeSummary
             ? `${serverMsg || `Extracted ${collected.length} question(s)`} [${typeSummary}]`
             : serverMsg ||
               t(
                 `Extracted & auto-arranged ${collected.length} question(s).`,
                 `${collected.length} प्रश्न निकाले और स्वतः व्यवस्थित किए गए।`
-              )
+              )) + solMatchedSuffix
         );
         if (
           serverOcrEnabled === false &&

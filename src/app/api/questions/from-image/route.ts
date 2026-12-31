@@ -7,8 +7,14 @@ import { prisma } from "@/lib/prisma";
 import { saveUploadedFile } from "@/lib/storage";
 import { callGeminiGenerateContent, parseGeminiJsonSafe } from "@/lib/gemini-client";
 import {
+  AnswerKeyEntry,
+  applyAnswerKeyEntry,
   detectSubjectFromText,
+  getDraftQuestionNumber,
+  isSolutionOrKeyDocumentText,
+  isSolutionOrKeyFilename,
   normalizeMathText,
+  parseAnswerAndSolutionBundle,
   parseRawQuestionText,
   parseSpreadsheetRows,
   ParsedDraftQuestion,
@@ -224,6 +230,10 @@ export async function POST(req: NextRequest) {
       });
     };
 
+    const collectedSolutionAnswers: Record<number, AnswerKeyEntry> = {};
+    const collectedSolutionTexts: Record<number, string> = {};
+    const detectedSolutionFileNames: string[] = [];
+
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       if (file.size > 15 * 1024 * 1024) {
@@ -235,6 +245,51 @@ export async function POST(req: NextRequest) {
 
       const ext = path.extname(file.name).toLowerCase();
       const buf = Buffer.from(await file.arrayBuffer());
+
+      // Check if this uploaded file is actually an Answer Key / Hints & Solutions booklet
+      // (either by filename OR by extracted content for PDF/DOCX/TXT) so it is NEVER turned into fake questions!
+      if (files.length > 1) {
+        let isSolFile = isSolutionOrKeyFilename(file.name);
+        let peekedText = "";
+        if (!isSolFile && (ext === ".pdf" || file.type === "application/pdf")) {
+          peekedText = await extractPdfTextServerless(buf);
+          if (peekedText && isSolutionOrKeyDocumentText(peekedText)) isSolFile = true;
+        } else if (!isSolFile && ext === ".docx") {
+          try {
+            const docRes = await mammoth.extractRawText({ buffer: buf });
+            peekedText = docRes.value || "";
+            if (peekedText && isSolutionOrKeyDocumentText(peekedText)) isSolFile = true;
+          } catch {
+            // ignore
+          }
+        } else if (!isSolFile && TEXT_EXTS.has(ext) && ext !== ".json") {
+          peekedText = buf.toString("utf-8").slice(0, 6000);
+          if (peekedText && isSolutionOrKeyDocumentText(peekedText)) isSolFile = true;
+        }
+
+        if (isSolFile) {
+          detectedSolutionFileNames.push(file.name);
+          if (!peekedText && (ext === ".pdf" || file.type === "application/pdf")) {
+            peekedText = await extractPdfTextServerless(buf);
+          } else if (!peekedText && ext === ".docx") {
+            try {
+              const docRes = await mammoth.extractRawText({ buffer: buf });
+              peekedText = docRes.value || "";
+            } catch {
+              // ignore
+            }
+          } else if (!peekedText && TEXT_EXTS.has(ext)) {
+            peekedText = buf.toString("utf-8");
+          }
+          if (peekedText.trim()) {
+            const bundle = parseAnswerAndSolutionBundle(peekedText);
+            Object.assign(collectedSolutionAnswers, bundle.answers);
+            Object.assign(collectedSolutionTexts, bundle.solutions);
+          }
+          continue;
+        }
+      }
+
       const saved = await saveUploadedFile(file, "questions");
 
       // 1. Image / Screenshot
@@ -454,15 +509,54 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Merge any auto-detected Answer Key / Hints & Solutions file(s) onto matching questions
+    let answersMatched = 0;
+    let solutionsMatched = 0;
+    if (detectedSolutionFileNames.length > 0 && drafts.length > 0) {
+      for (let i = 0; i < drafts.length; i++) {
+        const cur = drafts[i];
+        const qNum = getDraftQuestionNumber(cur.fileName, i);
+        const fallbackNum = i + 1;
+        const entry =
+          collectedSolutionAnswers[qNum] ?? collectedSolutionAnswers[fallbackNum];
+        const solTxt =
+          collectedSolutionTexts[qNum] ?? collectedSolutionTexts[fallbackNum];
+        if (entry) {
+          const updated = applyAnswerKeyEntry(cur, entry);
+          drafts[i] = {
+            ...cur,
+            type: updated.type,
+            options: updated.options,
+            numericalAnswer: updated.numericalAnswer,
+          };
+          answersMatched++;
+        }
+        if (solTxt && solTxt.trim()) {
+          drafts[i] = {
+            ...drafts[i],
+            solutionText: solTxt.trim(),
+          };
+          solutionsMatched++;
+        }
+      }
+    }
+
     // Automatically arrange EVERY extracted question in exam order!
     const arranged = sortQuestionsForExam(drafts);
+    const solNote =
+      detectedSolutionFileNames.length > 0
+        ? ` Auto-detected "${detectedSolutionFileNames.join(", ")}" as Solutions (${answersMatched} answer(s) & ${solutionsMatched} solution(s) matched)!`
+        : "";
 
     return NextResponse.json(
       {
         drafts: arranged,
         ocrEnabled: hasGemini,
         count: arranged.length,
-        message: `Extracted & auto-arranged ${arranged.length} question(s) from ${files.length} file(s)!`,
+        detectedSolutionFiles: detectedSolutionFileNames,
+        answersMatched,
+        solutionsMatched,
+        message: `Extracted & auto-arranged ${arranged.length} question(s) from ${files.length} file(s)!${solNote}`,
       },
       { status: 201 }
     );

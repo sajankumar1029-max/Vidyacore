@@ -4,11 +4,11 @@ import {
   applyAnswerKeyEntry,
   detectSectionQuestionType,
   detectSectionSubject,
-  extractAnswerKeyEntries,
   isNoiseLine,
   isSectionHeaderLine,
   normalizeDevanagariDigits,
   normalizeMathText,
+  parseAnswerAndSolutionBundle,
   parseRawQuestionText,
   ParsedDraftQuestion,
   ParsedQuestionType,
@@ -18,6 +18,33 @@ import {
   getPdfRenderScale,
   loadPdfDocument,
 } from "./pdfjs-client";
+
+/** Fast text peek of pages 1-2 (no canvas rendering) to auto-detect Answer Key / Solution PDFs. */
+export async function peekPdfHeaderText(file: File): Promise<string> {
+  try {
+    const ab = await file.arrayBuffer();
+    const { doc, destroy } = await loadPdfDocument(new Uint8Array(ab));
+    try {
+      const parts: string[] = [];
+      const limit = Math.min(doc.numPages, 2);
+      for (let p = 1; p <= limit; p++) {
+        const page = await doc.getPage(p);
+        const tc = await page.getTextContent();
+        const txt = (tc.items as Array<{ str?: string; hasEOL?: boolean }>)
+          .map((it) => `${it.str || ""}${it.hasEOL ? "\n" : " "}`)
+          .join("")
+          .replace(/[ \t]{2,}/g, " ")
+          .trim();
+        if (txt) parts.push(txt);
+      }
+      return parts.join("\n\n").slice(0, 6000);
+    } finally {
+      await destroy();
+    }
+  } catch {
+    return "";
+  }
+}
 
 export interface VisualPdfDraft extends ParsedDraftQuestion {
   imageBlob?: Blob;
@@ -120,7 +147,7 @@ function groupIntoLines(items: TextBox[], explicitTol?: number): TextLine[] {
 function isStopMarkerLine(text: string): boolean {
   const t = text.trim();
   return (
-    /^(?:answer\s*key|answers?\s*key|उत्तर\s*माला|उत्तरमाला)\b/i.test(t) ||
+    /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?|explanations?|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\b/i.test(t) ||
     /^(?:space\s+for\s+rough\s+work|rough\s+work|रफ\s+कार्य)\b/i.test(t) ||
     /^(?:end\s+of\s+paper|paper\s+ends|all\s+the\s+best|best\s+of\s+luck)\b/i.test(t) ||
     /\b(?:marks\s+vs\.?\s*rank|rank\s+range|past\s+\d+\s+years?\s+trend|dream\s+big|aim\s+high|download\s+(?:our\s+)?app|scan\s+(?:the\s+)?qr|scholarship\s+test|admission\s+open|enroll\s+now|subscribe\s+(?:to\s+)?(?:our|youtube)|join\s+(?:our\s+)?telegram)\b/i.test(t)
@@ -396,11 +423,27 @@ export async function extractVisualPdfQuestions(
   let skippedHeaders = 0;
   let activeSectionSubject = "";
   let activeSectionType: ParsedQuestionType | null = null;
+  let enteredSolutionsSection = false;
 
   try {
   for (let pNum = 1; pNum <= maxPages; pNum++) {
-    onProgress?.(`Rendering & analyzing page ${pNum} of ${maxPages}…`);
     const page = await doc.getPage(pNum);
+
+    // If we already crossed into an Answer Key / Hints & Solutions section,
+    // collect text cleanly for auto-matching WITHOUT rendering or cropping fake question cards!
+    if (enteredSolutionsSection) {
+      onProgress?.(`Reading Answer Key / Solutions page ${pNum} of ${maxPages}…`);
+      const solTc = await page.getTextContent();
+      const pageTxt = (solTc.items as Array<{ str?: string; hasEOL?: boolean }>)
+        .map((it) => `${it.str || ""}${it.hasEOL ? "\n" : " "}`)
+        .join("")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+      if (pageTxt) fullDocTextParts.push(pageTxt);
+      continue;
+    }
+
+    onProgress?.(`Rendering & analyzing page ${pNum} of ${maxPages}…`);
     const baseVp = page.getViewport({ scale: 1 });
     const scale = getPdfRenderScale(baseVp.width, baseVp.height);
     const vp = page.getViewport({ scale });
@@ -469,6 +512,21 @@ export async function extractVisualPdfQuestions(
     const fullPageLines = groupIntoLines(rawBoxes);
     fullDocTextParts.push(fullPageLines.map((l) => l.text).join("\n"));
 
+    // Detect if this entire page is an Answer Key / Hints & Solutions page starting at the top
+    const topSolBanner = fullPageLines.find(
+      (fl) =>
+        fl.y < canvas.height * 0.2 &&
+        /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?|explanations?|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\b/i.test(
+          fl.text.trim()
+        )
+    );
+    if (topSolBanner && allDrafts.length > 0) {
+      enteredSolutionsSection = true;
+      canvas.width = 1;
+      canvas.height = 1;
+      continue;
+    }
+
     const fullWidthTypeBanners: Array<{ y: number; type: ParsedQuestionType | null; subject: string | null }> = [];
     if (colSplitX) {
       for (const fl of fullPageLines) {
@@ -490,11 +548,19 @@ export async function extractVisualPdfQuestions(
       const colLines = groupIntoLines(col.boxes);
       const safeBottomLimit = canvas.height * 0.945;
 
-      // Find Answer Key / Rough Work cutoff line in this column
+      // Find Answer Key / Solutions / Rough Work cutoff line in this column
       let cutoffY = safeBottomLimit;
       for (const ln of colLines) {
-        if (ln.y > canvas.height * 0.12 && isStopMarkerLine(ln.text)) {
+        if (isStopMarkerLine(ln.text)) {
           cutoffY = Math.min(cutoffY, ln.y - 4);
+          if (
+            allDrafts.length > 0 &&
+            /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?|explanations?|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\b/i.test(
+              ln.text.trim()
+            )
+          ) {
+            enteredSolutionsSection = true;
+          }
           break;
         }
       }
@@ -756,14 +822,19 @@ export async function extractVisualPdfQuestions(
     await destroy();
   }
 
-  // Extract trailing Answer Key across entire PDF and apply single/multi/integer/numerical answers!
-  const answerEntries = extractAnswerKeyEntries(fullDocTextParts.join("\n\n"));
-  if (Object.keys(answerEntries).length > 0) {
+  // Extract trailing Answer Key + Hints & Solutions across entire PDF and apply to matched questions!
+  const bundle = parseAnswerAndSolutionBundle(fullDocTextParts.join("\n\n"));
+  if (Object.keys(bundle.answers).length > 0 || Object.keys(bundle.solutions).length > 0) {
     for (let i = 0; i < allDrafts.length; i++) {
-      const entry = answerEntries[allDrafts[i].questionNumber];
+      const qNum = allDrafts[i].questionNumber;
+      const entry = bundle.answers[qNum];
       if (entry) {
         const updated = applyAnswerKeyEntry(allDrafts[i], entry);
         allDrafts[i] = { ...allDrafts[i], ...updated };
+      }
+      const sol = bundle.solutions[qNum];
+      if (sol && (!allDrafts[i].solutionText || sol.length > allDrafts[i].solutionText.length)) {
+        allDrafts[i] = { ...allDrafts[i], solutionText: sol };
       }
     }
   }

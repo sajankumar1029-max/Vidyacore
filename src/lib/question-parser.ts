@@ -1056,6 +1056,93 @@ export function parseAnswerAndSolutionBundle(rawText: string): AnswerAndSolution
 }
 
 /**
+ * Detects whether a filename clearly refers to an Answer Key / Hints & Solutions document
+ * (and NOT a combined "Question Paper with Solutions" file).
+ */
+export function isSolutionOrKeyFilename(fileName: string): boolean {
+  const raw = String(fileName || "").toLowerCase();
+  if (!raw) return false;
+  const spaced = raw.replace(/[_\-]+/g, " ");
+  // Combined papers explicitly saying "question paper with/and solutions" or "test with solutions"
+  if (
+    /\b(?:question|questions|ques|qp|qpaper|paper|test|exam|mock)\b.{0,20}\b(?:with|and)\b\s*(?:ans|answer|key|sol|solution|hint)/i.test(
+      spaced
+    )
+  ) {
+    return false;
+  }
+  const hasQuestionWord = /\b(?:question|questions|ques|qp|qpaper|paper|test\s*paper)\b/i.test(
+    spaced
+  );
+  const hasStrongSolOrKey =
+    /(?:answer[\s]*key|ans[\s]*key|answers?|hints?\s*(?:&|and)?\s*sol(?:ution)?s?|detailed\s*sol(?:ution)?s?|sol(?:ution)?s?|explanations?|soln?s?|उत्तर\s*माला|उत्तरमाला|व्याख्या|हल)/i.test(
+      spaced
+    );
+  if (hasStrongSolOrKey && !hasQuestionWord) return true;
+  // Also catch "Mock_Test_1_Solution_Key.pdf", "JEE_Paper_Hints_Solutions.pdf", "Paper1_Answers.pdf"
+  if (
+    /(?:answer[\s]*key|ans[\s]*key|hints?\s*(?:&|and)?\s*sol|solutions?\b|sol\b|hints?\b|key\b|answers?\b)/i.test(
+      spaced
+    ) &&
+    !/\b(?:question|questions|ques)\b/i.test(spaced)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detects whether extracted document text (first 1-2 pages) is an Answer Key /
+ * Hints & Solutions booklet rather than a Question Paper.
+ */
+export function isSolutionOrKeyDocumentText(sampleText: string): boolean {
+  const norm = normalizeDevanagariDigits(normalizeMathText(sampleText || "")).trim();
+  if (norm.length < 12) return false;
+  const head = norm.slice(0, 1200);
+  const full = norm.slice(0, 6000);
+
+  // Strong top-of-document heading check
+  const hasTopSolHeader =
+    /(?:^|\n)\s*(?:hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|answer\s*key|answers?\s*key|solutions?\s*pdf|explanations?|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\b/i.test(
+      head
+    );
+
+  // Count genuine MCQ option groups "(A)...(B)...(C)" (rejecting answer-key runs like "5. (A) 6. (D) 7. (B)")
+  const optionGroupMatches =
+    full.match(/(?<!\d\.\s*)\([A1क]\)\s*(?!\d+[\.\)])[^\n]{1,60}(?:\n|\s)+(?<!\d\.\s*)\([B2ख]\)\s*(?!\d+[\.\)])[^\n]{1,60}(?:\n|\s)+(?<!\d\.\s*)\([C3ग]\)/gi) || [];
+  const questionMarkCount = (full.match(/\?/g) || []).length;
+
+  // Count strong solution markers & answer key pairs
+  const solMarkerMatches =
+    full.match(/(?:^|\n)\s*(?:sol(?:ution)?|ans(?:wer)?|hint|explanation|हल|व्याख्या)\s*\.?\s*(?:\d{1,3})?\s*[:=\-]/gi) || [];
+  const compactForKeys = full.replace(/\(\s*([A-Da-d])\s*,\s*([A-Da-d](?:\s*,\s*[A-Da-d])*)\s*\)/g, (m) =>
+    m.replace(/\s+/g, "")
+  );
+  const keyPairMatches =
+    compactForKeys.match(/\b\d{1,3}\s*[\.\-\):]\s*[\(\[]?(?:[A-Da-d](?:[,;&][A-Da-d]){0,3}|-?\d+(?:\.\d+)?)[\)\]]?(?=\s|$|\n)/g) || [];
+  const solAnsLeadMatches =
+    full.match(/(?:^|\n)\s*\d{1,3}\s*[\.\):]\s*\([A-Da-d1-4क-घ,\s]{1,8}\)\s+[A-Za-z$\u0900-\u097F]/gi) || [];
+
+  // If the top explicitly says "HINTS & SOLUTIONS" / "ANSWER KEY" AND it isn't mostly MCQ question blocks:
+  if (hasTopSolHeader && optionGroupMatches.length <= 1) return true;
+
+  // Pure Answer Key sheet (many "1. (B)  2. (C)  3. (A,D)  4. 5" pairs, almost no ? or MCQ option groups)
+  if (keyPairMatches.length >= 5 && optionGroupMatches.length === 0 && questionMarkCount <= 1) {
+    return true;
+  }
+
+  // Solution booklet without header (lots of "Sol.", "Ans:", or "1. (B) Since..." with very few MCQ option rows)
+  if (
+    (solMarkerMatches.length >= 3 || solAnsLeadMatches.length >= 3) &&
+    optionGroupMatches.length <= 1
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Extracts a question's original Q# from its metadata (e.g. "paper.pdf#Q12" -> 12)
  * falling back to its 1-based position.
  */
