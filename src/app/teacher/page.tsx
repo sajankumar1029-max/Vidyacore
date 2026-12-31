@@ -11,6 +11,8 @@ import {
   AlertTriangle,
   Plus,
   Sparkles,
+  Eye,
+  FileText,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Badge, Button, Card, LoadingState, PageHeader, StatCard } from "@/components/ui";
@@ -144,6 +146,45 @@ export default function TeacherDashboardPage() {
               </div>
             </Card>
           </div>
+
+          {/* Recent CBT Tests with 1-tap Preview */}
+          {data.tests && data.tests.length > 0 && (
+            <Card className="mt-6 p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold">Your CBT Tests</h2>
+                  <p className="text-xs text-[var(--fg-muted)]">Preview equations, diagrams, options &amp; answer keys before students take the exam</p>
+                </div>
+                <Link href="/teacher/manage?tab=test">
+                  <Button size="sm" variant="outline"><Plus className="h-3.5 w-3.5" /> New CBT Test</Button>
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {data.tests.slice(0, 6).map((t) => (
+                  <div key={t.id} className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] p-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="cobalt">{t.code}</Badge>
+                        <Badge variant={t.approvalStatus === "PUBLISHED" ? "emerald" : t.approvalStatus === "PENDING_APPROVAL" ? "amber" : "neutral"}>
+                          {t.approvalStatus.replace("_", " ")}
+                        </Badge>
+                      </div>
+                      <p className="mt-2 line-clamp-2 text-sm font-semibold text-[var(--fg)]">{t.title}</p>
+                      <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">{t._count.attempts} attempt(s)</p>
+                    </div>
+                    <div className="flex gap-2">
+                      <Link href={`/teacher/tests/${t.id}/preview`} className="flex-1">
+                        <Button size="sm" variant="outline" className="w-full"><Eye className="h-3.5 w-3.5" /> Preview CBT</Button>
+                      </Link>
+                      <Link href={`/teacher/tests/${t.id}/preview?mode=paper`}>
+                        <Button size="sm" variant="outline" title="Full printable paper"><FileText className="h-3.5 w-3.5" /></Button>
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
 
           {/* Student Performance Monitoring Table */}
           <Card className="mt-6 overflow-hidden">

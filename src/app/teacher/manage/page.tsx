@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, ClipboardList, FileCheck2, FolderOpen, Users, ImagePlus, Camera, FileUp, Trash2 } from "lucide-react";
+import { CheckCircle2, ClipboardList, Eye, FileCheck2, FileText, FolderOpen, Users, ImagePlus, Camera, FileUp, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import {
   ScreenshotDraftItem,
@@ -36,12 +36,25 @@ interface QLite {
   topic?: { name: string; subtopic?: string | null } | null;
   options?: Array<{ id: string; label: string; text: string; isCorrect?: boolean }>;
 }
+interface TestLite {
+  id: string;
+  title: string;
+  code: string;
+  examTrack: string;
+  medium?: string;
+  durationMinutes: number;
+  totalMarks: number;
+  approvalStatus: string;
+  sections?: Array<{ _count?: { questions: number } }>;
+}
 
 export default function TeacherManagePage() {
   const [tab, setTab] = useState<"homework" | "test">("homework");
   const [catalog, setCatalog] = useState<Catalog>({ subjects: [], batches: [] });
   const [allowedTracks, setAllowedTracks] = useState<string[]>(["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"]);
   const [questions, setQuestions] = useState<QLite[]>([]);
+  const [recentTests, setRecentTests] = useState<TestLite[]>([]);
+  const [lastCreatedTest, setLastCreatedTest] = useState<TestLite | null>(null);
   const [inlineNumVals, setInlineNumVals] = useState<Record<string, string>>({});
   const [savingAnsId, setSavingAnsId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -102,9 +115,11 @@ export default function TeacherManagePage() {
     Promise.all([
       fetch("/api/catalog").then((r) => r.json()),
       fetch("/api/questions?limit=250").then((r) => r.json()),
-    ]).then(([cat, qRes]) => {
+      fetch("/api/tests").then((r) => r.json()),
+    ]).then(([cat, qRes, tRes]) => {
       setCatalog({ subjects: cat.subjects || [], batches: cat.batches || [] });
       setQuestions(qRes.questions || []);
+      setRecentTests(tRes.tests || []);
       const tAllowed: string[] =
         Array.isArray(cat.currentTeacherAllowedTracks) && cat.currentTeacherAllowedTracks.length > 0
           ? cat.currentTeacherAllowedTracks
@@ -280,6 +295,18 @@ export default function TeacherManagePage() {
       const d = await res.json();
       if (!res.ok) setErr(d.error || "Failed to create test");
       else {
+        const created: TestLite = {
+          id: d.test.id,
+          title: d.test.title,
+          code: d.test.code,
+          examTrack: d.test.examTrack || tTrack,
+          medium: d.test.medium || tMedium,
+          durationMinutes: Number(d.test.durationMinutes || tDur),
+          totalMarks: Number(d.test.totalMarks || selectedQs.length * tPos),
+          approvalStatus: d.test.approvalStatus,
+        };
+        setLastCreatedTest(created);
+        setRecentTests((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
         setMsg(`Test "${d.test.title}" saved with status ${d.test.approvalStatus}.`);
         setTTitle("");
         setSelectedQs([]);
@@ -315,8 +342,35 @@ export default function TeacherManagePage() {
 
       {msg && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
-          <CheckCircle2 className="h-4 w-4" /> {msg}
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {msg}
         </div>
+      )}
+      {lastCreatedTest && (
+        <Card className="mb-5 flex flex-wrap items-center justify-between gap-4 border-2 border-[#1E3A8A]/30 bg-blue-50/50 p-4 dark:bg-blue-950/25">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="emerald">CBT Created</Badge>
+              <Badge variant="cobalt">{lastCreatedTest.code}</Badge>
+              <Badge variant="neutral">{lastCreatedTest.approvalStatus.replace("_", " ")}</Badge>
+            </div>
+            <p className="mt-1.5 text-sm font-bold text-[var(--fg)]">{lastCreatedTest.title}</p>
+            <p className="text-[11px] text-[var(--fg-muted)]">
+              {lastCreatedTest.durationMinutes} min · {lastCreatedTest.totalMarks} marks — check equations, diagrams, options &amp; answer key before students attempt it.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href={`/teacher/tests/${lastCreatedTest.id}/preview`}>
+              <Button type="button">
+                <Eye className="h-4 w-4" /> Preview CBT Exam
+              </Button>
+            </Link>
+            <Link href={`/teacher/tests/${lastCreatedTest.id}/preview?mode=paper`}>
+              <Button type="button" variant="outline">
+                <FileText className="h-4 w-4" /> Full Paper View
+              </Button>
+            </Link>
+          </div>
+        </Card>
       )}
       {err && (
         <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">{err}</div>
@@ -789,6 +843,60 @@ export default function TeacherManagePage() {
 
             <Button type="submit" loading={saving}>Save &amp; Schedule CBT Exam</Button>
           </form>
+        </Card>
+      )}
+
+      {tab === "test" && recentTests.length > 0 && (
+        <Card className="mt-6 max-w-4xl p-5">
+          <div className="mb-3">
+            <h2 className="text-base font-bold text-[var(--fg)]">Recent CBT Tests — Preview</h2>
+            <p className="text-xs text-[var(--fg-muted)]">
+              Open any created CBT exam as a student would see it, or switch to Full Paper view with Answer Key toggle.
+            </p>
+          </div>
+          <div className="divide-y divide-[var(--border)]">
+            {recentTests.slice(0, 12).map((t) => {
+              const qCount = (t.sections || []).reduce((sum, s) => sum + (s._count?.questions || 0), 0);
+              return (
+                <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="cobalt">{t.code}</Badge>
+                      <Badge
+                        variant={
+                          t.approvalStatus === "PUBLISHED"
+                            ? "emerald"
+                            : t.approvalStatus === "PENDING_APPROVAL"
+                            ? "amber"
+                            : "neutral"
+                        }
+                      >
+                        {t.approvalStatus.replace("_", " ")}
+                      </Badge>
+                      {t.medium && <Badge variant="neutral">{t.medium}</Badge>}
+                    </div>
+                    <p className="mt-1 truncate text-sm font-semibold text-[var(--fg)]">{t.title}</p>
+                    <p className="text-[11px] text-[var(--fg-muted)]">
+                      {t.examTrack.replace("_", " ")} · {t.durationMinutes} min · {t.totalMarks} marks
+                      {qCount > 0 ? ` · ${qCount} Qs` : ""}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Link href={`/teacher/tests/${t.id}/preview`}>
+                      <Button type="button" size="sm" variant="outline">
+                        <Eye className="h-3.5 w-3.5" /> Preview CBT
+                      </Button>
+                    </Link>
+                    <Link href={`/teacher/tests/${t.id}/preview?mode=paper`}>
+                      <Button type="button" size="sm" variant="outline" title="Full printable paper">
+                        <FileText className="h-3.5 w-3.5" /> Paper
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </Card>
       )}
     </AppShell>

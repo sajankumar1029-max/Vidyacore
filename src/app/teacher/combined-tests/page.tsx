@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState, Suspense } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   Plus,
@@ -16,6 +17,7 @@ import {
   X,
   ImagePlus,
   Wand2,
+  Eye,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useLang } from "@/components/LanguageContext";
@@ -858,6 +860,13 @@ function CombinedTestsInner() {
                       </p>
                     </div>
                       <div className="flex flex-wrap gap-2">
+                        {totalQs > 0 && (
+                          <Link href={`/teacher/tests/${activeTest.id}/preview`}>
+                            <Button type="button" variant="outline">
+                              <Eye className="h-4 w-4" /> {t("Preview CBT", "CBT पूर्वावलोकन")}
+                            </Button>
+                          </Link>
+                        )}
                         {activeTest.approvalStatus !== "PUBLISHED" && totalQs > 0 && (
                           isAdmin ? (
                             <Button onClick={() => publishOrSubmit("PUBLISHED")}>
