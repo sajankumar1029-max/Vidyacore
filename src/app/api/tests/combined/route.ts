@@ -2,13 +2,16 @@ import { NextResponse } from "next/server";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET() {
+export async function GET(req: Request) {
   const { user, error } = await requireApiUser([...ADMIN_ROLES, "TEACHER"]);
   if (error) return error;
 
+  const { searchParams } = new URL(req.url);
+  const testId = searchParams.get("testId")?.trim() || "";
+
   const where: Record<string, unknown> = {
-    instituteId: user.role === "SUPER_ADMIN" ? undefined : user.instituteId,
-    isCombined: true,
+    ...(user.role === "SUPER_ADMIN" ? {} : { instituteId: user.instituteId }),
+    ...(testId ? { OR: [{ isCombined: true }, { id: testId }] } : { isCombined: true }),
   };
 
   const tests = await prisma.test.findMany({

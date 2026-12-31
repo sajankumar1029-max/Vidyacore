@@ -347,6 +347,11 @@ export default function TeacherManagePage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link href={`/teacher/combined-tests?testId=${lastCreatedTest.id}`}>
+              <Button type="button" variant="outline">
+                <Users className="h-4 w-4" /> + Add Subject Teachers
+              </Button>
+            </Link>
             <Link href={`/teacher/tests/${lastCreatedTest.id}/preview`}>
               <Button type="button">
                 <Eye className="h-4 w-4" /> Preview CBT Exam
@@ -869,7 +874,12 @@ export default function TeacherManagePage() {
                       {qCount > 0 ? ` · ${qCount} Qs` : ""}
                     </p>
                   </div>
-                  <div className="flex shrink-0 gap-2">
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Link href={`/teacher/combined-tests?testId=${t.id}`}>
+                      <Button type="button" size="sm" variant="outline" title="Invite other subject teachers to add questions">
+                        <Users className="h-3.5 w-3.5" /> + Teachers
+                      </Button>
+                    </Link>
                     <Link href={`/teacher/tests/${t.id}/preview`}>
                       <Button type="button" size="sm" variant="outline">
                         <Eye className="h-3.5 w-3.5" /> Preview CBT

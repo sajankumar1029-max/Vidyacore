@@ -106,8 +106,9 @@ export async function POST(req: NextRequest) {
     const d = parsed.data;
     const medium = normalizeMedium(d.medium);
 
-    // Enforce teacher track permissions: Maths -> JEE only, Biology -> NEET only, Physics/Chemistry/Admin -> Both
-    if (user.role === "TEACHER" && user.teacherId) {
+    // Enforce single-teacher track permissions (Maths -> JEE only, Biology -> NEET only, Physics/Chemistry/Admin -> Both).
+    // For collaborative combined papers, ANY teacher can create the paper and invite other subject teachers.
+    if (!d.isCombined && user.role === "TEACHER" && user.teacherId) {
       const teacherRec = await prisma.teacher.findUnique({
         where: { id: user.teacherId },
         select: {

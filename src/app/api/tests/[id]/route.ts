@@ -148,20 +148,35 @@ export async function PATCH(
   }
 
   if (body.approvalStatus === "PENDING_APPROVAL") {
-    const admins = await prisma.user.findMany({
-      where: {
-        instituteId: test.instituteId,
-        role: { in: ["INSTITUTE_ADMIN", "ACADEMIC_COORDINATOR", "SUPER_ADMIN"] },
-      },
-      select: { id: true },
-    });
+    const [admins, collab] = await Promise.all([
+      prisma.user.findMany({
+        where: {
+          instituteId: test.instituteId,
+          role: { in: ["INSTITUTE_ADMIN", "ACADEMIC_COORDINATOR", "SUPER_ADMIN"] },
+        },
+        select: { id: true },
+      }),
+      prisma.test.findUnique({
+        where: { id },
+        select: {
+          createdBy: { select: { userId: true } },
+          sections: { select: { assignedTeacher: { select: { userId: true } } } },
+        },
+      }),
+    ]);
+    const recipientIds = new Set<string>(admins.map((a) => a.id));
+    if (collab?.createdBy?.userId) recipientIds.add(collab.createdBy.userId);
+    for (const s of collab?.sections || []) {
+      if (s.assignedTeacher?.userId) recipientIds.add(s.assignedTeacher.userId);
+    }
+    recipientIds.delete(user.id);
     await Promise.all(
-      admins.map((a) =>
+      Array.from(recipientIds).map((uid) =>
         sendNotification({
-          userId: a.id,
+          userId: uid,
           type: "TEST_ANNOUNCED",
           title: `Paper Submitted for Approval: ${test.title}`,
-          message: `${user.fullName} marked all answers and submitted "${test.title}" for approval.`,
+          message: `${user.fullName} submitted "${test.title}" for approval.`,
           linkUrl: test.isCombined ? `/teacher/combined-tests?testId=${id}` : "/admin",
         })
       )

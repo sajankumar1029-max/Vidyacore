@@ -189,7 +189,11 @@ function CombinedTestsInner() {
     try {
       const [cRes, tRes] = await Promise.all([
         fetch("/api/catalog").then((r) => r.json()),
-        fetch("/api/tests/combined").then((r) => r.json()),
+        fetch(
+          initialTestId
+            ? `/api/tests/combined?testId=${encodeURIComponent(initialTestId)}`
+            : "/api/tests/combined"
+        ).then((r) => r.json()),
       ]);
       const cat: Catalog = {
         subjects: cRes.subjects || [],
@@ -197,19 +201,17 @@ function CombinedTestsInner() {
         teachers: cRes.teachers || [],
       };
       setCatalog(cat);
-      const tAllowed: string[] =
-        Array.isArray(cRes.currentTeacherAllowedTracks) && cRes.currentTeacherAllowedTracks.length > 0
-          ? cRes.currentTeacherAllowedTracks
-          : ["JEE_MAIN", "JEE_ADVANCED", "NEET", "CBSE"];
-      setAllowedTracks(tAllowed);
-      const defaultTrack = tAllowed.includes(newTrack) ? newTrack : tAllowed[0];
-      if (!tAllowed.includes(newTrack)) setNewTrack(defaultTrack);
+      // Any teacher can create a collaborative combined paper across any track and invite other subject teachers.
+      const allTracks = ALL_EXAM_TRACK_OPTIONS.map((o) => o.value);
+      setAllowedTracks(allTracks);
+      const defaultTrack = allTracks.includes(newTrack) ? newTrack : allTracks[0];
 
       const list: CombinedTest[] = tRes.tests || [];
       setTests(list);
       setCurrentTeacherId(tRes.currentTeacherId || null);
       setIsAdmin(!!tRes.isAdmin);
       setActiveId((prev) => {
+        if (initialTestId && list.some((x) => x.id === initialTestId)) return initialTestId;
         if (prev && list.some((x) => x.id === prev)) return prev;
         return list[0]?.id || null;
       });
@@ -220,7 +222,7 @@ function CombinedTestsInner() {
     } finally {
       setLoading(false);
     }
-  }, [draftSections.length, newBatchId, newTrack]);
+  }, [draftSections.length, initialTestId, newBatchId, newTrack]);
 
   useEffect(() => {
     loadAll();
@@ -228,11 +230,101 @@ function CombinedTestsInner() {
 
   const activeTest = tests.find((x) => x.id === activeId) || null;
 
+  const isCollaboratorOnTest = (paper: CombinedTest | null) => {
+    if (!paper) return false;
+    if (isAdmin) return true;
+    if (currentTeacherId && paper.createdById === currentTeacherId) return true;
+    if (currentTeacherId && paper.sections.some((s) => s.assignedTeacherId === currentTeacherId)) return true;
+    return false;
+  };
+
   const canEditSection = (sec: CombinedSection, paper: CombinedTest) => {
     if (isAdmin) return true;
     if (currentTeacherId && paper.createdById === currentTeacherId) return true;
     if (currentTeacherId && sec.assignedTeacherId === currentTeacherId) return true;
+    if (isCollaboratorOnTest(paper) && !sec.assignedTeacherId) return true;
     return false;
+  };
+
+  const [showAddSection, setShowAddSection] = useState(false);
+  const [addSecName, setAddSecName] = useState("");
+  const [addSecSubjectId, setAddSecSubjectId] = useState("");
+  const [addSecTeacherId, setAddSecTeacherId] = useState("");
+  const [addSecTarget, setAddSecTarget] = useState(10);
+  const [addSecPos, setAddSecPos] = useState(4);
+  const [addSecNeg, setAddSecNeg] = useState(1);
+  const [addingSec, setAddingSec] = useState(false);
+  const [reassigningSecId, setReassigningSecId] = useState<string | null>(null);
+
+  const handleAddSectionToActive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTest) return;
+    setAddingSec(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const subjObj = catalog.subjects.find((s) => s.id === addSecSubjectId);
+      const secName = addSecName.trim() || subjObj?.name || "";
+      const res = await fetch(`/api/tests/${activeTest.id}/sections`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: secName,
+          subjectId: addSecSubjectId || undefined,
+          assignedTeacherId: addSecTeacherId || undefined,
+          targetQuestions: Number(addSecTarget) || 10,
+          positiveMarks: Number(addSecPos) || 4,
+          negativeMarks: Number(addSecNeg),
+        }),
+      });
+      const d = await safeReadJson(res);
+      if (!res.ok) {
+        setErr(String(d.error || "Failed to add section & teacher."));
+        return;
+      }
+      setMsg(
+        t(
+          `Added section "${secName}" and notified the assigned teacher!`,
+          `"${secName}" अनुभाग जोड़ा गया और शिक्षक को सूचना भेज दी गई!`
+        )
+      );
+      setShowAddSection(false);
+      setAddSecName("");
+      setAddSecTeacherId("");
+      await loadAll();
+    } finally {
+      setAddingSec(false);
+    }
+  };
+
+  const handleReassignTeacher = async (sec: CombinedSection, nextTeacherId: string) => {
+    if (!activeTest) return;
+    setReassigningSecId(sec.id);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/tests/${activeTest.id}/sections/${sec.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assignedTeacherId: nextTeacherId || null }),
+      });
+      const d = await safeReadJson(res);
+      if (!res.ok) {
+        setErr(String(d.error || "Failed to update assigned teacher."));
+        return;
+      }
+      const chosenName =
+        catalog.teachers.find((tc) => tc.id === nextTeacherId)?.user.fullName ||
+        t("Unassigned", "अनियत");
+      setMsg(
+        t(
+          `Section "${sec.name}" assigned to ${chosenName}.`,
+          `"${sec.name}" अनुभाग ${chosenName} को सौंपा गया।`
+        )
+      );
+      await loadAll();
+    } finally {
+      setReassigningSecId(null);
+    }
   };
 
   const openBankModal = async (sec: CombinedSection, paper: CombinedTest) => {
@@ -829,6 +921,22 @@ function CombinedTestsInner() {
                       </p>
                     </div>
                       <div className="flex flex-wrap gap-2">
+                        {isCollaboratorOnTest(activeTest) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => {
+                              const allowed = filterSubjectsForTrack(catalog.subjects, activeTest.examTrack);
+                              if (!addSecSubjectId && allowed[0]) {
+                                setAddSecSubjectId(allowed[0].id);
+                                setAddSecName(allowed[0].name);
+                              }
+                              setShowAddSection((v) => !v);
+                            }}
+                          >
+                            <Users className="h-4 w-4" /> {t("+ Add Teacher / Section", "+ शिक्षक / अनुभाग जोड़ें")}
+                          </Button>
+                        )}
                         {totalQs > 0 && (
                           <Link href={`/teacher/tests/${activeTest.id}/preview`}>
                             <Button type="button" variant="outline">
@@ -836,7 +944,7 @@ function CombinedTestsInner() {
                             </Button>
                           </Link>
                         )}
-                        {activeTest.approvalStatus !== "PUBLISHED" && totalQs > 0 && (
+                        {activeTest.approvalStatus !== "PUBLISHED" && totalQs > 0 && isCollaboratorOnTest(activeTest) && (
                           isAdmin ? (
                             <Button onClick={() => publishOrSubmit("PUBLISHED")}>
                               <Send className="h-4 w-4" /> {t("Publish Paper", "पेपर प्रकाशित करें")}
@@ -849,6 +957,92 @@ function CombinedTestsInner() {
                         )}
                       </div>
                     </div>
+                    {isCollaboratorOnTest(activeTest) && activeTest.approvalStatus !== "PUBLISHED" && (
+                      <p className="mt-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        {t(
+                          "Any collaborating teacher assigned to this paper (or the creator) can add other subject teachers and submit this test.",
+                          "इस पेपर से जुड़े कोई भी शिक्षक (या निर्माता) अन्य विषय शिक्षक जोड़ सकते हैं और इस टेस्ट को जमा कर सकते हैं।"
+                        )}
+                      </p>
+                    )}
+                    {showAddSection && isCollaboratorOnTest(activeTest) && (
+                      <form
+                        onSubmit={handleAddSectionToActive}
+                        className="mt-4 space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4 dark:border-blue-900 dark:bg-blue-950/20"
+                      >
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
+                            {t("Invite Another Subject Teacher (Add Section)", "अन्य विषय शिक्षक को जोड़ें (नया अनुभाग)")}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setShowAddSection(false)}
+                            className="cursor-pointer rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold uppercase text-[var(--fg-muted)]">
+                              {t("Subject", "विषय")}
+                            </label>
+                            <Select
+                              value={addSecSubjectId}
+                              onChange={(e) => {
+                                const allowed = filterSubjectsForTrack(catalog.subjects, activeTest.examTrack);
+                                const picked = allowed.find((s) => s.id === e.target.value);
+                                setAddSecSubjectId(e.target.value);
+                                if (picked) setAddSecName(picked.name);
+                              }}
+                            >
+                              {filterSubjectsForTrack(catalog.subjects, activeTest.examTrack).map((s) => (
+                                <option key={s.id} value={s.id}>{s.name}</option>
+                              ))}
+                            </Select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold uppercase text-[var(--fg-muted)]">
+                              {t("Section Name", "अनुभाग का नाम")}
+                            </label>
+                            <Input
+                              value={addSecName}
+                              onChange={(e) => setAddSecName(e.target.value)}
+                              placeholder={t("e.g. Chemistry", "उदा. रसायन विज्ञान")}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold uppercase text-[var(--fg-muted)]">
+                              {t("Assign Teacher", "शिक्षक चुनें")}
+                            </label>
+                            <Select value={addSecTeacherId} onChange={(e) => setAddSecTeacherId(e.target.value)}>
+                              <option value="">{t("Any Assigned Teacher", "कोई भी शिक्षक")}</option>
+                              {catalog.teachers.map((tc) => (
+                                <option key={tc.id} value={tc.id}>{tc.user.fullName}</option>
+                              ))}
+                            </Select>
+                          </div>
+                          <div className="flex items-end gap-2">
+                            <div className="w-20">
+                              <label className="mb-1 block text-[10px] font-semibold uppercase text-[var(--fg-muted)]">
+                                {t("Target", "लक्ष्य")}
+                              </label>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={100}
+                                value={addSecTarget}
+                                onChange={(e) => setAddSecTarget(Number(e.target.value))}
+                              />
+                            </div>
+                            <Button type="submit" size="sm" loading={addingSec} className="h-10 flex-1">
+                              <Plus className="h-3.5 w-3.5" /> {t("Add & Notify", "जोड़ें")}
+                            </Button>
+                          </div>
+                        </div>
+                      </form>
+                    )}
                     {totalQs > 0 && unansweredTotal > 0 && (
                       <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
                         {t(
@@ -878,9 +1072,25 @@ function CombinedTestsInner() {
                               +{sec.positiveMarks} / -{sec.negativeMarks}
                             </span>
                           </div>
-                          <p className="mt-1 text-xs text-[var(--fg-muted)]">
-                            {t("Assigned to", "शिक्षक")}: <strong>{sec.assignedTeacher?.user.fullName || t("Unassigned", "अनियत")}</strong> · {sec.questions.length}/{sec.targetQuestions} {t("questions", "प्रश्न")}
-                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--fg-muted)]">
+                            <span>{t("Assigned to", "शिक्षक")}:</span>
+                            {isCollaboratorOnTest(activeTest) ? (
+                              <select
+                                value={sec.assignedTeacherId || ""}
+                                disabled={reassigningSecId === sec.id}
+                                onChange={(e) => handleReassignTeacher(sec, e.target.value)}
+                                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--fg)] disabled:opacity-60"
+                              >
+                                <option value="">{t("Unassigned (Any Teacher)", "अनियत")}</option>
+                                {catalog.teachers.map((tc) => (
+                                  <option key={tc.id} value={tc.id}>{tc.user.fullName}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              <strong>{sec.assignedTeacher?.user.fullName || t("Unassigned", "अनियत")}</strong>
+                            )}
+                            <span>· {sec.questions.length}/{sec.targetQuestions} {t("questions", "प्रश्न")}</span>
+                          </div>
                           <div className="mt-2 h-1.5 w-48 overflow-hidden rounded-full bg-[var(--surface-muted)]">
                             <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
                           </div>

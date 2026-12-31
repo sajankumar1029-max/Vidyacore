@@ -27,7 +27,10 @@ export async function PATCH(
 
   const section = await prisma.testSection.findUnique({
     where: { id: sectionId },
-    include: { test: true, _count: { select: { questions: true } } },
+    include: {
+      test: { include: { sections: { select: { assignedTeacherId: true } } } },
+      _count: { select: { questions: true } },
+    },
   });
   if (!section || section.testId !== testId) {
     return NextResponse.json({ error: "Section not found" }, { status: 404 });
@@ -36,15 +39,24 @@ export async function PATCH(
   const isAdmin = ADMIN_ROLES.includes(user.role);
   const isOwner = !!user.teacherId && section.assignedTeacherId === user.teacherId;
   const isCreator = !!user.teacherId && section.test.createdById === user.teacherId;
+  const isCollaborator =
+    !!user.teacherId && section.test.sections.some((s) => s.assignedTeacherId === user.teacherId);
 
-  if (!isAdmin && !isOwner && !isCreator) {
+  const body = await req.json();
+  const isAssignOnly =
+    Object.keys(body).length === 1 && "assignedTeacherId" in body;
+
+  if (
+    !isAdmin &&
+    !isOwner &&
+    !isCreator &&
+    !(isCollaborator && (!section.assignedTeacherId || isAssignOnly))
+  ) {
     return NextResponse.json(
       { error: "Only the assigned section teacher, paper creator, or admin can edit this section." },
       { status: 403 }
     );
   }
-
-  const body = await req.json();
 
   if (body.action === "AUTO_ARRANGE") {
     const tqs = await prisma.testQuestion.findMany({
@@ -80,7 +92,8 @@ export async function PATCH(
   if (typeof body.targetQuestions === "number") data.targetQuestions = Math.max(1, Math.min(100, body.targetQuestions));
   if (typeof body.positiveMarks === "number") data.positiveMarks = body.positiveMarks;
   if (typeof body.negativeMarks === "number") data.negativeMarks = body.negativeMarks;
-  if ((isAdmin || isCreator) && "assignedTeacherId" in body) {
+  const prevTeacherId = section.assignedTeacherId;
+  if ((isAdmin || isCreator || isCollaborator) && "assignedTeacherId" in body) {
     data.assignedTeacherId = body.assignedTeacherId || null;
   }
 
@@ -93,6 +106,21 @@ export async function PATCH(
       _count: { select: { questions: true } },
     },
   });
+
+  // Notify newly assigned teacher so they can add questions to their section immediately
+  if (
+    updated.assignedTeacher?.user?.id &&
+    updated.assignedTeacherId !== prevTeacherId &&
+    updated.assignedTeacher.user.id !== user.id
+  ) {
+    await sendNotification({
+      userId: updated.assignedTeacher.user.id,
+      type: "TEST_ANNOUNCED",
+      title: `Section Assigned: ${updated.name}`,
+      message: `${user.fullName} assigned you "${updated.name}" in "${section.test.title}". Add your questions and submit when ready.`,
+      linkUrl: `/teacher/combined-tests?testId=${testId}`,
+    });
+  }
 
   // Notify admins/coordinator when ALL sections are marked READY
   if (body.status === "READY") {

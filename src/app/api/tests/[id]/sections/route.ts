@@ -60,12 +60,23 @@ export async function POST(
 
   const test = await prisma.test.findUnique({
     where: { id: testId },
-    include: { _count: { select: { sections: true } } },
+    include: {
+      sections: { select: { assignedTeacherId: true } },
+      _count: { select: { sections: true } },
+    },
   });
-  if (!test) return NextResponse.json({ error: "Test not found" }, { status: 404 });
+  if (!test || (user.role !== "SUPER_ADMIN" && test.instituteId !== user.instituteId)) {
+    return NextResponse.json({ error: "Test not found" }, { status: 404 });
+  }
 
-  if (!ADMIN_ROLES.includes(user.role) && test.createdById !== user.teacherId) {
-    return NextResponse.json({ error: "Only the test creator or an admin can add sections." }, { status: 403 });
+  const isAdmin = ADMIN_ROLES.includes(user.role);
+  const isCreator = !!user.teacherId && test.createdById === user.teacherId;
+  const isAssigned = !!user.teacherId && test.sections.some((s) => s.assignedTeacherId === user.teacherId);
+  if (!isAdmin && !isCreator && !isAssigned) {
+    return NextResponse.json(
+      { error: "Only the test creator, an assigned section teacher, or an admin can add sections." },
+      { status: 403 }
+    );
   }
 
   const body = await req.json();
