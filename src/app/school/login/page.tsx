@@ -236,6 +236,24 @@ export default function SchoolLoginPage() {
         setError(String(data.error || "School registration failed."));
         return;
       }
+      if (data.pendingApproval) {
+        const registeredSchool = data.school as { code?: string } | undefined;
+        if (registeredSchool?.code) setSchoolCode(registeredSchool.code);
+        setRegOtpStep(false);
+        setRegChallengeToken("");
+        setEmailOtp("");
+        setPhoneOtp("");
+        setDevEmailOtp(null);
+        setDevPhoneOtp(null);
+        setMode("login");
+        setInfo(
+          String(
+            data.message ||
+              "School registration submitted! It is awaiting Super Admin approval. Once approved, you can sign in."
+          )
+        );
+        return;
+      }
       try {
         if (data.user) {
           sessionStorage.setItem("vc_user_cache", JSON.stringify(data.user));
@@ -366,7 +384,7 @@ export default function SchoolLoginPage() {
                   : "Sign in to open your school's class-wise students, attendance & fee dashboard."
                 : regOtpStep
                 ? "Enter both 6-digit OTP codes sent to your Email and Mobile Number."
-                : "Create your school's private management profile with classes, attendance & fee tracking."}
+                : "Create your school's private management profile. Requires Super Admin approval before activation."}
             </p>
           </div>
 

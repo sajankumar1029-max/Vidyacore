@@ -18,10 +18,16 @@ const registerSchema = z.object({
   emailOtp: z.string().regex(/^\d{6}$/, "Please enter the 6-digit Email OTP."),
   phoneOtp: z.string().regex(/^\d{6}$/, "Please enter the 6-digit Mobile OTP."),
   state: z.string().optional(),
-  role: z.enum(["STUDENT", "PARENT"]).default("STUDENT"),
+  role: z.enum(["STUDENT", "TEACHER", "PARENT"]).default("STUDENT"),
   targetExam: z.nativeEnum(ExamTrack).optional(),
   medium: z.enum(["ENGLISH", "HINDI"]).default("ENGLISH"),
+  teachingMedium: z.enum(["ENGLISH", "HINDI", "BOTH"]).optional().default("ENGLISH"),
+  teachingSections: z.record(z.string(), z.array(z.string())).optional(),
+  qualification: z.string().trim().max(120).optional(),
+  experienceYrs: z.coerce.number().int().min(0).max(60).optional().default(0),
   batchId: z.string().optional(),
+  instituteId: z.string().trim().optional(),
+  schoolName: z.string().trim().max(140).optional(),
   children: z
     .array(
       z.object({
@@ -47,6 +53,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Please enter a valid 10-digit Indian mobile number." },
         { status: 400 }
+      );
+    }
+
+    // Validate Teacher subjects/sections before creating account
+    let formattedTeacherSpec = "";
+    const teacherSectionEntries: Array<{ section: string; subjects: string[] }> = [];
+    if (parsed.data.role === "TEACHER") {
+      const sectionsObj = parsed.data.teachingSections || {};
+      for (const [sec, subs] of Object.entries(sectionsObj)) {
+        if (Array.isArray(subs) && subs.length > 0) {
+          teacherSectionEntries.push({ section: sec, subjects: subs.map(String) });
+        }
+      }
+      if (teacherSectionEntries.length === 0) {
+        return NextResponse.json(
+          { error: "Please select at least one class/exam section and subject you teach." },
+          { status: 400 }
+        );
+      }
+      const { formatTeachingSpecialization } = await import("@/lib/exam-tracks");
+      formattedTeacherSpec = formatTeachingSpecialization(
+        sectionsObj,
+        parsed.data.teachingMedium || "ENGLISH"
       );
     }
 
@@ -112,10 +141,53 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No active institute configured." }, { status: 500 });
     }
 
+    // Resolve Student's School / Institute Name (required at registration)
+    let targetInstitute = defaultInstitute;
+    let studentSchoolName = "";
+    let matchedPartnerSchool = false;
+    if (parsed.data.role === "STUDENT") {
+      if (parsed.data.instituteId && parsed.data.instituteId !== "__OTHER__") {
+        const picked = await prisma.institute.findFirst({
+          where: { id: parsed.data.instituteId, isActive: true },
+        });
+        if (!picked) {
+          return NextResponse.json(
+            { error: "Selected school is not available yet. Choose another school or enter it manually." },
+            { status: 400 }
+          );
+        }
+        targetInstitute = picked;
+        studentSchoolName = picked.name;
+        matchedPartnerSchool = true;
+      } else {
+        const rawSchoolName = (parsed.data.schoolName || "").trim();
+        if (rawSchoolName.length < 2) {
+          return NextResponse.json(
+            { error: "Please enter or select your School / Institute Name." },
+            { status: 400 }
+          );
+        }
+        studentSchoolName = rawSchoolName;
+        // Auto-match by exact case-insensitive name if their school is already active on VidyaCore
+        const matched = await prisma.institute.findFirst({
+          where: {
+            isActive: true,
+            name: { equals: rawSchoolName, mode: "insensitive" },
+          },
+        });
+        if (matched) {
+          targetInstitute = matched;
+          studentSchoolName = matched.name;
+          matchedPartnerSchool = true;
+        }
+      }
+    }
+
     const passwordHash = await hashPassword(parsed.data.password);
+    const isTeacherPending = parsed.data.role === "TEACHER";
     const user = await prisma.user.create({
       data: {
-        instituteId: defaultInstitute.id,
+        instituteId: targetInstitute.id,
         email,
         passwordHash,
         fullName: parsed.data.fullName.trim(),
@@ -123,6 +195,8 @@ export async function POST(req: NextRequest) {
         phoneVerified: true,
         state: parsed.data.state || "Rajasthan",
         role: parsed.data.role as UserRole,
+        // Teacher self-registrations require Super Admin approval before signing in
+        isActive: !isTeacherPending,
       },
     });
 
@@ -138,15 +212,95 @@ export async function POST(req: NextRequest) {
           state: parsed.data.state || "Rajasthan",
         },
       });
+      await writeAuditLog({
+        instituteId: targetInstitute.id,
+        userId: user.id,
+        action: "STUDENT_SCHOOL_INFO",
+        entityType: "Student",
+        entityId: student.id,
+        details: {
+          schoolName: studentSchoolName,
+          matchedPartnerSchool,
+          instituteId: targetInstitute.id,
+          instituteName: targetInstitute.name,
+        },
+      });
       const batch = parsed.data.batchId
         ? await prisma.batch.findUnique({ where: { id: parsed.data.batchId } })
-        : (await prisma.batch.findFirst({ where: { instituteId: defaultInstitute.id, isActive: true, medium } })) ??
-          (await prisma.batch.findFirst({ where: { instituteId: defaultInstitute.id, isActive: true } }));
+        : (await prisma.batch.findFirst({ where: { instituteId: targetInstitute.id, isActive: true, medium } })) ??
+          (await prisma.batch.findFirst({ where: { instituteId: targetInstitute.id, isActive: true } }));
       if (batch) {
         await prisma.batchEnrollment.create({
           data: { batchId: batch.id, studentId: student.id },
         });
       }
+    } else if (parsed.data.role === "TEACHER") {
+      const employeeCode = `FAC-${Math.floor(100 + Math.random() * 899)}-${Date.now().toString(36).slice(-3).toUpperCase()}`;
+      const teacher = await prisma.teacher.create({
+        data: {
+          userId: user.id,
+          employeeCode,
+          qualification: parsed.data.qualification?.trim() || "Faculty",
+          specialization: formattedTeacherSpec || "Faculty",
+          experienceYrs: parsed.data.experienceYrs || 0,
+        },
+      });
+      const { assignMatchingSubjectsToTeacher } = await import("@/lib/teacher-invites");
+      await assignMatchingSubjectsToTeacher(prisma, {
+        instituteId: defaultInstitute.id,
+        teacherId: teacher.id,
+        sectionsMap: parsed.data.teachingSections || {},
+      });
+
+      const { sendNotification } = await import("@/lib/audit");
+      const superAdmins = await prisma.user.findMany({
+        where: { role: "SUPER_ADMIN", isActive: true },
+        select: { id: true },
+      });
+      const approvers =
+        superAdmins.length > 0
+          ? superAdmins
+          : await prisma.user.findMany({
+              where: { instituteId: defaultInstitute.id, role: "INSTITUTE_ADMIN", isActive: true },
+              select: { id: true },
+            });
+      await Promise.all([
+        writeAuditLog({
+          instituteId: defaultInstitute.id,
+          userId: user.id,
+          action: "TEACHER_REGISTRATION_PENDING",
+          entityType: "User",
+          entityId: user.id,
+          details: { email, phone: normalizedPhone, specialization: formattedTeacherSpec },
+        }),
+        writeAuditLog({
+          instituteId: defaultInstitute.id,
+          userId: user.id,
+          action: "EMAIL_PHONE_VERIFIED",
+          entityType: "User",
+          entityId: user.id,
+          details: { email, phone: normalizedPhone, method: "TEACHER_REGISTER_DUAL_OTP" },
+        }),
+        ...approvers.map((sa) =>
+          sendNotification({
+            userId: sa.id,
+            type: "ANNOUNCEMENT",
+            title: "Teacher Approval Required",
+            message: `${user.fullName} (${formattedTeacherSpec}) registered as a Teacher and is awaiting Super Admin approval.`,
+            linkUrl: "/admin/users",
+          })
+        ),
+      ]);
+
+      return NextResponse.json(
+        {
+          ok: true,
+          pendingApproval: true,
+          message:
+            "Your Teacher registration has been submitted! It is now awaiting Super Admin approval. Once approved, you can sign in.",
+        },
+        { status: 201 }
+      );
     } else {
       const parent = await prisma.parent.create({ data: { userId: user.id } });
       for (let i = 0; i < verifiedChildren.length; i++) {

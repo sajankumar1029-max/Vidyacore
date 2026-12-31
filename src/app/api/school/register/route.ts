@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { attachSessionCookie, createSession, hashPassword } from "@/lib/auth";
+import { hashPassword } from "@/lib/auth";
 import { sendNotification, writeAuditLog } from "@/lib/audit";
 import { normalizeIndianPhone } from "@/lib/phone";
-import { attachTrustedDeviceCookie, verifyDualOtpChallenge } from "@/lib/verification";
+import { verifyDualOtpChallenge } from "@/lib/verification";
 
 const schoolRegisterSchema = z.object({
   // School details
@@ -109,10 +109,12 @@ export async function POST(req: NextRequest) {
           phone: normalizedPhone,
           email,
           maxStudents: 1000,
-          isActive: true,
+          // Every self-registered school/institute requires Super Admin approval before signing in
+          isActive: false,
           settings: {
             profileType: "SCHOOL",
             selfRegistered: true,
+            approvalStatus: "PENDING_APPROVAL",
             feeConfig: {
               defaultAnnualFee: d.defaultAnnualFee || 0,
               classFees: {},
@@ -173,23 +175,18 @@ export async function POST(req: NextRequest) {
           state: d.state || "Rajasthan",
           role: "INSTITUTE_ADMIN",
           passwordHash,
-          isActive: true,
+          isActive: false,
         },
       });
 
       return { school, adminUser };
     });
 
-    const { token, expiresAt } = await createSession(created.adminUser.id, "INSTITUTE_ADMIN", {
-      userAgent: req.headers.get("user-agent") ?? undefined,
-      ipAddress: req.headers.get("x-forwarded-for") ?? undefined,
-    });
-
     await Promise.all([
       writeAuditLog({
         instituteId: created.school.id,
         userId: created.adminUser.id,
-        action: "SCHOOL_SELF_REGISTERED",
+        action: "SCHOOL_REGISTRATION_PENDING",
         entityType: "Institute",
         entityId: created.school.id,
         details: {
@@ -209,7 +206,7 @@ export async function POST(req: NextRequest) {
       }),
     ]);
 
-    // Notify Super Admins about the new partner school
+    // Notify Super Admins about the new school awaiting approval
     const superAdmins = await prisma.user.findMany({
       where: { role: "SUPER_ADMIN", isActive: true },
       select: { id: true },
@@ -219,41 +216,26 @@ export async function POST(req: NextRequest) {
         sendNotification({
           userId: sa.id,
           type: "ANNOUNCEMENT",
-          title: "New School Registered",
-          message: `${created.school.name} (${created.school.code}) registered by ${created.adminUser.fullName}.`,
-          linkUrl: `/admin/schools/${created.school.id}`,
+          title: "School Approval Required",
+          message: `${created.school.name} (${created.school.code}) registered by ${created.adminUser.fullName} and is awaiting Super Admin approval.`,
+          linkUrl: "/admin/schools",
         })
       )
     );
 
-    const res = NextResponse.json(
+    return NextResponse.json(
       {
         ok: true,
+        pendingApproval: true,
         school: {
           id: created.school.id,
           name: created.school.name,
           code: created.school.code,
         },
-        user: {
-          id: created.adminUser.id,
-          email: created.adminUser.email,
-          fullName: created.adminUser.fullName,
-          role: created.adminUser.role,
-          phone: normalizedPhone,
-          instituteName: created.school.name,
-          avatarUrl: null,
-          medium: "ENGLISH",
-          emailVerified: true,
-          phoneVerified: true,
-        },
-        redirectTo: `/admin/schools/${created.school.id}`,
+        message: `"${created.school.name}" (School Code: ${created.school.code}) has been submitted! It is awaiting Super Admin approval. Once approved, you can sign in with your School Code, email, mobile number, and password.`,
       },
       { status: 201 }
     );
-
-    attachSessionCookie(res, token, expiresAt, req);
-    await attachTrustedDeviceCookie(res, req, created.adminUser.id, normalizedPhone);
-    return res;
   } catch (err) {
     console.error("School self-register error:", err);
     return NextResponse.json(

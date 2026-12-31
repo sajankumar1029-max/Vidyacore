@@ -154,6 +154,7 @@ function buildTeacherInvitationMessage(
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [allTeachers, setAllTeachers] = useState<UserRow[]>([]);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [roleFilter, setRoleFilter] = useState("ALL");
   const [batches, setBatches] = useState<Array<{ id: string; name: string }>>([]);
   const [courses, setCourses] = useState<Array<{ id: string; name: string }>>([]);
@@ -224,6 +225,7 @@ export default function AdminUsersPage() {
     ]);
     setUsers(uRes.users || []);
     setAllTeachers(tRes.users || []);
+    setIsSuperAdmin(Boolean(uRes.isSuperAdmin));
     setBatches(catRes.batches || []);
     setCourses(catRes.courses || []);
     setInvites(invRes.invites || []);
@@ -274,11 +276,50 @@ export default function AdminUsersPage() {
   };
 
   const toggleActive = async (u: UserRow) => {
-    await fetch("/api/admin/users", {
+    setErrMsg(null);
+    const res = await fetch("/api/admin/users", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId: u.id, isActive: !u.isActive }),
     });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrMsg(d.error || "Could not update user status.");
+      return;
+    }
+    load();
+  };
+
+  const approveTeacher = async (u: UserRow) => {
+    setErrMsg(null);
+    const res = await fetch("/api/admin/users", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: u.id, isActive: true }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrMsg(d.error || "Could not approve teacher.");
+      return;
+    }
+    setMsg(`Approved Teacher "${u.fullName}"! They can now sign in.`);
+    load();
+  };
+
+  const rejectTeacher = async (u: UserRow) => {
+    if (!confirm(`Reject and remove pending Teacher request for "${u.fullName}" (${u.email})?`)) return;
+    setErrMsg(null);
+    const res = await fetch("/api/admin/users", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: u.id, action: "REJECT_TEACHER" }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrMsg(d.error || "Could not reject teacher.");
+      return;
+    }
+    setMsg(`Rejected pending Teacher request for "${u.fullName}".`);
     load();
   };
 
@@ -544,6 +585,65 @@ export default function AdminUsersPage() {
         </div>
       )}
 
+      {allTeachers.some((u) => !u.isActive) && (
+        <Card className="mb-6 border-amber-300 bg-amber-50/60 p-5 dark:border-amber-800 dark:bg-amber-950/20">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-200">
+              <AlertCircle className="h-4 w-4 text-amber-600" />
+              Pending Teacher Approvals ({allTeachers.filter((u) => !u.isActive).length})
+            </h3>
+            {!isSuperAdmin && (
+              <Badge variant="amber">Super Admin approval required</Badge>
+            )}
+          </div>
+          <div className="space-y-2.5">
+            {allTeachers
+              .filter((u) => !u.isActive)
+              .map((u) => (
+                <div
+                  key={u.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-[var(--surface)] p-4 sm:flex-row sm:items-center dark:border-amber-900/60"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-[var(--fg)]">{u.fullName}</p>
+                      <Badge variant="amber">Pending Approval</Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+                      {u.email}
+                      {u.institute?.name ? ` · ${u.institute.name}` : ""}
+                    </p>
+                    {u.teacherProfile?.specialization && (
+                      <p className="mt-1 text-xs font-medium text-[#1E3A8A] dark:text-blue-300">
+                        {u.teacherProfile.specialization}
+                      </p>
+                    )}
+                  </div>
+                  {isSuperAdmin ? (
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      <Button size="sm" onClick={() => approveTeacher(u)}>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Approve Teacher
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => rejectTeacher(u)}
+                        className="border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300"
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                      Awaiting Super Admin
+                    </span>
+                  )}
+                </div>
+              ))}
+          </div>
+        </Card>
+      )}
+
       <div className="mb-6 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card className="p-5">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-bold"><UserPlus className="h-4 w-4 text-blue-600" /> Add User</h3>
@@ -556,7 +656,9 @@ export default function AdminUsersPage() {
                 <option value="STUDENT">Student</option>
                 <option value="TEACHER">Teacher</option>
                 <option value="PARENT">Parent</option>
-                <option value="ACADEMIC_COORDINATOR">Coordinator</option>
+                {isSuperAdmin && (
+                  <option value="ACADEMIC_COORDINATOR">Admin (Ops — Under Super Admin)</option>
+                )}
               </Select>
               {role === "STUDENT" && (
                 <Select value={medium} onChange={(e) => setMedium(e.target.value as "ENGLISH" | "HINDI")}>
@@ -565,6 +667,11 @@ export default function AdminUsersPage() {
                 </Select>
               )}
             </div>
+            {role === "ACADEMIC_COORDINATOR" && (
+              <p className="rounded-lg bg-blue-50/70 px-2.5 py-2 text-[11px] font-medium text-[#1E3A8A] dark:bg-blue-950/30 dark:text-blue-200">
+                Can monitor all schools (teachers, students, attendance) and approve/publish CBTs across the platform. Cannot approve new schools or teachers.
+              </p>
+            )}
             {role === "STUDENT" && (
               <Select value={batchId} onChange={(e) => setBatchId(e.target.value)}>
                 {batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -811,7 +918,7 @@ export default function AdminUsersPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] p-4">
           <h2 className="text-sm font-bold">User Directory ({users.length})</h2>
           <div className="flex flex-wrap gap-1.5">
-            {["ALL", "STUDENT", "TEACHER", "PARENT", "INSTITUTE_ADMIN"].map((r) => (
+            {["ALL", "STUDENT", "TEACHER", "PARENT", "ACADEMIC_COORDINATOR", "INSTITUTE_ADMIN"].map((r) => (
               <button key={r} onClick={() => setRoleFilter(r)} className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold ${roleFilter === r ? "bg-[#1E3A8A] text-white" : "bg-[var(--surface-muted)] text-[var(--fg-muted)]"}`}>
                 {r === "ALL" ? "All" : roleLabel(r)}
               </button>

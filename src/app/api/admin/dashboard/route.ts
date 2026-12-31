@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
+import { requireApiUser, ADMIN_ROLES, isPlatformAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export async function GET() {
   const { user, error } = await requireApiUser(ADMIN_ROLES);
   if (error) return error;
 
-  const instFilter = user.role === "SUPER_ADMIN" ? {} : { instituteId: user.instituteId };
+  const instFilter = isPlatformAdmin(user.role) ? {} : { instituteId: user.instituteId };
 
   const activeStudents = await prisma.user.count({ where: { ...instFilter, role: "STUDENT", isActive: true } });
   const totalTeachers = await prisma.user.count({ where: { ...instFilter, role: "TEACHER", isActive: true } });
@@ -15,7 +15,10 @@ export async function GET() {
   const totalTests = await prisma.test.count({ where: instFilter });
   const pendingTests = await prisma.test.findMany({
     where: { ...instFilter, approvalStatus: "PENDING_APPROVAL" },
-    include: { createdBy: { include: { user: { select: { fullName: true } } } } },
+    include: {
+      createdBy: { include: { user: { select: { fullName: true } } } },
+      institute: { select: { id: true, name: true, code: true } },
+    },
     orderBy: { createdAt: "desc" },
   });
   const totalQuestions = await prisma.question.count();

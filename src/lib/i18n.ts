@@ -4,8 +4,8 @@ export function localizeRole(role: string, lang: UILang): string {
   if (lang !== "HI") {
     const en: Record<string, string> = {
       SUPER_ADMIN: "Super Admin",
-      INSTITUTE_ADMIN: "Institute Admin",
-      ACADEMIC_COORDINATOR: "Coordinator",
+      INSTITUTE_ADMIN: "School Admin",
+      ACADEMIC_COORDINATOR: "Admin (Ops)",
       TEACHER: "Teacher",
       STUDENT: "Student",
       PARENT: "Parent",
@@ -14,8 +14,8 @@ export function localizeRole(role: string, lang: UILang): string {
   }
   const hi: Record<string, string> = {
     SUPER_ADMIN: "सुपर एडमिन",
-    INSTITUTE_ADMIN: "संस्थान एडमिन",
-    ACADEMIC_COORDINATOR: "अकादमिक समन्वयक",
+    INSTITUTE_ADMIN: "स्कूल एडमिन",
+    ACADEMIC_COORDINATOR: "एडमिन (संचालन)",
     TEACHER: "शिक्षक",
     STUDENT: "विद्यार्थी",
     PARENT: "अभिभावक",

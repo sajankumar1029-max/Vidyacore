@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { ADMIN_ROLES, hashPassword, requireApiUser } from "@/lib/auth";
+import { ADMIN_ROLES, hashPassword, isPlatformAdmin, requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 import { normalizeIndianPhone } from "@/lib/phone";
@@ -33,8 +33,7 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const whereClause =
-      user.role === "SUPER_ADMIN" ? {} : { id: user.instituteId };
+    const whereClause = isPlatformAdmin(user.role) ? {} : { id: user.instituteId };
 
     const institutes = await prisma.institute.findMany({
       where: whereClause,
@@ -143,6 +142,7 @@ export async function GET() {
         attendancePct,
         attendanceRecords: instAttendance.length,
         defaultAnnualFee: Number(feeConfig.defaultAnnualFee || 0),
+        approvalStatus: String(settingsObj.approvalStatus || (inst.isActive ? "APPROVED" : "PENDING_APPROVAL")),
         createdAt: inst.createdAt,
       };
     });
@@ -164,6 +164,8 @@ export async function GET() {
       schools,
       summary,
       canCreateSchool: user.role === "SUPER_ADMIN",
+      isSuperAdmin: user.role === "SUPER_ADMIN",
+      isPlatformAdmin: isPlatformAdmin(user.role),
       ownInstituteId: user.instituteId,
       role: user.role,
     });
@@ -357,5 +359,122 @@ export async function POST(req: NextRequest) {
       { error: "Failed to create school profile." },
       { status: 500 }
     );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const { user, error } = await requireApiUser(["SUPER_ADMIN"]);
+  if (error) return error;
+
+  try {
+    const body = (await req.json()) as { schoolId?: string; action?: "APPROVE" | "REJECT" };
+    const schoolId = String(body.schoolId || "").trim();
+    const action = body.action;
+    if (!schoolId || (action !== "APPROVE" && action !== "REJECT")) {
+      return NextResponse.json({ error: "schoolId and action (APPROVE | REJECT) are required." }, { status: 400 });
+    }
+
+    const school = await prisma.institute.findUnique({
+      where: { id: schoolId },
+      select: { id: true, name: true, code: true, isActive: true, settings: true },
+    });
+    if (!school) {
+      return NextResponse.json({ error: "School / Institute not found." }, { status: 404 });
+    }
+
+    const prevSettings =
+      school.settings && typeof school.settings === "object" && !Array.isArray(school.settings)
+        ? (school.settings as Record<string, unknown>)
+        : {};
+
+    if (action === "APPROVE") {
+      await prisma.$transaction([
+        prisma.institute.update({
+          where: { id: schoolId },
+          data: {
+            isActive: true,
+            settings: {
+              ...prevSettings,
+              approvalStatus: "APPROVED",
+              approvedAt: new Date().toISOString(),
+              approvedById: user.id,
+            } as unknown as Prisma.InputJsonValue,
+          },
+        }),
+        prisma.user.updateMany({
+          where: { instituteId: schoolId, role: "INSTITUTE_ADMIN", isActive: false },
+          data: { isActive: true },
+        }),
+      ]);
+
+      const { sendNotification } = await import("@/lib/audit");
+      const admins = await prisma.user.findMany({
+        where: { instituteId: schoolId, role: "INSTITUTE_ADMIN" },
+        select: { id: true },
+      });
+      await Promise.all(
+        admins.map((a) =>
+          sendNotification({
+            userId: a.id,
+            type: "ANNOUNCEMENT",
+            title: "School Approved!",
+            message: `${school.name} (${school.code}) has been approved by Super Admin. Your School Portal is now active.`,
+            linkUrl: `/admin/schools/${schoolId}`,
+          })
+        )
+      );
+
+      await writeAuditLog({
+        instituteId: schoolId,
+        userId: user.id,
+        action: "SCHOOL_APPROVED",
+        entityType: "Institute",
+        entityId: schoolId,
+        details: { name: school.name, code: school.code },
+      });
+
+      return NextResponse.json({ ok: true, status: "APPROVED" });
+    }
+
+    // REJECT — remove cleanly if zero students/tests attached, else deactivate as REJECTED
+    const [studentCount, testCount] = await Promise.all([
+      prisma.student.count({ where: { user: { instituteId: schoolId } } }),
+      prisma.test.count({ where: { instituteId: schoolId } }),
+    ]);
+
+    if (studentCount === 0 && testCount === 0 && schoolId !== user.instituteId) {
+      await prisma.institute.delete({ where: { id: schoolId } });
+    } else {
+      await prisma.$transaction([
+        prisma.institute.update({
+          where: { id: schoolId },
+          data: {
+            isActive: false,
+            settings: {
+              ...prevSettings,
+              approvalStatus: "REJECTED",
+            } as unknown as Prisma.InputJsonValue,
+          },
+        }),
+        prisma.user.updateMany({
+          where: { instituteId: schoolId, role: "INSTITUTE_ADMIN" },
+          data: { isActive: false },
+        }),
+      ]);
+    }
+
+    await writeAuditLog({
+      instituteId: user.instituteId,
+      userId: user.id,
+      action: "SCHOOL_REJECTED",
+      entityType: "Institute",
+      entityId: schoolId,
+      details: { name: school.name, code: school.code },
+    });
+
+    return NextResponse.json({ ok: true, status: "REJECTED" });
+  } catch (err) {
+    console.error("School approval PATCH error:", err);
+    return NextResponse.json({ error: "Failed to update school approval." }, { status: 500 });
   }
 }

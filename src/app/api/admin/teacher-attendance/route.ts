@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
+import { requireApiUser, ADMIN_ROLES, isPlatformAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 interface JoinLogEntry {
@@ -14,8 +14,13 @@ export async function GET(req: NextRequest) {
 
   const teacherIdFilter = req.nextUrl.searchParams.get("teacherId");
   const statusFilter = req.nextUrl.searchParams.get("status");
+  const instituteIdFilter = req.nextUrl.searchParams.get("instituteId");
 
-  const instWhere = user.role === "SUPER_ADMIN" ? {} : { batch: { instituteId: user.instituteId } };
+  const instWhere = isPlatformAdmin(user.role)
+    ? instituteIdFilter && instituteIdFilter !== "ALL"
+      ? { batch: { instituteId: instituteIdFilter } }
+      : {}
+    : { batch: { instituteId: user.instituteId } };
 
   const classes = await prisma.liveClass.findMany({
     where: {
@@ -23,7 +28,7 @@ export async function GET(req: NextRequest) {
       ...(teacherIdFilter && teacherIdFilter !== "ALL" ? { teacherId: teacherIdFilter } : {}),
     },
     include: {
-      batch: { select: { id: true, name: true } },
+      batch: { select: { id: true, name: true, institute: { select: { id: true, name: true, code: true } } } },
       subject: { select: { id: true, name: true, color: true } },
       teacher: {
         include: {
@@ -69,6 +74,9 @@ export async function GET(req: NextRequest) {
       title: c.title,
       status: c.status,
       batchName: c.batch.name,
+      instituteId: c.batch.institute.id,
+      instituteName: c.batch.institute.name,
+      instituteCode: c.batch.institute.code,
       subjectName: c.subject.name,
       subjectColor: c.subject.color,
       teacherId: c.teacherId,

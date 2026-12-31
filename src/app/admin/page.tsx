@@ -43,7 +43,7 @@ interface AdminData {
     attendancePercentage: number;
     totalRevenueInr: number;
   };
-  pendingTests: Array<{ id: string; title: string; code: string; examTrack: string; createdBy?: { user: { fullName: string } } | null }>;
+  pendingTests: Array<{ id: string; title: string; code: string; examTrack: string; institute?: { id: string; name: string; code: string } | null; createdBy?: { user: { fullName: string } } | null }>;
   batchPerformance: Array<{ batch: string; avgPercent: number; avgAccuracy: number; attempts: number }>;
   topPerformers: Array<{ studentName: string; batchName: string; testTitle: string; score: number; maxMarks: number; percentage: number; airRank: number | null }>;
   atRiskStudents: Array<{ studentName: string; batchName: string; percentage: number; accuracy: number }>;
@@ -86,6 +86,9 @@ export default function AdminDashboardPage() {
             description="Centralized academics, examination governance, rankings, commercial licensing & audit trail."
             actions={
               <>
+                <Link href="/admin/monitor">
+                  <Button variant="outline" size="sm">School-Wise Monitor</Button>
+                </Link>
                 <a href="/api/reports/export?type=institute&format=xlsx">
                   <Button variant="outline" size="sm"><Download className="h-4 w-4" /> Academic Excel</Button>
                 </a>
@@ -146,6 +149,7 @@ export default function AdminDashboardPage() {
                         <div>
                           <p className="text-sm font-semibold">{t.title}</p>
                           <p className="text-[11px] text-[var(--fg-muted)]">
+                            {t.institute ? `${t.institute.name} · ` : ""}
                             {t.code} · By {t.createdBy?.user.fullName ?? "Faculty"}
                           </p>
                         </div>

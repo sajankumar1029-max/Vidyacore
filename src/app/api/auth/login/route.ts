@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
     const user = await prisma.user.findUnique({
       where: { email },
       include: {
-        institute: { select: { id: true, name: true, code: true } },
+        institute: { select: { id: true, name: true, code: true, isActive: true } },
         studentProfile: { select: { id: true, rollNumber: true, medium: true } },
         teacherProfile: { select: { id: true, employeeCode: true } },
         parentProfile: { select: { id: true } },
@@ -67,13 +67,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
+    if (user.role !== "SUPER_ADMIN" && !user.institute.isActive) {
+      return NextResponse.json(
+        {
+          error:
+            "Your School / Institute registration is awaiting Super Admin approval. Once approved, you can sign in.",
+        },
+        { status: 403 }
+      );
+    }
+
     if (!user.isActive) {
       return NextResponse.json(
         {
           error:
-            user.role === "STUDENT"
+            user.role === "TEACHER"
+              ? "Your Teacher account is awaiting Super Admin approval. Once approved, you can sign in."
+              : user.role === "STUDENT"
               ? "Your account is awaiting School Admin approval (or is deactivated). Once approved, you can sign in."
-              : "This account is deactivated. Contact your institute administrator.",
+              : "This account is awaiting Super Admin approval (or is deactivated). Contact your administrator.",
         },
         { status: 403 }
       );

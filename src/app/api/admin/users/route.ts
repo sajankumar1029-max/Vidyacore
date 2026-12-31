@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { UserRole, ExamTrack } from "@prisma/client";
-import { requireApiUser, ADMIN_ROLES, hashPassword } from "@/lib/auth";
+import { requireApiUser, ADMIN_ROLES, hashPassword, isPlatformAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -9,8 +9,13 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const role = req.nextUrl.searchParams.get("role");
+  const instituteIdParam = req.nextUrl.searchParams.get("instituteId");
   const q = req.nextUrl.searchParams.get("q")?.trim();
-  const where: Record<string, unknown> = user.role === "SUPER_ADMIN" ? {} : { instituteId: user.instituteId };
+  const where: Record<string, unknown> = isPlatformAdmin(user.role)
+    ? instituteIdParam && instituteIdParam !== "ALL"
+      ? { instituteId: instituteIdParam }
+      : {}
+    : { instituteId: user.instituteId };
   if (role && role !== "ALL") where.role = role;
   if (q) where.OR = [{ fullName: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }];
 
@@ -57,7 +62,11 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: "desc" },
   });
 
-  return NextResponse.json({ users });
+  return NextResponse.json({
+    users,
+    isSuperAdmin: user.role === "SUPER_ADMIN",
+    isPlatformAdmin: isPlatformAdmin(user.role),
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -92,6 +101,12 @@ export async function POST(req: NextRequest) {
     }
     const passwordHash = await hashPassword(rawPass);
     const role = (body.role || "STUDENT") as UserRole;
+    if ((role === "SUPER_ADMIN" || role === "ACADEMIC_COORDINATOR" || role === "INSTITUTE_ADMIN") && user.role !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: "Only Super Admin can create Admin accounts." },
+        { status: 403 }
+      );
+    }
     const newUser = await prisma.user.create({
       data: {
         instituteId: body.instituteId || user.instituteId,
@@ -191,7 +206,61 @@ export async function PATCH(req: NextRequest) {
   const { user, error } = await requireApiUser(ADMIN_ROLES);
   if (error) return error;
 
-  const { userId, isActive, resetPassword } = await req.json();
+  const { userId, isActive, resetPassword, action } = await req.json();
+  if (!userId) return NextResponse.json({ error: "userId is required." }, { status: 400 });
+
+  const target = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, fullName: true, role: true, isActive: true, instituteId: true },
+  });
+  if (!target || (user.role !== "SUPER_ADMIN" && target.instituteId !== user.instituteId)) {
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  if (
+    (target.role === "SUPER_ADMIN" || target.role === "ACADEMIC_COORDINATOR") &&
+    user.role !== "SUPER_ADMIN"
+  ) {
+    return NextResponse.json(
+      { error: "Only Super Admin can manage Admin accounts." },
+      { status: 403 }
+    );
+  }
+
+  // Reject & remove a pending unapproved Teacher request (Super Admin only)
+  if (action === "REJECT_TEACHER") {
+    if (user.role !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: "Only Super Admin can reject pending Teacher registrations." },
+        { status: 403 }
+      );
+    }
+    if (target.role !== "TEACHER" || target.isActive) {
+      return NextResponse.json(
+        { error: "Only pending unapproved Teacher accounts can be rejected here." },
+        { status: 400 }
+      );
+    }
+    await prisma.user.delete({ where: { id: userId } });
+    await writeAuditLog({
+      instituteId: target.instituteId,
+      userId: user.id,
+      action: "TEACHER_REGISTRATION_REJECTED",
+      entityType: "User",
+      entityId: userId,
+      details: { email: target.email, fullName: target.fullName },
+    });
+    return NextResponse.json({ ok: true, rejected: true });
+  }
+
+  // Pending Teacher approval MUST come from SUPER_ADMIN
+  if (target.role === "TEACHER" && !target.isActive && isActive === true && user.role !== "SUPER_ADMIN") {
+    return NextResponse.json(
+      { error: "Only Super Admin can approve pending Teacher registrations." },
+      { status: 403 }
+    );
+  }
+
   const data: Record<string, unknown> = {};
   if (typeof isActive === "boolean") data.isActive = isActive;
   if (resetPassword && String(resetPassword).length >= 6) {
@@ -201,6 +270,25 @@ export async function PATCH(req: NextRequest) {
   if (isActive === false) {
     await prisma.session.deleteMany({ where: { userId } });
   }
-  await writeAuditLog({ instituteId: user.instituteId, userId: user.id, action: "USER_UPDATED", entityType: "User", entityId: userId, details: { isActive, resetPassword: !!resetPassword } });
+
+  if (target.role === "TEACHER" && !target.isActive && isActive === true) {
+    const { sendNotification } = await import("@/lib/audit");
+    await sendNotification({
+      userId: target.id,
+      type: "ANNOUNCEMENT",
+      title: "Teacher Account Approved!",
+      message: "Your Teacher registration has been approved by Super Admin. Welcome aboard!",
+      linkUrl: "/teacher",
+    });
+  }
+
+  await writeAuditLog({
+    instituteId: target.instituteId,
+    userId: user.id,
+    action: target.role === "TEACHER" && !target.isActive && isActive === true ? "TEACHER_APPROVED" : "USER_UPDATED",
+    entityType: "User",
+    entityId: userId,
+    details: { isActive, resetPassword: !!resetPassword },
+  });
   return NextResponse.json({ user: updated });
 }

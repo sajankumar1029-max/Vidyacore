@@ -142,16 +142,17 @@ function getNavForRole(role: string, lang: UILang): { primary: NavItem[]; shared
       ],
     };
   }
-  // Admin / Super Admin / Coordinator
+  // Admin / Super Admin / Admin (Ops)
   return {
     primary: [
       { label: tx(lang, "Control Panel", "नियंत्रण कक्ष"), href: "/admin", icon: LayoutDashboard },
+      { label: tx(lang, "School Monitor", "स्कूल मॉनिटर"), href: "/admin/monitor", icon: BarChart3 },
       { label: tx(lang, "Schools & Fees", "स्कूल एवं शुल्क"), href: "/admin/schools", icon: Building2 },
-      { label: tx(lang, "Question Library", "प्रश्न लाइब्रेरी"), href: "/teacher/library", icon: FolderOpen },
-      { label: tx(lang, "Combined Papers", "संयुक्त प्रश्न-पत्र"), href: "/teacher/combined-tests", icon: Layers },
+      { label: tx(lang, "Test Approvals", "टेस्ट अनुमोदन"), href: "/admin/exams", icon: ShieldCheck },
       { label: tx(lang, "Teacher Attendance", "शिक्षक उपस्थिति"), href: "/admin/teacher-attendance", icon: Clock },
       { label: tx(lang, "Users & Batches", "उपयोगकर्ता एवं बैच"), href: "/admin/users", icon: Users },
-      { label: tx(lang, "Test Approvals", "टेस्ट अनुमोदन"), href: "/admin/exams", icon: ShieldCheck },
+      { label: tx(lang, "Question Library", "प्रश्न लाइब्रेरी"), href: "/teacher/library", icon: FolderOpen },
+      { label: tx(lang, "Combined Papers", "संयुक्त प्रश्न-पत्र"), href: "/teacher/combined-tests", icon: Layers },
       { label: tx(lang, "Digital Grading", "उत्तर-पुस्तिका जाँच"), href: "/teacher/grading", icon: PenTool },
     ],
     shared: sharedWithHindi,

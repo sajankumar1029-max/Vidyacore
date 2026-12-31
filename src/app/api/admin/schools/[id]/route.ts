@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { AttendanceStatus, PaymentStatus, Prisma } from "@prisma/client";
-import { ADMIN_ROLES, requireApiUser } from "@/lib/auth";
+import { ADMIN_ROLES, isPlatformAdmin, requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 
 function canAccessInstitute(role: string, userInstituteId: string, targetId: string) {
-  return role === "SUPER_ADMIN" || userInstituteId === targetId;
+  return isPlatformAdmin(role) || userInstituteId === targetId;
 }
 
 function makeInvoiceNumber(schoolCode: string): string {
@@ -439,8 +439,8 @@ export async function PATCH(
   if (error) return error;
 
   const { id } = await context.params;
-  if (!canAccessInstitute(user.role, user.instituteId, id)) {
-    return NextResponse.json({ error: "Forbidden for another school." }, { status: 403 });
+  if (user.role !== "SUPER_ADMIN" && (user.role !== "INSTITUTE_ADMIN" || user.instituteId !== id)) {
+    return NextResponse.json({ error: "Only Super Admin or this school's Admin can update school details." }, { status: 403 });
   }
 
   try {
@@ -514,8 +514,8 @@ export async function POST(
   if (error) return error;
 
   const { id } = await context.params;
-  if (!canAccessInstitute(user.role, user.instituteId, id)) {
-    return NextResponse.json({ error: "Forbidden for another school." }, { status: 403 });
+  if (user.role !== "SUPER_ADMIN" && (user.role !== "INSTITUTE_ADMIN" || user.instituteId !== id)) {
+    return NextResponse.json({ error: "Only Super Admin or this school's Admin can modify school records." }, { status: 403 });
   }
 
   try {

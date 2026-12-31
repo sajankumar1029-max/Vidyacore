@@ -35,6 +35,9 @@ interface SchoolCard {
   feesCollected: number;
   feesPending: number;
   attendancePct: number;
+  defaultAnnualFee?: number;
+  approvalStatus?: string;
+  createdAt?: string;
 }
 
 interface Summary {
@@ -54,6 +57,8 @@ export default function AdminSchoolsDirectoryPage() {
   const [schools, setSchools] = useState<SchoolCard[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [canCreate, setCanCreate] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -85,17 +90,49 @@ export default function AdminSchoolsDirectoryPage() {
         return;
       }
       // Single-school admins jump straight into their own isolated School Profile
-      if (!data.canCreateSchool && data.ownInstituteId) {
+      if (!data.isPlatformAdmin && !data.canCreateSchool && data.ownInstituteId) {
         router.replace(`/admin/schools/${data.ownInstituteId}`);
         return;
       }
       setSchools(data.schools || []);
       setSummary(data.summary || null);
       setCanCreate(Boolean(data.canCreateSchool));
+      setIsSuperAdmin(Boolean(data.isSuperAdmin));
     } catch {
       setErr("Network error while loading schools.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSchoolApproval = async (school: SchoolCard, action: "APPROVE" | "REJECT") => {
+    if (action === "REJECT" && !confirm(`Reject school registration for "${school.name}"?`)) {
+      return;
+    }
+    setErr(null);
+    setMsg(null);
+    setActionBusyId(school.id);
+    try {
+      const res = await fetch("/api/admin/schools", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ schoolId: school.id, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErr(data.error || "Could not update school approval.");
+        return;
+      }
+      setMsg(
+        action === "APPROVE"
+          ? `Approved "${school.name}" (${school.code})! Its School Portal is now active.`
+          : `Rejected "${school.name}" (${school.code}).`
+      );
+      await load();
+    } catch {
+      setErr("Network error while updating approval status.");
+    } finally {
+      setActionBusyId(null);
     }
   };
 
@@ -187,6 +224,69 @@ export default function AdminSchoolsDirectoryPage() {
         </div>
       )}
 
+      {schools.some((s) => !s.isActive) && (
+        <Card className="mb-6 border-amber-300 bg-amber-50/60 p-5 dark:border-amber-800 dark:bg-amber-950/20">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-200">
+              <AlertCircle className="h-4 w-4 text-amber-600" />
+              Pending School / Institute Approvals ({schools.filter((s) => !s.isActive).length})
+            </h3>
+            {!isSuperAdmin && (
+              <Badge variant="amber">Super Admin approval required</Badge>
+            )}
+          </div>
+          <div className="space-y-2.5">
+            {schools
+              .filter((s) => !s.isActive)
+              .map((s) => (
+                <div
+                  key={s.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-[var(--surface)] p-4 sm:flex-row sm:items-center dark:border-amber-900/60"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="cobalt">{s.code}</Badge>
+                      <Badge variant="amber">
+                        {s.approvalStatus === "REJECTED" ? "Rejected" : "Pending Approval"}
+                      </Badge>
+                    </div>
+                    <p className="mt-1.5 text-sm font-bold text-[var(--fg)]">{s.name}</p>
+                    <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+                      {[s.city, s.state].filter(Boolean).join(", ") || "Location not set"}
+                      {s.email ? ` · ${s.email}` : ""}
+                      {s.phone ? ` · ${s.phone}` : ""}
+                    </p>
+                  </div>
+                  {isSuperAdmin ? (
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        loading={actionBusyId === s.id}
+                        onClick={() => handleSchoolApproval(s, "APPROVE")}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Approve School
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={actionBusyId === s.id}
+                        onClick={() => handleSchoolApproval(s, "REJECT")}
+                        className="border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300"
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                      Awaiting Super Admin
+                    </span>
+                  )}
+                </div>
+              ))}
+          </div>
+        </Card>
+      )}
+
       {summary && (
         <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <StatCard label="Schools" value={summary.totalSchools} sublabel="Individual profiles" icon={<Building2 className="h-5 w-5" />} tone="cobalt" />
@@ -211,8 +311,8 @@ export default function AdminSchoolsDirectoryPage() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <Badge variant="cobalt">{s.code}</Badge>
-                        <Badge variant={s.isActive ? "emerald" : "crimson"}>
-                          {s.isActive ? "Active" : "Inactive"}
+                        <Badge variant={s.isActive ? "emerald" : "amber"}>
+                          {s.isActive ? "Active" : s.approvalStatus === "REJECTED" ? "Rejected" : "Pending Approval"}
                         </Badge>
                       </div>
                       <h3 className="mt-2 truncate font-display text-base font-bold text-[var(--fg)]">

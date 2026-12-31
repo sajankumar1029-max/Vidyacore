@@ -151,8 +151,11 @@ export async function PATCH(
     const [admins, collab] = await Promise.all([
       prisma.user.findMany({
         where: {
-          instituteId: test.instituteId,
-          role: { in: ["INSTITUTE_ADMIN", "ACADEMIC_COORDINATOR", "SUPER_ADMIN"] },
+          isActive: true,
+          OR: [
+            { role: { in: ["SUPER_ADMIN", "ACADEMIC_COORDINATOR"] } },
+            { instituteId: test.instituteId, role: "INSTITUTE_ADMIN" },
+          ],
         },
         select: { id: true },
       }),

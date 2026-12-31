@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ApprovalStatus, ExamTrack, TestCategory } from "@prisma/client";
-import { requireApiUser, isAdminRole } from "@/lib/auth";
+import { requireApiUser, isAdminRole, isPlatformAdmin } from "@/lib/auth";
 import { mediumFilterForUser, normalizeMedium } from "@/lib/medium";
 import { sortQuestionsForExam } from "@/lib/question-parser";
 import { isSubjectAllowedForTrack, isTrackAllowedForTeacher } from "@/lib/exam-tracks";
@@ -15,11 +15,17 @@ export async function GET(req: NextRequest) {
   const track = req.nextUrl.searchParams.get("track");
   const category = req.nextUrl.searchParams.get("category");
   const mediumParam = req.nextUrl.searchParams.get("medium");
+  const instituteIdParam = req.nextUrl.searchParams.get("instituteId");
 
   const where: Record<string, unknown> = {};
   if (track === "JEE") where.examTrack = { in: ["JEE_MAIN", "JEE_ADVANCED"] };
   else if (track && track !== "ALL") where.examTrack = track;
   if (category && category !== "ALL") where.category = category;
+  if (isPlatformAdmin(user.role)) {
+    if (instituteIdParam && instituteIdParam !== "ALL") where.instituteId = instituteIdParam;
+  } else if (isAdminRole(user.role)) {
+    where.instituteId = user.instituteId;
+  }
   const mf = mediumFilterForUser(user, mediumParam);
   if (mf) where.medium = mf;
 
@@ -36,6 +42,7 @@ export async function GET(req: NextRequest) {
   const tests = await prisma.test.findMany({
     where,
     include: {
+      institute: { select: { id: true, name: true, code: true } },
       testSeries: { select: { title: true } },
       createdBy: { include: { user: { select: { fullName: true } } } },
       batchLinks: { include: { batch: { select: { id: true, name: true, medium: true } } } },

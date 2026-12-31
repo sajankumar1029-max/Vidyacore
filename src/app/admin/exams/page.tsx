@@ -20,12 +20,14 @@ interface TestRow {
   rankingsVisible: boolean;
   scheduledEndAt?: string | null;
   publishResultsAt?: string | null;
+  institute?: { id: string; name: string; code: string } | null;
   createdBy?: { user: { fullName: string } } | null;
   _count: { attempts: number };
 }
 
 export default function AdminExamsPage() {
   const [tests, setTests] = useState<TestRow[]>([]);
+  const [schoolFilter, setSchoolFilter] = useState("ALL");
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -67,11 +69,39 @@ export default function AdminExamsPage() {
     }
   };
 
+  const schoolOptions = Array.from(
+    new Map(
+      tests
+        .filter((t) => t.institute?.id)
+        .map((t) => [t.institute!.id, t.institute!])
+    ).values()
+  );
+  const visibleTests =
+    schoolFilter === "ALL"
+      ? tests
+      : tests.filter((t) => t.institute?.id === schoolFilter);
+
   return (
     <AppShell>
       <PageHeader
         title="Examination Governance & AIR Engine"
-        description="Approve faculty-created tests, release results after exam end time (1 email or SMS per parent), and manage rankings."
+        description="Approve faculty-created CBTs across schools, release results after exam end time, and manage rankings."
+        actions={
+          schoolOptions.length > 1 ? (
+            <select
+              value={schoolFilter}
+              onChange={(e) => setSchoolFilter(e.target.value)}
+              className="h-9 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold"
+            >
+              <option value="ALL">All Schools / Institutes ({tests.length})</option>
+              {schoolOptions.map((sc) => (
+                <option key={sc.id} value={sc.id}>
+                  {sc.name} ({sc.code})
+                </option>
+              ))}
+            </select>
+          ) : undefined
+        }
       />
       {msg && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
@@ -88,7 +118,7 @@ export default function AdminExamsPage() {
         <LoadingState />
       ) : (
         <div className="space-y-4">
-          {tests.map((t) => {
+          {visibleTests.map((t) => {
             const releaseAtRaw = t.publishResultsAt || t.scheduledEndAt;
             const releaseAt = releaseAtRaw ? new Date(releaseAtRaw) : null;
             const released = releaseAt ? Date.now() >= releaseAt.getTime() : t.resultsPublished;
@@ -97,6 +127,9 @@ export default function AdminExamsPage() {
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {t.institute && (
+                        <Badge variant="neutral">{t.institute.name}</Badge>
+                      )}
                       <Badge variant="cobalt">{trackLabel(t.examTrack)}</Badge>
                       {t.isAllIndia && <Badge variant="amber">All India</Badge>}
                       <Badge variant={t.approvalStatus === "PUBLISHED" ? "emerald" : t.approvalStatus === "PENDING_APPROVAL" ? "amber" : "neutral"}>

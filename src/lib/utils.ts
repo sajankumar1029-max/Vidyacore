@@ -58,8 +58,8 @@ export function shortDateTime(date: string | Date | null | undefined): string {
 export function roleLabel(role: string): string {
   const map: Record<string, string> = {
     SUPER_ADMIN: "Super Admin",
-    INSTITUTE_ADMIN: "Institute Admin",
-    ACADEMIC_COORDINATOR: "Coordinator",
+    INSTITUTE_ADMIN: "School Admin",
+    ACADEMIC_COORDINATOR: "Admin (Ops)",
     TEACHER: "Teacher",
     STUDENT: "Student",
     PARENT: "Parent",

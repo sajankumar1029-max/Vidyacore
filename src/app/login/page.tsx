@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   GraduationCap,
@@ -15,6 +15,19 @@ import {
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import { DualOtpVerifyPanel } from "@/components/DualOtpVerifyPanel";
+import {
+  TeacherTrackSubjectPicker,
+  TeachingSectionsMap,
+} from "@/components/TeacherTrackSubjectPicker";
+import { TeacherMedium } from "@/lib/exam-tracks";
+
+interface PublicSchool {
+  id: string;
+  name: string;
+  code: string;
+  city: string | null;
+  state: string | null;
+}
 
 export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -31,9 +44,18 @@ export default function LoginPage() {
   const [devPhoneOtp, setDevPhoneOtp] = useState<string | null>(null);
   const [regChallengeToken, setRegChallengeToken] = useState("");
   const [fullName, setFullName] = useState("");
-  const [role, setRole] = useState<"STUDENT" | "PARENT">("STUDENT");
+  const [role, setRole] = useState<"STUDENT" | "TEACHER" | "PARENT">("STUDENT");
   const [targetExam, setTargetExam] = useState("JEE_MAIN");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
+  // Student school/institute selection
+  const [publicSchools, setPublicSchools] = useState<PublicSchool[]>([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState("");
+  const [customSchoolName, setCustomSchoolName] = useState("");
+  // Teacher registration fields
+  const [teachingSections, setTeachingSections] = useState<TeachingSectionsMap>({});
+  const [teachingMedium, setTeachingMedium] = useState<TeacherMedium>("ENGLISH");
+  const [qualification, setQualification] = useState("");
+  const [experienceYrs, setExperienceYrs] = useState("");
   const [childRows, setChildRows] = useState<
     Array<{
       studentName: string;
@@ -47,6 +69,17 @@ export default function LoginPage() {
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/schools/public")
+      .then((r) => (r.ok ? r.json() : { schools: [] }))
+      .then((d) => {
+        const list = Array.isArray(d.schools) ? (d.schools as PublicSchool[]) : [];
+        setPublicSchools(list);
+        if (list.length === 0) setSelectedSchoolId("__OTHER__");
+      })
+      .catch(() => setSelectedSchoolId("__OTHER__"));
+  }, []);
 
   const readJsonSafe = async (res: Response): Promise<Record<string, unknown>> => {
     const contentType = res.headers.get("content-type") || "";
@@ -257,6 +290,22 @@ export default function LoginPage() {
       }
     } else if (mode === "register") {
       if (!regOtpStep) {
+        if (role === "STUDENT") {
+          const pickedSchool = selectedSchoolId && selectedSchoolId !== "__OTHER__";
+          if (!pickedSchool && customSchoolName.trim().length < 2) {
+            setError("Please select or enter your School / Institute Name.");
+            return;
+          }
+        }
+        if (role === "TEACHER") {
+          const hasAnySubject = Object.values(teachingSections).some(
+            (arr) => Array.isArray(arr) && arr.length > 0
+          );
+          if (!hasAnySubject) {
+            setError("Please select at least one class/exam section and subject you teach.");
+            return;
+          }
+        }
         if (role === "PARENT") {
           const filled = childRows.filter((r) => r.studentName.trim() || r.studentId.trim());
           if (filled.length === 0) {
@@ -283,6 +332,7 @@ export default function LoginPage() {
       setInfo(null);
       setLoading(true);
       try {
+        const pickedSchoolObj = publicSchools.find((s) => s.id === selectedSchoolId);
         const res = await fetch("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -298,6 +348,23 @@ export default function LoginPage() {
             role,
             targetExam,
             medium,
+            ...(role === "STUDENT"
+              ? {
+                  instituteId: selectedSchoolId && selectedSchoolId !== "__OTHER__" ? selectedSchoolId : undefined,
+                  schoolName:
+                    selectedSchoolId && selectedSchoolId !== "__OTHER__"
+                      ? pickedSchoolObj?.name || undefined
+                      : customSchoolName.trim(),
+                }
+              : {}),
+            ...(role === "TEACHER"
+              ? {
+                  teachingSections,
+                  teachingMedium,
+                  qualification: qualification.trim() || undefined,
+                  experienceYrs: experienceYrs ? Number(experienceYrs) : 0,
+                }
+              : {}),
             ...(role === "PARENT"
               ? {
                   children: childRows
@@ -314,6 +381,22 @@ export default function LoginPage() {
         const data = await readJsonSafe(res);
         if (!res.ok) {
           setError(String(data.error || "Registration failed"));
+          return;
+        }
+        if (data.pendingApproval) {
+          setRegOtpStep(false);
+          setRegChallengeToken("");
+          setEmailOtp("");
+          setPhoneOtp("");
+          setDevEmailOtp(null);
+          setDevPhoneOtp(null);
+          setMode("login");
+          setInfo(
+            String(
+              data.message ||
+                "Your Teacher registration has been submitted and is awaiting Super Admin approval."
+            )
+          );
           return;
         }
         try {
@@ -409,7 +492,7 @@ export default function LoginPage() {
                   : "Sign in directly with email, mobile number & password. OTP is asked only on a new device."
                 : regOtpStep
                 ? "Enter both 6-digit OTP codes sent to your Email and Mobile Number."
-                : "Enroll as a student or parent. Teachers join via an Admin invite link."}
+                : "Enroll as a student, teacher (Super Admin approval required), or parent."}
             </p>
           </div>
 
@@ -465,10 +548,11 @@ export default function LoginPage() {
                     <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">Role</label>
                     <select
                       value={role}
-                      onChange={(e) => setRole(e.target.value as "STUDENT" | "PARENT")}
+                      onChange={(e) => setRole(e.target.value as "STUDENT" | "TEACHER" | "PARENT")}
                       className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
                     >
                       <option value="STUDENT">Student</option>
+                      <option value="TEACHER">Teacher (Requires Super Admin Approval)</option>
                       <option value="PARENT">Parent</option>
                     </select>
                   </div>
@@ -486,6 +570,41 @@ export default function LoginPage() {
                           <option value="NEET">NEET UG</option>
                           <option value="CBSE">CBSE 6–12</option>
                         </select>
+                      </div>
+                      <div className="col-span-2 space-y-2">
+                        <label className="block text-xs font-semibold text-[var(--fg)]">
+                          School / Institute Name <span className="text-red-500">*</span>
+                        </label>
+                        {publicSchools.length > 0 && (
+                          <select
+                            required
+                            value={selectedSchoolId}
+                            onChange={(e) => {
+                              setSelectedSchoolId(e.target.value);
+                              if (e.target.value !== "__OTHER__") {
+                                setCustomSchoolName("");
+                              }
+                            }}
+                            className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
+                          >
+                            <option value="">Select your school / institute…</option>
+                            {publicSchools.map((sc) => (
+                              <option key={sc.id} value={sc.id}>
+                                {sc.name}
+                                {sc.city ? ` (${sc.city})` : ""}
+                              </option>
+                            ))}
+                            <option value="__OTHER__">Other / My school is not listed</option>
+                          </select>
+                        )}
+                        {(publicSchools.length === 0 || selectedSchoolId === "__OTHER__") && (
+                          <Input
+                            required
+                            value={customSchoolName}
+                            onChange={(e) => setCustomSchoolName(e.target.value)}
+                            placeholder="Enter your School / Institute Name"
+                          />
+                        )}
                       </div>
                       <div className="col-span-2">
                         <label className="mb-1.5 block text-xs font-semibold text-[var(--fg)]">
@@ -517,6 +636,40 @@ export default function LoginPage() {
                         </div>
                       </div>
                     </>
+                  )}
+                  {role === "TEACHER" && (
+                    <div className="col-span-2 space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+                      <p className="flex items-start gap-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                        <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Your account will be activated after <strong>Super Admin approval</strong>. Select the classes, subjects, and medium you teach below.
+                        </span>
+                      </p>
+                      <TeacherTrackSubjectPicker
+                        compact
+                        value={teachingSections}
+                        onChange={setTeachingSections}
+                        medium={teachingMedium}
+                        onMediumChange={setTeachingMedium}
+                      />
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <Input
+                          value={qualification}
+                          onChange={(e) => setQualification(e.target.value)}
+                          placeholder="Qualification (e.g. M.Sc. Physics)"
+                          className="h-9 bg-[var(--surface)] text-xs"
+                        />
+                        <Input
+                          type="number"
+                          min={0}
+                          max={60}
+                          value={experienceYrs}
+                          onChange={(e) => setExperienceYrs(e.target.value)}
+                          placeholder="Experience (years, optional)"
+                          className="h-9 bg-[var(--surface)] text-xs"
+                        />
+                      </div>
+                    </div>
                   )}
                   {role === "PARENT" && (
                     <div className="col-span-2 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/35 p-3">

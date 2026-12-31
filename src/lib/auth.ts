@@ -193,8 +193,18 @@ export const ADMIN_ROLES: UserRole[] = [
   "ACADEMIC_COORDINATOR",
 ];
 
+// Super Admin + Operations Admin (working under Super Admin) monitor across ALL schools/institutes
+export const PLATFORM_ADMIN_ROLES: UserRole[] = [
+  "SUPER_ADMIN",
+  "ACADEMIC_COORDINATOR",
+];
+
 export function isAdminRole(role: UserRole): boolean {
   return ADMIN_ROLES.includes(role);
+}
+
+export function isPlatformAdmin(role: UserRole | string): boolean {
+  return role === "SUPER_ADMIN" || role === "ACADEMIC_COORDINATOR";
 }
 
 export async function requireApiUser(allowedRoles?: UserRole[]): Promise<
@@ -233,7 +243,7 @@ export async function canAccessStudent(
       where: { id: studentId },
       include: { user: { select: { instituteId: true } } },
     });
-    return !!s && (user.role === "SUPER_ADMIN" || s.user.instituteId === user.instituteId);
+    return !!s && (isPlatformAdmin(user.role) || s.user.instituteId === user.instituteId);
   }
   if (user.role === "STUDENT") {
     return user.studentId === studentId;
