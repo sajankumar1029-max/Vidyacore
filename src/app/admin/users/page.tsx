@@ -164,6 +164,7 @@ export default function AdminUsersPage() {
   // Create user state
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [newUserPassword, setNewUserPassword] = useState("");
   const [role, setRole] = useState("STUDENT");
   const [medium, setMedium] = useState<"ENGLISH" | "HINDI">("ENGLISH");
   const [teachingMedium, setTeachingMedium] = useState<"ENGLISH" | "HINDI" | "BOTH">("ENGLISH");
@@ -252,6 +253,7 @@ export default function AdminUsersPage() {
       body: JSON.stringify({
         fullName,
         email,
+        password: newUserPassword,
         role,
         batchId,
         ...(role === "STUDENT" ? { medium } : {}),
@@ -260,9 +262,10 @@ export default function AdminUsersPage() {
     });
     const d = await res.json();
     if (res.ok) {
-      setMsg(`Created ${roleLabel(role)} account: ${email} (default password: Password@123)`);
+      setMsg(`Created ${roleLabel(role)} account: ${email}`);
       setFullName("");
       setEmail("");
+      setNewUserPassword("");
       setMedium("ENGLISH");
       setTeachingMedium("ENGLISH");
       setTeachingSections({});
@@ -547,6 +550,7 @@ export default function AdminUsersPage() {
           <form onSubmit={createUser} className="space-y-2.5">
             <Input required placeholder="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
             <Input required type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Input required type="password" minLength={6} placeholder="Set Password (min 6 chars)" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} />
             <div className="grid grid-cols-2 gap-2">
               <Select value={role} onChange={(e) => setRole(e.target.value)}>
                 <option value="STUDENT">Student</option>
@@ -983,7 +987,8 @@ export default function AdminUsersPage() {
                     <Input
                       type="password"
                       minLength={6}
-                      placeholder="Password (default: Password@123)"
+                      required={replaceMode === "NEW"}
+                      placeholder="Set Password (min 6 chars)"
                       value={newRepPassword}
                       onChange={(e) => setNewRepPassword(e.target.value)}
                     />

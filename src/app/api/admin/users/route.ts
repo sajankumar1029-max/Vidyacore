@@ -81,7 +81,16 @@ export async function POST(req: NextRequest) {
     const exists = await prisma.user.findUnique({ where: { email } });
     if (exists) return NextResponse.json({ error: "Email already exists" }, { status: 409 });
 
-    const passwordHash = await hashPassword(body.password || "Password@123");
+    const rawPass = typeof body.password === "string" && body.password.trim().length >= 6
+      ? body.password.trim()
+      : null;
+    if (!rawPass) {
+      return NextResponse.json(
+        { error: "Please set a password of at least 6 characters for this new account." },
+        { status: 400 }
+      );
+    }
+    const passwordHash = await hashPassword(rawPass);
     const role = (body.role || "STUDENT") as UserRole;
     const newUser = await prisma.user.create({
       data: {

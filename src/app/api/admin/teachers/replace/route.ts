@@ -111,9 +111,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (mode === "NEW" && (!newTeacher?.password || newTeacher.password.trim().length < 6)) {
+      return NextResponse.json(
+        { error: "Please enter a password of at least 6 characters for the new replacement teacher." },
+        { status: 400 }
+      );
+    }
     const passwordHash =
       mode === "NEW"
-        ? await hashPassword(newTeacher!.password || "Password@123")
+        ? await hashPassword(newTeacher!.password!.trim())
         : null;
 
     const normalizedNewPhone =

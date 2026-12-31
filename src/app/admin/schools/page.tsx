@@ -359,7 +359,7 @@ export default function AdminSchoolsDirectoryPage() {
                   <Input placeholder="Principal / Admin Name" value={adminName} onChange={(e) => setAdminName(e.target.value)} />
                   <Input type="email" placeholder="Admin Email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} />
                   <Input type="tel" placeholder="Admin Mobile (+91)" value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} />
-                  <Input type="password" minLength={6} placeholder="Password (default: Password@123)" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
+                  <Input type="password" minLength={6} required={Boolean(adminEmail.trim())} placeholder="Set Admin Password (min 6 chars)" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
                 </div>
               </div>
 

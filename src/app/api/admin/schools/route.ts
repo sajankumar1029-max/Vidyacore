@@ -230,8 +230,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (adminEmail && (!d.adminPassword || d.adminPassword.trim().length < 6)) {
+      return NextResponse.json(
+        { error: "Please enter a School Admin password (minimum 6 characters)." },
+        { status: 400 }
+      );
+    }
     const adminPasswordHash = adminEmail
-      ? await hashPassword(d.adminPassword || "Password@123")
+      ? await hashPassword(d.adminPassword!.trim())
       : null;
 
     const classLevels =
