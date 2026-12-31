@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
 import { readStoredFile } from "@/lib/storage";
 import { normalizeMathText } from "@/lib/question-parser";
-import { callGeminiGenerateContent, getGeminiModelChain } from "@/lib/gemini-client";
+import {
+  callGeminiGenerateContent,
+  getGeminiModelChain,
+  parseGeminiJsonSafe,
+} from "@/lib/gemini-client";
 
 export const maxDuration = 60;
 
@@ -161,7 +165,7 @@ export async function POST(req: NextRequest) {
 
     const rawText = ai.text;
 
-    const parsed = JSON.parse(rawText.replace(/^```json\s*|\s*```$/g, "").trim());
+    const parsed = parseGeminiJsonSafe<Record<string, unknown>>(rawText);
     const qType = VALID_TYPES.has(String(parsed?.type || ""))
       ? String(parsed.type)
       : "SINGLE_CHOICE";

@@ -201,3 +201,102 @@ export async function callGeminiGenerateContent(params: {
         : lastError,
   };
 }
+
+/**
+ * Safely parses JSON returned by Gemini even when LaTeX math expressions inside
+ * string values contain unescaped single backslashes (e.g. `\frac`, `\vec`, `\theta`,
+ * `\beta`, `\right`, `\sqrt`, `\hat`, `\alpha`, `\int`, `\lambda`, `\neq`, etc.).
+ *
+ * Without this, `JSON.parse()` either throws "Bad escaped character in JSON" OR
+ * silently turns `\frac` into form-feed+"rac", `\theta` into tab+"heta", etc.
+ */
+export function parseGeminiJsonSafe<T = unknown>(raw: string): T {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  // Extract outermost JSON object or array if Gemini wrapped prose around it
+  const firstBrace = cleaned.indexOf("{");
+  const firstBracket = cleaned.indexOf("[");
+  let startIdx = -1;
+  let endChar = "}";
+  if (firstBracket >= 0 && (firstBrace < 0 || firstBracket < firstBrace)) {
+    startIdx = firstBracket;
+    endChar = "]";
+  } else if (firstBrace >= 0) {
+    startIdx = firstBrace;
+    endChar = "}";
+  }
+  const lastIdx = startIdx >= 0 ? cleaned.lastIndexOf(endChar) : -1;
+  const jsonSlice =
+    startIdx >= 0 && lastIdx > startIdx ? cleaned.slice(startIdx, lastIdx + 1) : cleaned;
+
+  const repairEscapes = (src: string): string => {
+    let out = "";
+    let inStr = false;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (!inStr) {
+        if (ch === '"') inStr = true;
+        out += ch;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = false;
+        out += ch;
+        continue;
+      }
+      if (ch === "\\") {
+        const next = src[i + 1];
+        if (next === undefined) {
+          out += "\\\\";
+          continue;
+        }
+        // Already a valid double-backslash or escaped quote or slash
+        if (next === "\\" || next === '"' || next === "/") {
+          out += "\\" + next;
+          i++;
+          continue;
+        }
+        // Valid 4-hex unicode escape \uXXXX
+        if (next === "u" && /^[0-9a-fA-F]{4}$/.test(src.slice(i + 2, i + 6))) {
+          out += src.slice(i, i + 6);
+          i += 5;
+          continue;
+        }
+        // Keep \n / \r / \t ONLY when NOT followed by an ASCII letter
+        // (so "\n[Given" is a newline, while "\neq", "\nu", "\theta", "\times", "\right" stay LaTeX!)
+        const afterNext = src[i + 2] || "";
+        if ((next === "n" || next === "r" || next === "t") && !/[a-zA-Z]/.test(afterNext)) {
+          out += "\\" + next;
+          i++;
+          continue;
+        }
+        // Everything else (including \frac, \beta, \vec, \sqrt, \theta, \right, \hat, \alpha, \lambda, etc.)
+        // is a LaTeX command or invalid JSON escape — double the backslash!
+        out += "\\\\";
+        continue;
+      }
+      // Escape raw control characters inside JSON strings (e.g. unescaped literal newlines)
+      if (ch === "\n") {
+        out += "\\n";
+      } else if (ch === "\r") {
+        out += "\\r";
+      } else if (ch === "\t") {
+        out += "\\t";
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  };
+
+  const repaired = repairEscapes(jsonSlice);
+  try {
+    return JSON.parse(repaired) as T;
+  } catch {
+    return JSON.parse(jsonSlice) as T;
+  }
+}

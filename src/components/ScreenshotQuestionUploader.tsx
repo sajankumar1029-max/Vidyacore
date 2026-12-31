@@ -394,17 +394,32 @@ export function ScreenshotQuestionUploader({
     const sourceUrl = item.sourceCropUrl || item.imageUrl;
     if (!sourceUrl) return { item, error: "No image attached to transcribe." };
 
-    const res = await fetch("/api/questions/transcribe-crop", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        imageUrl: sourceUrl,
-        medium: item.medium || resolvedDefaultMedium,
-        examTrack,
-      }),
-    });
+    let res: Response;
+    try {
+      res = await fetch("/api/questions/transcribe-crop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageUrl: sourceUrl,
+          medium: item.medium || resolvedDefaultMedium,
+          examTrack,
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+    } catch (err) {
+      const isTimeout =
+        err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+      return {
+        item,
+        error: isTimeout
+          ? "Request timed out — tap Re-Type to retry this question."
+          : "Network error while transcribing — tap Re-Type to retry.",
+      };
+    }
     const data = await safeReadJson(res);
-    if (res.status === 503 || data.configured === false) {
+    // Only mark Vision AI unconfigured when the server explicitly reports GEMINI_API_KEY is missing.
+    // Never treat a temporary 503 ("model busy") as a missing API key!
+    if (data.configured === false) {
       setAiConfigured(false);
       return {
         item,
@@ -532,8 +547,10 @@ export function ScreenshotQuestionUploader({
 
     setTranscribingAll(true);
     setError(null);
+    setOcrHint(null);
     let done = 0;
     let diagCount = 0;
+    let firstErr = "";
     const BATCH = 3;
     try {
       for (let s = 0; s < indices.length; s += BATCH) {
@@ -557,6 +574,7 @@ export function ScreenshotQuestionUploader({
         );
         const unconfigured = results.find((x) => x.r.notConfigured);
         if (unconfigured) {
+          setInfo(null);
           setError(unconfigured.r.error || "Vision AI is not configured yet.");
           return;
         }
@@ -570,14 +588,39 @@ export function ScreenshotQuestionUploader({
           }
           return copy;
         });
-        done += results.filter((x) => !x.r.error).length;
+        for (const { r } of results) {
+          if (!r.error) done++;
+          else if (!firstErr) firstErr = r.error;
+        }
       }
-      setInfo(
-        t(
-          `Typed ${done}/${indices.length} question(s) with LaTeX equations, arranged options & ${diagCount} diagram crop(s)!`,
-          `${done}/${indices.length} प्रश्न LaTeX समीकरण, व्यवस्थित विकल्प और ${diagCount} चित्रों के साथ तैयार!`
-        )
-      );
+      if (done > 0) {
+        setInfo(
+          t(
+            `Typed ${done}/${indices.length} question(s) with LaTeX equations, arranged options & ${diagCount} diagram crop(s)!`,
+            `${done}/${indices.length} प्रश्न LaTeX समीकरण, व्यवस्थित विकल्प और ${diagCount} चित्रों के साथ तैयार!`
+          )
+        );
+        setOcrHint(
+          firstErr
+            ? t(
+                `Some question(s) needed retry (${firstErr}). Tap "Type Equations (AI)" on any untyped card.`,
+                `कुछ प्रश्नों के लिए पुनः प्रयास करें (${firstErr})।`
+              )
+            : null
+        );
+      } else {
+        setInfo(null);
+        setError(
+          firstErr ||
+            t(
+              "Could not type the remaining questions right now. Please wait a few seconds and try again.",
+              "शेष प्रश्न अभी टाइप नहीं हो सके। कृपया कुछ सेकंड प्रतीक्षा करके पुनः प्रयास करें।"
+            )
+        );
+      }
+    } catch (err) {
+      setInfo(null);
+      setError(err instanceof Error ? err.message : "Unexpected error while typing questions.");
     } finally {
       setTranscribingAll(false);
     }

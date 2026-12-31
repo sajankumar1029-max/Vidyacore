@@ -5,7 +5,7 @@ import mammoth from "mammoth";
 import { requireApiUser, ADMIN_ROLES } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { saveUploadedFile } from "@/lib/storage";
-import { callGeminiGenerateContent } from "@/lib/gemini-client";
+import { callGeminiGenerateContent, parseGeminiJsonSafe } from "@/lib/gemini-client";
 import {
   detectSubjectFromText,
   normalizeMathText,
@@ -71,7 +71,7 @@ async function extractWithGeminiMultimodal(
     });
     if (!ai.ok || !ai.text) return null;
     const raw = ai.text;
-    const parsed = JSON.parse(raw.replace(/^```json\s*|\s*```$/g, "").trim());
+    const parsed = parseGeminiJsonSafe<unknown>(raw);
     const arr = Array.isArray(parsed) ? parsed : [parsed];
     return arr
       .filter((x) => x && typeof x.prompt === "string")
