@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Crop,
   Eye,
   EyeOff,
   FileText,
@@ -17,10 +18,14 @@ import {
   LayoutGrid,
   Printer,
   RotateCcw,
+  Sparkles,
+  Trash2,
+  X,
 } from "lucide-react";
 import { Badge, Button, Card, Input, LoadingState } from "@/components/ui";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { MathText } from "@/components/MathText";
+import { cropExactBoxFromImageUrl, stripTextBandsFromImageUrl } from "@/lib/diagram-cropper";
 import { localizeDifficulty, localizeQuestionType, localizeTrack } from "@/lib/i18n";
 import { formatDuration, shortDateTime } from "@/lib/utils";
 
@@ -116,6 +121,101 @@ export default function TeacherCBTPreviewPage() {
   const [activeSecIdx, setActiveSecIdx] = useState(0);
   const [activeQIdx, setActiveQIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, MockAnswer>>({});
+  const [imgBusyId, setImgBusyId] = useState<string | null>(null);
+  const [imgMsg, setImgMsg] = useState<string | null>(null);
+  const [cropModal, setCropModal] = useState<{
+    questionId: string;
+    imageUrl: string;
+    box: [number, number, number, number];
+    saving: boolean;
+  } | null>(null);
+
+  const setLocalQuestionImage = (questionId: string, nextUrl: string | null) => {
+    setTest((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        sections: prev.sections.map((s) => ({
+          ...s,
+          questions: s.questions.map((tq) =>
+            tq.question.id === questionId
+              ? { ...tq, question: { ...tq.question, imageUrl: nextUrl } }
+              : tq
+          ),
+        })),
+      };
+    });
+  };
+
+  const uploadDiagramBlob = async (blob: Blob, namePrefix: string): Promise<string> => {
+    const fd = new FormData();
+    fd.append("file", new File([blob], `${namePrefix}.png`, { type: "image/png" }));
+    fd.append("folder", "questions");
+    const res = await fetch("/api/upload", { method: "POST", body: fd });
+    const d = await res.json();
+    if (!res.ok || !d.fileUrl) throw new Error(d.error || "Upload failed");
+    return String(d.fileUrl);
+  };
+
+  const persistQuestionImage = async (questionId: string, nextUrl: string | null) => {
+    const res = await fetch(`/api/questions/${questionId}/image`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imageUrl: nextUrl }),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || "Failed to update question image.");
+    setLocalQuestionImage(questionId, nextUrl);
+  };
+
+  const handleAutoTrim = async (q: PreviewQuestion) => {
+    if (!q.imageUrl) return;
+    setImgBusyId(q.id);
+    setImgMsg(null);
+    setError(null);
+    try {
+      const cleanSrc = q.imageUrl.split("?")[0];
+      const blob = await stripTextBandsFromImageUrl(cleanSrc);
+      if (!blob) throw new Error("Could not clean diagram image.");
+      const uploadedUrl = await uploadDiagramBlob(blob, `diagram_clean_${Date.now()}`);
+      await persistQuestionImage(q.id, uploadedUrl);
+      setImgMsg("Trimmed leaked text line(s) and saved clean diagram!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to trim image.");
+    } finally {
+      setImgBusyId(null);
+    }
+  };
+
+  const handleRemoveImage = async (q: PreviewQuestion) => {
+    setImgBusyId(q.id);
+    setImgMsg(null);
+    try {
+      await persistQuestionImage(q.id, null);
+      setImgMsg("Removed attached image from this question.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to remove image.");
+    } finally {
+      setImgBusyId(null);
+    }
+  };
+
+  const handleApplyCrop = async () => {
+    if (!cropModal) return;
+    setCropModal((p) => (p ? { ...p, saving: true } : null));
+    setImgMsg(null);
+    try {
+      const blob = await cropExactBoxFromImageUrl(cropModal.imageUrl.split("?")[0], cropModal.box);
+      if (!blob) throw new Error("Could not crop image.");
+      const uploadedUrl = await uploadDiagramBlob(blob, `diagram_crop_${Date.now()}`);
+      await persistQuestionImage(cropModal.questionId, uploadedUrl);
+      setCropModal(null);
+      setImgMsg("Diagram crop saved!");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save crop.");
+      setCropModal((p) => (p ? { ...p, saving: false } : null));
+    }
+  };
 
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -657,8 +757,55 @@ export default function TeacherCBTPreviewPage() {
                 <MathText text={curQ.prompt} />
               </div>
 
+              {imgMsg && (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800">
+                  <span>{imgMsg}</span>
+                  <button type="button" onClick={() => setImgMsg(null)} className="cursor-pointer"><X className="h-3.5 w-3.5" /></button>
+                </div>
+              )}
+
               {curQ.imageUrl && (
-                <div className="mt-4 max-w-xl">
+                <div className="mt-4 max-w-xl rounded-xl border border-blue-200/70 bg-white p-2.5 dark:border-blue-900/50 dark:bg-slate-900">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
+                      {t("Diagram / Figure", "आकृति / चित्र")}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={imgBusyId === curQ.id}
+                        onClick={() => handleAutoTrim(curQ)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1E3A8A] hover:bg-blue-100 disabled:opacity-50"
+                        title="Automatically strip leaked question text lines above/below this diagram"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {imgBusyId === curQ.id ? t("Cleaning…", "साफ़ हो रहा है…") : t("Auto-Trim Text", "अतिरिक्त टेक्स्ट हटाएँ")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={imgBusyId === curQ.id}
+                        onClick={() =>
+                          setCropModal({
+                            questionId: curQ.id,
+                            imageUrl: curQ.imageUrl!,
+                            box: [120, 0, 1000, 1000],
+                            saving: false,
+                          })
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        <Crop className="h-3 w-3" /> {t("Crop", "क्रॉप")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={imgBusyId === curQ.id}
+                        onClick={() => handleRemoveImage(curQ)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> {t("Remove", "हटाएँ")}
+                      </button>
+                    </div>
+                  </div>
                   <QuestionAttachment url={curQ.imageUrl} alt="Question diagram" />
                 </div>
               )}
@@ -869,6 +1016,109 @@ export default function TeacherCBTPreviewPage() {
           </Card>
         </div>
       ) : null}
+
+      {/* Manual 4-Edge Diagram Crop Modal (fixes leaked text lines & clips directly in Preview) */}
+      {cropModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          onClick={() => !cropModal.saving && setCropModal(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--fg)]">
+                  <Crop className="h-4 w-4 text-[#1E3A8A]" />
+                  {t("Crop Diagram / Remove Leaked Text", "चित्र क्रॉप करें / अतिरिक्त टेक्स्ट हटाएँ")}
+                </h3>
+                <p className="text-[11px] text-[var(--fg-muted)]">
+                  {t(
+                    "Slide Top / Bottom / Left / Right to keep only the clean diagram inside the blue frame.",
+                    "केवल साफ़ चित्र को नीले बॉक्स में रखने के लिए किनारे समायोजित करें।"
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={cropModal.saving}
+                onClick={() => setCropModal(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-xl border border-slate-300 bg-white">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={cropModal.imageUrl.split("?")[0]}
+                  alt="Crop preview"
+                  className="block max-h-[45vh] w-auto select-none"
+                  draggable={false}
+                />
+                <div className="pointer-events-none absolute inset-x-0 top-0 bg-slate-900/55" style={{ height: `${cropModal.box[0] / 10}%` }} />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-slate-900/55" style={{ height: `${(1000 - cropModal.box[2]) / 10}%` }} />
+                <div
+                  className="pointer-events-none absolute left-0 bg-slate-900/55"
+                  style={{
+                    top: `${cropModal.box[0] / 10}%`,
+                    height: `${(cropModal.box[2] - cropModal.box[0]) / 10}%`,
+                    width: `${cropModal.box[1] / 10}%`,
+                  }}
+                />
+                <div
+                  className="pointer-events-none absolute right-0 bg-slate-900/55"
+                  style={{
+                    top: `${cropModal.box[0] / 10}%`,
+                    height: `${(cropModal.box[2] - cropModal.box[0]) / 10}%`,
+                    width: `${(1000 - cropModal.box[3]) / 10}%`,
+                  }}
+                />
+                <div
+                  className="pointer-events-none absolute border-2 border-[#1E3A8A] shadow-[0_0_0_1px_white]"
+                  style={{
+                    top: `${cropModal.box[0] / 10}%`,
+                    left: `${cropModal.box[1] / 10}%`,
+                    height: `${(cropModal.box[2] - cropModal.box[0]) / 10}%`,
+                    width: `${(cropModal.box[3] - cropModal.box[1]) / 10}%`,
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block text-[11px] font-semibold">
+                  <span className="mb-1 flex justify-between"><span>{t("Top Edge", "ऊपरी किनारा")}</span><span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[0] / 10)}%</span></span>
+                  <input type="range" min={0} max={Math.max(0, cropModal.box[2] - 40)} value={cropModal.box[0]} onChange={(e) => { const v = Number(e.target.value); setCropModal((p) => (p ? { ...p, box: [v, p.box[1], p.box[2], p.box[3]] } : null)); }} className="w-full accent-[#1E3A8A]" />
+                </label>
+                <label className="block text-[11px] font-semibold">
+                  <span className="mb-1 flex justify-between"><span>{t("Bottom Edge", "निचला किनारा")}</span><span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[2] / 10)}%</span></span>
+                  <input type="range" min={Math.min(1000, cropModal.box[0] + 40)} max={1000} value={cropModal.box[2]} onChange={(e) => { const v = Number(e.target.value); setCropModal((p) => (p ? { ...p, box: [p.box[0], p.box[1], v, p.box[3]] } : null)); }} className="w-full accent-[#1E3A8A]" />
+                </label>
+                <label className="block text-[11px] font-semibold">
+                  <span className="mb-1 flex justify-between"><span>{t("Left Edge", "बायाँ किनारा")}</span><span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[1] / 10)}%</span></span>
+                  <input type="range" min={0} max={Math.max(0, cropModal.box[3] - 40)} value={cropModal.box[1]} onChange={(e) => { const v = Number(e.target.value); setCropModal((p) => (p ? { ...p, box: [p.box[0], v, p.box[2], p.box[3]] } : null)); }} className="w-full accent-[#1E3A8A]" />
+                </label>
+                <label className="block text-[11px] font-semibold">
+                  <span className="mb-1 flex justify-between"><span>{t("Right Edge", "दायाँ किनारा")}</span><span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[3] / 10)}%</span></span>
+                  <input type="range" min={Math.min(1000, cropModal.box[1] + 40)} max={1000} value={cropModal.box[3]} onChange={(e) => { const v = Number(e.target.value); setCropModal((p) => (p ? { ...p, box: [p.box[0], p.box[1], p.box[2], v] } : null)); }} className="w-full accent-[#1E3A8A]" />
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface-muted)]/40 px-5 py-3">
+              <Button type="button" variant="outline" size="sm" disabled={cropModal.saving} onClick={() => setCropModal(null)}>
+                {t("Cancel", "रद्द करें")}
+              </Button>
+              <Button type="button" size="sm" loading={cropModal.saving} onClick={handleApplyCrop}>
+                <CheckCircle2 className="h-3.5 w-3.5" /> {t("Save Clean Crop", "साफ़ क्रॉप सहेजें")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

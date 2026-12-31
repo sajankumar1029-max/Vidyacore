@@ -346,7 +346,29 @@ function detectTwoColumnSplit(items: TextBox[], pageW: number, pageH: number): n
         bestX = x;
       }
     }
-    if (bestHits <= maxCross) return bestX;
+    if (bestHits <= maxCross) {
+      // CRITICAL GUARD: A real 2-column question paper has question-number anchors
+      // (Q1, Q2, 1., 2., etc.) in BOTH halves. A single-column page with 2x2 graph
+      // options (A/C on left, B/D on right) only has question anchors on the LEFT!
+      const leftLines = groupIntoLines(body.filter((it) => it.x + it.w * 0.5 < bestX));
+      const rightLines = groupIntoLines(body.filter((it) => it.x + it.w * 0.5 >= bestX));
+      const isStrongQStart = (txt: string) => {
+        const s = normalizeDevanagariDigits(txt.trim());
+        // Match Q1., Que 2, प्रश्न 3, or 5.+ (avoid bare 1)/2)/3)/4) option markers!)
+        return (
+          /^(?:Q(?:ue(?:s|stion)?)?\s*\.?\s*\d{1,3}|प्रश्न\s*\.?\s*\d{1,3}|प्र\s*\.?\s*\d{1,3})/i.test(s) ||
+          /^(?:[5-9]|[1-9]\d{1,2})\s*[\).\]]\s+\S/.test(s)
+        );
+      };
+      const leftAnchors = leftLines.filter((l) => isStrongQStart(l.text)).length;
+      const rightAnchors = rightLines.filter((l) => isStrongQStart(l.text)).length;
+      const rightLooksLikeOptions = rightLines.some((l) => /^(?:\(?\s*[BD]\s*[\).\]]|\(?\s*[24]\s*[\).\]])/.test(l.text.trim()));
+      // If right half has NO strong question anchors (especially if it looks like B/D options), DO NOT split!
+      if (rightAnchors === 0 && (leftAnchors >= 1 || rightLooksLikeOptions)) {
+        return null;
+      }
+      return bestX;
+    }
   }
   return null;
 }
