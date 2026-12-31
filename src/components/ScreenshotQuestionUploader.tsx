@@ -13,11 +13,13 @@ import {
   Wand2,
   Crop,
   X,
+  Eye,
 } from "lucide-react";
 import { Badge, Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
 import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
+import { PreSubmitReviewModal } from "./PreSubmitReviewModal";
 import { sortQuestionsForExam } from "@/lib/question-parser";
 import { attachOriginalPdfRef } from "@/lib/pdfjs-client";
 import { cropDiagramFromImageUrl, cropExactBoxFromImageUrl } from "@/lib/diagram-cropper";
@@ -258,6 +260,7 @@ export function ScreenshotQuestionUploader({
   const [transcribingAll, setTranscribingAll] = useState(false);
   const [expandedEditors, setExpandedEditors] = useState<Record<number, boolean>>({});
   const [showRefCropIds, setShowRefCropIds] = useState<Record<number, boolean>>({});
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [cropModal, setCropModal] = useState<{
     idx: number;
     box: [number, number, number, number];
@@ -2109,6 +2112,15 @@ export function ScreenshotQuestionUploader({
                     {t("Cancel", "रद्द करें")}
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={saving || drafts.length === 0}
+                  onClick={() => setReviewOpen(true)}
+                >
+                  <Eye className="h-4 w-4" />
+                  {t(`Review (${drafts.length})`, `समीक्षा (${drafts.length})`)}
+                </Button>
                 <Button type="button" loading={saving} onClick={handleSaveAll}>
                   <CheckCircle2 className="h-4 w-4" />
                   {saving && saveProgress
@@ -2329,6 +2341,38 @@ export function ScreenshotQuestionUploader({
           </div>
         </div>
       )}
+
+      <PreSubmitReviewModal
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        title={t("Review Uploaded Questions", "अपलोड किए गए प्रश्नों की समीक्षा")}
+        subtitle={t(
+          "Check LaTeX equations, diagrams, options & question types before saving.",
+          "सहेजने से पहले समीकरण, चित्र, विकल्प व प्रश्न प्रकार जाँच लें।"
+        )}
+        metaChips={[examTrack.replace("_", " "), resolvedDefaultMedium]}
+        questions={drafts.map((d, idx) => ({
+          key: String(idx),
+          subjectName: d.subjectName,
+          type: d.type,
+          difficulty: d.difficulty,
+          prompt: d.prompt,
+          imageUrl: d.imageUrl,
+          numericalAnswer: d.numericalAnswer,
+          options: d.options,
+        }))}
+        confirmLabel={
+          saveLabel ||
+          t(`Confirm & Save ${drafts.length} Question(s)`, `${drafts.length} प्रश्न सहेजें`)
+        }
+        confirmLoading={saving}
+        onRemoveQuestion={(k) => setDrafts((prev) => prev.filter((_, i) => i !== Number(k)))}
+        onConfirm={async () => {
+          setReviewOpen(false);
+          await handleSaveAll();
+        }}
+        isHindi={resolvedDefaultMedium === "HINDI"}
+      />
     </div>
   );
 }

@@ -26,6 +26,7 @@ import {
   ScreenshotQuestionUploader,
   safeReadJson,
 } from "@/components/ScreenshotQuestionUploader";
+import { PreSubmitReviewModal } from "@/components/PreSubmitReviewModal";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { MathText } from "@/components/MathText";
 import {
@@ -247,6 +248,7 @@ function CombinedTestsInner() {
   };
 
   const [showAddSection, setShowAddSection] = useState(false);
+  const [reviewSubmitStatus, setReviewSubmitStatus] = useState<"PENDING_APPROVAL" | "PUBLISHED" | null>(null);
   const [addSecName, setAddSecName] = useState("");
   const [addSecSubjectId, setAddSecSubjectId] = useState("");
   const [addSecTeacherId, setAddSecTeacherId] = useState("");
@@ -946,12 +948,12 @@ function CombinedTestsInner() {
                         )}
                         {activeTest.approvalStatus !== "PUBLISHED" && totalQs > 0 && isCollaboratorOnTest(activeTest) && (
                           isAdmin ? (
-                            <Button onClick={() => publishOrSubmit("PUBLISHED")}>
-                              <Send className="h-4 w-4" /> {t("Publish Paper", "पेपर प्रकाशित करें")}
+                            <Button onClick={() => setReviewSubmitStatus("PUBLISHED")}>
+                              <Send className="h-4 w-4" /> {t("Review & Publish Paper", "समीक्षा व प्रकाशित करें")}
                             </Button>
                           ) : (
-                            <Button onClick={() => publishOrSubmit("PENDING_APPROVAL")}>
-                              <Send className="h-4 w-4" /> {t("Submit for Approval", "अनुमोदन के लिए भेजें")}
+                            <Button onClick={() => setReviewSubmitStatus("PENDING_APPROVAL")}>
+                              <Send className="h-4 w-4" /> {t("Review & Submit", "समीक्षा व जमा करें")}
                             </Button>
                           )
                         )}
@@ -1526,6 +1528,51 @@ function CombinedTestsInner() {
             )}
           </div>
         </div>
+      )}
+
+      {activeTest && (
+        <PreSubmitReviewModal
+          open={reviewSubmitStatus !== null}
+          onClose={() => setReviewSubmitStatus(null)}
+          title={activeTest.title}
+          subtitle={`${activeTest.code} · ${localizeTrack(activeTest.examTrack, lang)} · ${activeTest.medium}`}
+          metaChips={[
+            `${activeTest.sections.length} ${t("Sections", "अनुभाग")}`,
+            `${readyCount}/${activeTest.sections.length} ${t("Ready", "तैयार")}`,
+          ]}
+          durationMinutes={activeTest.durationMinutes}
+          totalMarks={activeTest.totalMarks}
+          questions={activeTest.sections.flatMap((sec) =>
+            sec.questions.map((tq) => ({
+              key: `${sec.id}:${tq.question.id}`,
+              section: sec.name,
+              subjectName: tq.question.subject.name,
+              type: tq.question.type,
+              difficulty: tq.question.difficulty,
+              prompt: tq.question.prompt,
+              imageUrl: tq.question.imageUrl,
+              positiveMarks: tq.positiveMarks,
+              negativeMarks: tq.negativeMarks,
+              numericalAnswer: tq.question.numericalAnswer,
+              options: tq.question.options?.map((o) => ({
+                label: o.label,
+                text: o.text,
+                isCorrect: o.isCorrect,
+              })),
+            }))
+          )}
+          confirmLabel={
+            reviewSubmitStatus === "PUBLISHED"
+              ? t("Confirm & Publish Paper", "पुष्टि करें व प्रकाशित करें")
+              : t("Confirm & Submit for Approval", "पुष्टि करें व अनुमोदन हेतु भेजें")
+          }
+          onConfirm={async () => {
+            const target = reviewSubmitStatus;
+            setReviewSubmitStatus(null);
+            if (target) await publishOrSubmit(target);
+          }}
+          isHindi={activeTest.medium === "HINDI" || lang === "HI"}
+        />
       )}
     </AppShell>
   );

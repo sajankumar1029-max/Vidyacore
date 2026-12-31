@@ -11,6 +11,7 @@ import {
 } from "@/components/ScreenshotQuestionUploader";
 import { QuestionAttachment } from "@/components/QuestionAttachment";
 import { MathText } from "@/components/MathText";
+import { PreSubmitReviewModal } from "@/components/PreSubmitReviewModal";
 import { Badge, Button, Card, Input, PageHeader, Select, Textarea } from "@/components/ui";
 import {
   ALL_EXAM_TRACK_OPTIONS,
@@ -55,6 +56,7 @@ export default function TeacherManagePage() {
   const [questions, setQuestions] = useState<QLite[]>([]);
   const [recentTests, setRecentTests] = useState<TestLite[]>([]);
   const [lastCreatedTest, setLastCreatedTest] = useState<TestLite | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [inlineNumVals, setInlineNumVals] = useState<Record<string, string>>({});
   const [savingAnsId, setSavingAnsId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -834,7 +836,24 @@ export default function TeacherManagePage() {
               </div>
             </div>
 
-            <Button type="submit" loading={saving}>Save &amp; Schedule CBT Exam</Button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving || selectedQs.length === 0}
+                onClick={() => {
+                  if (selectedQs.length === 0) {
+                    setErr("Select at least one question to review.");
+                    return;
+                  }
+                  setErr(null);
+                  setReviewOpen(true);
+                }}
+              >
+                <Eye className="h-4 w-4" /> Review Before Save ({selectedQs.length})
+              </Button>
+              <Button type="submit" loading={saving}>Save &amp; Schedule CBT Exam</Button>
+            </div>
           </form>
         </Card>
       )}
@@ -897,6 +916,45 @@ export default function TeacherManagePage() {
           </div>
         </Card>
       )}
+
+      <PreSubmitReviewModal
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        title={tTitle.trim() || "Untitled CBT Exam"}
+        subtitle={`${tTrack.replace("_", " ")} · ${tMedium} · ${catalog.batches.find((b) => b.id === tBatch)?.name || "All / Selected Batch"}`}
+        metaChips={[tCat.replace("_", " "), tPublish ? "Submit / Publish" : "Draft"]}
+        durationMinutes={Number(tDur)}
+        totalMarks={selectedQs.length * Number(tPos)}
+        questions={selectedQs
+          .map((id) => questions.find((q) => q.id === id))
+          .filter((q): q is QLite => Boolean(q))
+          .map((q) => ({
+            key: q.id,
+            subjectName: q.subject.name,
+            type: q.type,
+            difficulty: q.difficulty,
+            prompt: q.prompt,
+            imageUrl: q.imageUrl,
+            positiveMarks: Number(tPos),
+            negativeMarks: Number(tNeg),
+            numericalAnswer: q.numericalAnswer,
+            options: q.options?.map((o) => ({ label: o.label, text: o.text, isCorrect: o.isCorrect })),
+          }))}
+        confirmLabel="Confirm & Save CBT Exam"
+        confirmLoading={saving}
+        onRemoveQuestion={(qId) => setSelectedQs((prev) => prev.filter((id) => id !== qId))}
+        onConfirm={async () => {
+          if (!tTitle.trim()) {
+            setReviewOpen(false);
+            setErr("Enter a Test Title before saving the CBT exam.");
+            return;
+          }
+          setReviewOpen(false);
+          const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+          await createTest(fakeEvent);
+        }}
+        isHindi={tMedium === "HINDI"}
+      />
     </AppShell>
   );
 }
