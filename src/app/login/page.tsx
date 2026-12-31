@@ -5,9 +5,7 @@ import Link from "next/link";
 import {
   GraduationCap,
   ShieldCheck,
-  BookOpen,
   Users,
-  UserCheck,
   ArrowRight,
   CheckCircle2,
   Smartphone,
@@ -17,45 +15,6 @@ import {
 } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import { DualOtpVerifyPanel } from "@/components/DualOtpVerifyPanel";
-
-const DEMO_ROLES = [
-  {
-    label: "Student",
-    name: "Aarav Sharma",
-    email: "aarav@vidyacore.in",
-    phone: "9829012345",
-    desc: "JEE-2027 Alpha · Student Portal",
-    icon: BookOpen,
-    color: "hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-950/30",
-  },
-  {
-    label: "Teacher",
-    name: "Dr. Rajesh Verma",
-    email: "physics@vidyacore.in",
-    phone: "9829022001",
-    desc: "Physics Faculty · Grading & Tests",
-    icon: UserCheck,
-    color: "hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-teal-950/30",
-  },
-  {
-    label: "Admin",
-    name: "Sunita Deshmukh",
-    email: "admin@vidyacore.in",
-    phone: "9829011002",
-    desc: "Institute Control · AIR & Reports",
-    icon: ShieldCheck,
-    color: "hover:border-amber-500 hover:bg-amber-50/50 dark:hover:bg-amber-950/30",
-  },
-  {
-    label: "Parent",
-    name: "Manoj Sharma",
-    email: "parent.sharma@vidyacore.in",
-    phone: "9829033001",
-    desc: "Linked to Aarav & Diya Sharma",
-    icon: Users,
-    color: "hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30",
-  },
-];
 
 export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -710,7 +669,7 @@ export default function LoginPage() {
                     spellCheck={false}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@vidyacore.in"
+                    placeholder="you@example.com"
                   />
                 </div>
 
@@ -811,44 +770,6 @@ export default function LoginPage() {
               )}
             </Button>
           </form>
-
-          {mode === "login" && !otpRequired && (
-            <div className="mt-8 border-t border-[var(--border)] pt-6">
-              <div className="mb-3 flex items-center justify-between">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
-                  Quick Access · Seeded Accounts
-                </p>
-                <span className="font-mono text-[10px] text-[var(--fg-muted)]">Password@123</span>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {DEMO_ROLES.map((d) => {
-                  const Icon = d.icon;
-                  return (
-                    <button
-                      key={d.email}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => {
-                        setEmail(d.email);
-                        setPassword("Password@123");
-                        setPhone(d.phone);
-                        submitLogin(d.email, "Password@123", d.phone);
-                      }}
-                      className={`group flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-left transition-all ${d.color}`}
-                    >
-                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-muted)] text-[var(--fg)]">
-                        <Icon className="h-4 w-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--fg)]">{d.label}</p>
-                        <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">{d.name}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {/* Dedicated School / Institute Login & Registration Option */}
           <div className="mt-6 space-y-2 border-t border-[var(--border)] pt-5">

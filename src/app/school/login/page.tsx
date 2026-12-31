@@ -673,36 +673,6 @@ export default function SchoolLoginPage() {
             </Button>
           </form>
 
-          {mode === "login" && !otpRequired && (
-            <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 p-3">
-              <div className="mb-2 flex items-center justify-between text-[11px]">
-                <span className="font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
-                  Demo School Admin
-                </span>
-                <span className="font-mono text-[var(--fg-muted)]">Password@123</span>
-              </div>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => {
-                  setEmail("admin@vidyacore.in");
-                  setPassword("Password@123");
-                  setPhone("9829011002");
-                  submitSchoolLogin("admin@vidyacore.in", "Password@123", "9829011002", "");
-                }}
-                className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left text-xs transition-colors hover:border-teal-500 hover:bg-teal-50/40 dark:hover:bg-teal-950/30"
-              >
-                <div>
-                  <p className="font-bold text-[var(--fg)]">Sunita Deshmukh</p>
-                  <p className="text-[11px] text-[var(--fg-muted)]">
-                    admin@vidyacore.in · Institute Control &amp; School Profile
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-teal-600" />
-              </button>
-            </div>
-          )}
-
           <div className="mt-5 border-t border-[var(--border)] pt-4 text-center">
             <Link
               href="/login"
