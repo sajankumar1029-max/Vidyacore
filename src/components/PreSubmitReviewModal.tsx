@@ -29,6 +29,7 @@ export interface ReviewQuestionItem {
   negativeMarks?: number;
   numericalAnswer?: number | null;
   options?: Array<{ label: string; text: string; isCorrect?: boolean }>;
+  solutionText?: string | null;
 }
 
 interface PreSubmitReviewModalProps {
@@ -242,6 +243,17 @@ export function PreSubmitReviewModal({
             })}
           </div>
         ) : null}
+
+        {showAnswers && q.solutionText && q.solutionText.trim() && (
+          <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/50 px-3 py-2 text-xs dark:border-blue-900/60 dark:bg-blue-950/25">
+            <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
+              {t("Solution / Explanation", "हल / व्याख्या")}
+            </p>
+            <div className="whitespace-pre-wrap text-[var(--fg)]">
+              <MathText text={q.solutionText} />
+            </div>
+          </div>
+        )}
       </Card>
     );
   };

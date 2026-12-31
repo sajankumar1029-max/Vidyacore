@@ -14,13 +14,19 @@ import {
   Crop,
   X,
   Eye,
+  BookOpenCheck,
 } from "lucide-react";
 import { Badge, Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
 import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
 import { PreSubmitReviewModal } from "./PreSubmitReviewModal";
-import { sortQuestionsForExam } from "@/lib/question-parser";
+import {
+  AnswerKeyEntry,
+  applyAnswerKeyEntry,
+  getDraftQuestionNumber,
+  sortQuestionsForExam,
+} from "@/lib/question-parser";
 import { attachOriginalPdfRef } from "@/lib/pdfjs-client";
 import { cropDiagramFromImageUrl, cropExactBoxFromImageUrl } from "@/lib/diagram-cropper";
 import {
@@ -141,7 +147,13 @@ export function ScreenshotQuestionUploader({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [ocrHint, setOcrHint] = useState<string | null>(null);
-  const [activeField, setActiveField] = useState<{ idx: number; kind: "prompt" | "option"; label?: string } | null>(null);
+  const [activeField, setActiveField] = useState<{ idx: number; kind: "prompt" | "option" | "solution"; label?: string } | null>(null);
+  const solFileRef = useRef<HTMLInputElement | null>(null);
+  const [solPanelOpen, setSolPanelOpen] = useState(false);
+  const [solText, setSolText] = useState("");
+  const [solBusy, setSolBusy] = useState(false);
+  const [solAutoArrange, setSolAutoArrange] = useState(true);
+  const [expandedSolutions, setExpandedSolutions] = useState<Record<number, boolean>>({});
   const [rangeFrom, setRangeFrom] = useState("1");
   const [rangeTo, setRangeTo] = useState("");
   const [rangeType, setRangeType] = useState<"SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "INTEGER" | "NUMERICAL">("SINGLE_CHOICE");
@@ -242,6 +254,9 @@ export function ScreenshotQuestionUploader({
         if (i !== idx) return d;
         if (kind === "prompt") {
           return { ...d, prompt: d.prompt + sym };
+        }
+        if (kind === "solution") {
+          return { ...d, solutionText: (d.solutionText || "") + sym };
         }
         return {
           ...d,
@@ -1123,6 +1138,153 @@ export function ScreenshotQuestionUploader({
     );
   };
 
+  const applySolutionBundle = (
+    answers: Record<string | number, AnswerKeyEntry>,
+    solutions: Record<string | number, string>,
+    engineLabel?: string
+  ) => {
+    let ansMatched = 0;
+    let solMatched = 0;
+    const expandedNext: Record<number, boolean> = {};
+
+    setDrafts((prev) => {
+      const updated = prev.map((d, idx) => {
+        const qNum = getDraftQuestionNumber(d.fileName, idx);
+        const fallbackNum = idx + 1;
+        const ansEntry = answers[qNum] ?? answers[String(qNum)] ?? answers[fallbackNum] ?? answers[String(fallbackNum)];
+        const solRaw = solutions[qNum] ?? solutions[String(qNum)] ?? solutions[fallbackNum] ?? solutions[String(fallbackNum)];
+
+        let next = d;
+        if (ansEntry) {
+          const applied = applyAnswerKeyEntry(
+            {
+              prompt: next.prompt,
+              type: (next.type || "SINGLE_CHOICE") as Parameters<typeof applyAnswerKeyEntry>[0]["type"],
+              difficulty: (next.difficulty || "MEDIUM") as Parameters<typeof applyAnswerKeyEntry>[0]["difficulty"],
+              subjectHint: next.subjectName || "General",
+              medium: next.medium,
+              options: next.options,
+              numericalAnswer: next.numericalAnswer,
+              solutionText: next.solutionText,
+            },
+            ansEntry
+          );
+          next = {
+            ...next,
+            type: applied.type,
+            options: applied.options,
+            numericalAnswer: applied.numericalAnswer,
+          };
+          ansMatched++;
+        }
+        if (solRaw && solRaw.trim()) {
+          next = { ...next, solutionText: solRaw.trim() };
+          solMatched++;
+        }
+        return next;
+      });
+
+      const finalList = solAutoArrange ? sortQuestionsForExam(updated) : updated;
+      finalList.forEach((d, i) => {
+        if (d.solutionText && d.solutionText.trim()) expandedNext[i] = true;
+      });
+      return finalList;
+    });
+
+    if (solMatched > 0) {
+      setExpandedSolutions((prev) => ({ ...prev, ...expandedNext }));
+    }
+
+    if (ansMatched === 0 && solMatched === 0) {
+      setError(
+        t(
+          "No matching question numbers found. Use numbered format like '1. (B) Since F=ma...' or upload a clear Answer Key / Solution file.",
+          "कोई मेल खाने वाला प्रश्न क्रमांक नहीं मिला। कृपया '1. (B) हल...' जैसा क्रमांकित प्रारूप उपयोग करें।"
+        )
+      );
+    } else {
+      setError(null);
+      setInfo(
+        t(
+          `Perfectly matched ${ansMatched} answer(s) & ${solMatched} solution(s)${
+            solAutoArrange ? " and rearranged by Subject → Type → Difficulty" : ""
+          }${engineLabel ? ` (${engineLabel})` : ""}!`,
+          `${ansMatched} उत्तर और ${solMatched} हल सफलतापूर्वक जोड़े गए${
+            solAutoArrange ? " और विषय/प्रकार अनुसार क्रमबद्ध किए गए" : ""
+          }!`
+        )
+      );
+      setSolPanelOpen(false);
+    }
+  };
+
+  const handleMatchSolutionText = async () => {
+    if (!solText.trim()) {
+      setError(t("Paste Answer Key or Solutions text first, or upload a file.", "पहले उत्तर-कुंजी या हल पेस्ट करें अथवा फ़ाइल अपलोड करें।"));
+      return;
+    }
+    setSolBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/questions/parse-solutions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: solText }),
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok) {
+        setError(String(data.error || "Could not parse solutions."));
+        return;
+      }
+      applySolutionBundle(
+        (data.answers as Record<string, AnswerKeyEntry>) || {},
+        (data.solutions as Record<string, string>) || {},
+        String(data.engine || "")
+      );
+    } catch {
+      setError(t("Network error while matching solutions.", "हल मिलान के दौरान नेटवर्क त्रुटि।"));
+    } finally {
+      setSolBusy(false);
+    }
+  };
+
+  const handleUploadSolutionFiles = async (fileList: FileList | File[]) => {
+    const arr = Array.from(fileList);
+    if (arr.length === 0) return;
+    setSolBusy(true);
+    setError(null);
+    setInfo(
+      t(
+        `Reading & matching Answer Key / Solutions from ${arr.length} file(s)…`,
+        `${arr.length} फ़ाइल से उत्तर-कुंजी और हल पढ़ा व जोड़ा जा रहा है…`
+      )
+    );
+    try {
+      const fd = new FormData();
+      arr.forEach((f) => fd.append("files", f));
+      if (solText.trim()) fd.append("text", solText.trim());
+      const res = await fetch("/api/questions/parse-solutions", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok) {
+        setError(String(data.error || "Could not parse solution file."));
+        return;
+      }
+      applySolutionBundle(
+        (data.answers as Record<string, AnswerKeyEntry>) || {},
+        (data.solutions as Record<string, string>) || {},
+        String(data.engine || "")
+      );
+    } catch {
+      setError(t("Network error while uploading solution file.", "हल फ़ाइल अपलोड करते समय नेटवर्क त्रुटि।"));
+    } finally {
+      setSolBusy(false);
+      if (solFileRef.current) solFileRef.current.value = "";
+    }
+  };
+
   const move = (idx: number, dir: -1 | 1) => {
     setDrafts((prev) => {
       const target = idx + dir;
@@ -1414,6 +1576,16 @@ export function ScreenshotQuestionUploader({
                   {t("Type All Equations (AI)", "सभी समीकरण टाइप करें (AI)")}
                 </Button>
               )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSolPanelOpen((v) => !v)}
+                className="border-indigo-300 bg-indigo-50/70 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
+              >
+                <BookOpenCheck className="h-3.5 w-3.5" />
+                {t("Upload Answer Key / Solutions", "उत्तर-कुंजी / हल अपलोड करें")}
+              </Button>
               <Button type="button" size="sm" variant="outline" onClick={clearAllAnswers}>
                 {t("Clear All Answers", "सभी उत्तर हटाएँ")}
               </Button>
@@ -1422,6 +1594,103 @@ export function ScreenshotQuestionUploader({
               </Button>
             </div>
           </div>
+
+          {solPanelOpen && (
+            <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                    <BookOpenCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
+                    {t(
+                      "Auto-Match & Rearrange Answer Key / Solutions",
+                      "उत्तर-कुंजी / हल स्वतः जोड़ें और व्यवस्थित करें"
+                    )}
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-indigo-900/80 dark:text-indigo-200/80">
+                    {t(
+                      "Upload a Solution / Answer Key PDF, photo, Word, Excel, or TXT — OR paste text below. Every answer (Single / Multiple / Integer) and step-by-step solution will match its Q# automatically.",
+                      "हल / उत्तर-कुंजी PDF, फ़ोटो, Word, Excel या TXT अपलोड करें — या नीचे पेस्ट करें। हर उत्तर व हल अपने प्रश्न से स्वतः जुड़ जाएगा।"
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSolPanelOpen(false)}
+                  className="cursor-pointer rounded-lg p-1 text-indigo-700 hover:bg-indigo-100 dark:text-indigo-300"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={solFileRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPT_ALL_FILES}
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) handleUploadSolutionFiles(e.target.files);
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  loading={solBusy}
+                  onClick={() => solFileRef.current?.click()}
+                  className="bg-indigo-700 text-white hover:bg-indigo-800"
+                >
+                  <FileUp className="h-3.5 w-3.5" />
+                  {t("Upload Solution / Key File (PDF, Image, Word)", "हल / उत्तर-कुंजी फ़ाइल अपलोड करें")}
+                </Button>
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-indigo-950 dark:text-indigo-200">
+                  <input
+                    type="checkbox"
+                    checked={solAutoArrange}
+                    onChange={(e) => setSolAutoArrange(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-indigo-700"
+                  />
+                  {t("Auto-arrange by Subject → Type → Difficulty", "विषय → प्रकार → कठिनाई क्रम में सजाएँ")}
+                </label>
+              </div>
+
+              <Textarea
+                rows={4}
+                value={solText}
+                onChange={(e) => setSolText(e.target.value)}
+                placeholder={t(
+                  "Or paste Answer Key / Solutions here, e.g.:\n1. (B) Using F = ma, a = 10/2 = 5 m/s²\n2. (A, C) Both statements hold\n3. 12",
+                  "या यहाँ उत्तर-कुंजी / हल पेस्ट करें, जैसे:\n1. (B) F = ma से, a = 5 m/s²\n2. (A, C) दोनों कथन सही\n3. 12"
+                )}
+                className="bg-[var(--surface)] font-mono text-xs"
+              />
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={solBusy}
+                  onClick={() => {
+                    setSolText("");
+                    setSolPanelOpen(false);
+                  }}
+                >
+                  {t("Close", "बंद करें")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  loading={solBusy}
+                  disabled={!solText.trim()}
+                  onClick={handleMatchSolutionText}
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  {t("Match & Rearrange Now", "अभी मिलान व व्यवस्थित करें")}
+                </Button>
+              </div>
+            </div>
+          )}
 
           {aiConfigured === false && drafts.some((d) => d.sourceCropUrl || d.imageUrl) && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-3 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/25 dark:text-amber-200">
@@ -1432,11 +1701,12 @@ export function ScreenshotQuestionUploader({
             </div>
           )}
 
-          {/* Compact Answer Marking Status (no extra answer-key box) */}
+          {/* Compact Answer & Solution Status */}
           {(() => {
             const missingQs = drafts
               .map((d, i) => (isDraftAnswered(d) ? null : `Q${i + 1}`))
               .filter((x): x is string => Boolean(x));
+            const solCount = drafts.filter((d) => d.solutionText && d.solutionText.trim()).length;
             const allMarked = missingQs.length === 0;
             return (
               <div
@@ -1456,6 +1726,9 @@ export function ScreenshotQuestionUploader({
                         `Answer key is optional for now (${drafts.length - missingQs.length}/${drafts.length} marked) — you can save now and mark or edit answers anytime later.`,
                         `उत्तर-कुंजी अभी वैकल्पिक है (${drafts.length - missingQs.length}/${drafts.length} पूर्ण) — आप अभी सहेज सकते हैं और उत्तर बाद में भी चिह्नित कर सकते हैं।`
                       )}
+                </span>
+                <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+                  {t(`Solutions: ${solCount}/${drafts.length}`, `हल: ${solCount}/${drafts.length}`)}
                 </span>
               </div>
             );
@@ -1542,7 +1815,13 @@ export function ScreenshotQuestionUploader({
               </span>
               <span className="text-[10px] text-[var(--fg-muted)]">
                 {activeField
-                  ? `→ Q${activeField.idx + 1} ${activeField.kind === "prompt" ? "prompt" : `opt ${activeField.label}`}`
+                  ? `→ Q${activeField.idx + 1} ${
+                      activeField.kind === "prompt"
+                        ? "prompt"
+                        : activeField.kind === "solution"
+                        ? "solution"
+                        : `opt ${activeField.label}`
+                    }`
                   : t("Tap a field, then tap a symbol", "पहले बॉक्स चुनें, फिर चिन्ह दबाएं")}
               </span>
             </div>
@@ -2087,6 +2366,56 @@ export function ScreenshotQuestionUploader({
                         </div>
                       </div>
                     )}
+
+                    {/* Solution / Explanation (auto-expanded when attached, editable with Math toolbar) */}
+                    {expandedSolutions[idx] || (d.solutionText && d.solutionText.trim()) ? (
+                      <div className="space-y-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/15">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-indigo-800 dark:text-indigo-300">
+                            <BookOpenCheck className="h-3.5 w-3.5" />
+                            {t("Solution / Explanation", "हल / व्याख्या")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateDraft(idx, { solutionText: "" });
+                              setExpandedSolutions((prev) => ({ ...prev, [idx]: false }));
+                            }}
+                            className="cursor-pointer text-[10px] font-semibold text-slate-500 hover:text-red-600"
+                          >
+                            {t("Clear", "हटाएँ")}
+                          </button>
+                        </div>
+                        <Textarea
+                          rows={2}
+                          value={d.solutionText || ""}
+                          onFocus={() => setActiveField({ idx, kind: "solution" })}
+                          onChange={(e) => updateDraft(idx, { solutionText: e.target.value })}
+                          placeholder={t(
+                            "Enter step-by-step solution (supports LaTeX like $F = ma$, $\\frac{a}{b}$)…",
+                            "चरण-दर-चरण हल लिखें (LaTeX समर्थित जैसे $F = ma$)…"
+                          )}
+                          className="bg-[var(--surface)] text-xs"
+                        />
+                        {d.solutionText &&
+                          (d.solutionText.includes("$") || d.solutionText.includes("\\(")) && (
+                            <div className="rounded-lg border border-indigo-100 bg-white/80 px-2.5 py-1.5 text-xs dark:border-indigo-900/40 dark:bg-slate-900/60">
+                              <MathText text={d.solutionText} />
+                            </div>
+                          )}
+                      </div>
+                    ) : (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedSolutions((prev) => ({ ...prev, [idx]: true }))}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
+                        >
+                          <BookOpenCheck className="h-3.5 w-3.5" />
+                          {t("+ Add Solution / Explanation", "+ हल / व्याख्या जोड़ें")}
+                        </button>
+                      </div>
+                    )}
                       </>
                     )}
                   </div>
@@ -2360,6 +2689,7 @@ export function ScreenshotQuestionUploader({
           imageUrl: d.imageUrl,
           numericalAnswer: d.numericalAnswer,
           options: d.options,
+          solutionText: d.solutionText,
         }))}
         confirmLabel={
           saveLabel ||

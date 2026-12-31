@@ -840,8 +840,20 @@ function extractAnswerKeySection(rawText: string): {
   const m = keyHeaderRe.exec(rawText);
   if (!m) return { bodyText: rawText, answerEntries };
 
+  // If a Hints & Solutions section follows the Answer Key table, split it off cleanly
+  // so solution text isn't misread as answer key pairs.
+  let keyText = m[1];
+  const trailingSolIdx = keyText.search(
+    /(?:^|\n)\s*(?:hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?|explanations?|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल|हल)\s*[:\-]?\s*\n/i
+  );
+  let afterKeyTail = "";
+  if (trailingSolIdx >= 0) {
+    afterKeyTail = "\n" + keyText.slice(trailingSolIdx);
+    keyText = keyText.slice(0, trailingSolIdx);
+  }
+
   // Normalize "(A)(C)" / "(A) (C)" into "(A, C)" and "(04)" into "4" before tokenizing
-  const keyBlock = normalizeDevanagariDigits(m[1])
+  const keyBlock = normalizeDevanagariDigits(keyText)
     .replace(/\(([A-Da-d])\)\s*(?=\([A-Da-d]\))/g, "($1,")
     .replace(/,\s*\(/g, ", ");
 
@@ -878,16 +890,191 @@ function extractAnswerKeySection(rawText: string): {
   }
 
   if (rawPairs.length >= 2) {
-    return { bodyText: rawText.slice(0, m.index).trim(), answerEntries };
+    return {
+      bodyText: (rawText.slice(0, m.index).trim() + afterKeyTail).trim(),
+      answerEntries,
+    };
   }
   return { bodyText: rawText, answerEntries };
+}
+
+/**
+ * Splits a block of numbered Solutions / Hints & Solutions into per-question
+ * `solutionText` and optional inline answer entries (e.g. "1. (B) Since F=ma...").
+ */
+function parseSolutionItemsBlock(block: string): {
+  solutions: Record<number, string>;
+  answerEntries: Record<number, AnswerKeyEntry>;
+} {
+  const solutions: Record<number, string> = {};
+  const answerEntries: Record<number, AnswerKeyEntry> = {};
+  const normalized = normalizeDevanagariDigits(block).trim();
+  if (!normalized) return { solutions, answerEntries };
+
+  const startRe =
+    /(?:^|\n)\s*(?:(?:Q(?:ue(?:s|stion)?)?|Sol(?:ution)?|Ans(?:wer)?|प्रश्न|प्र|हल)\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|(\d{1,3})\s*[\).:\-]\s+)/gi;
+
+  const matches: Array<{ qNum: number; index: number; end: number }> = [];
+  let sm: RegExpExecArray | null;
+  while ((sm = startRe.exec(normalized)) !== null) {
+    const qNum = Number(sm[1] || sm[2]);
+    if (qNum >= 1 && qNum <= 250) {
+      matches.push({ qNum, index: sm.index, end: sm.index + sm[0].length });
+    }
+  }
+
+  // Require monotonically sensible grouping: ignore numbers that look like step bullets inside a solution
+  const filtered: typeof matches = [];
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const prev = filtered[filtered.length - 1];
+    if (!prev || cur.qNum >= prev.qNum || (cur.qNum === 1 && prev.qNum > 5)) {
+      filtered.push(cur);
+    }
+  }
+
+  for (let i = 0; i < filtered.length; i++) {
+    const cur = filtered[i];
+    const nextStart = i < filtered.length - 1 ? filtered[i + 1].index : normalized.length;
+    let content = normalized.slice(cur.end, nextStart).trim();
+    // Strip leading "(B)" / "Ans: (B)" / "[A, C]" / "Sol:" inside the solution item
+    const leadAnsRe =
+      /^(?:(?:ans(?:wer)?|key|correct|उत्तर)\s*[:=\-]?\s*)?[\(\[]\s*([A-Da-dकखगघ](?:\s*[,;&]\s*[A-Da-dकखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*[\)\]]\s*(?:[\.:\-]\s*)?/i;
+    const lam = leadAnsRe.exec(content);
+    if (lam) {
+      const parsedEntry = parseAnswerTokenValue(lam[1]);
+      if (parsedEntry) {
+        answerEntries[cur.qNum] = parsedEntry;
+      }
+      content = content.slice(lam[0].length).trim();
+    } else {
+      const leadInlineAnsRe =
+        /^(?:ans(?:wer)?|उत्तर)\s*[:=\-]\s*([A-Da-dकखगघ](?:\s*[,;&]\s*[A-Da-dकखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*(?:[\.;\n]\s*|$)/i;
+      const liam = leadInlineAnsRe.exec(content);
+      if (liam) {
+        const parsedEntry = parseAnswerTokenValue(liam[1]);
+        if (parsedEntry) answerEntries[cur.qNum] = parsedEntry;
+        content = content.slice(liam[0].length).trim();
+      }
+    }
+    // Strip leading "Sol:" / "Solution:" / "हल:" prefix after extracting answer
+    content = content
+      .replace(/^(?:sol(?:ution)?|explanation|hint|हल|व्याख्या)\s*[:=\-]\s*/i, "")
+      .split("\n")
+      .filter((ln) => !isNoiseLine(ln))
+      .join("\n")
+      .trim();
+
+    if (content) {
+      solutions[cur.qNum] = solutions[cur.qNum]
+        ? `${solutions[cur.qNum]}\n${content}`
+        : content;
+    }
+  }
+
+  return { solutions, answerEntries };
+}
+
+/**
+ * Extracts a trailing "Hints & Solutions" / "Solutions" / "Explanations" / "हल" section
+ * from a combined Question + Solution paper.
+ */
+function extractSolutionsSection(rawText: string): {
+  bodyText: string;
+  solutions: Record<number, string>;
+  answerEntries: Record<number, AnswerKeyEntry>;
+} {
+  const solHeaderRe =
+    /(?:^|\n)\s*(?:hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:answer\s*key|answers)|solutions?|explanations?|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल|हल)\s*[:\-]?\s*\n([\s\S]{6,})$/i;
+  const m = solHeaderRe.exec(rawText);
+  if (!m) return { bodyText: rawText, solutions: {}, answerEntries: {} };
+
+  const parsed = parseSolutionItemsBlock(m[1]);
+  const count = Object.keys(parsed.solutions).length + Object.keys(parsed.answerEntries).length;
+  if (count >= 1) {
+    return {
+      bodyText: rawText.slice(0, m.index).trim(),
+      solutions: parsed.solutions,
+      answerEntries: parsed.answerEntries,
+    };
+  }
+  return { bodyText: rawText, solutions: {}, answerEntries: {} };
+}
+
+export interface AnswerAndSolutionBundle {
+  answers: Record<number, AnswerKeyEntry>;
+  solutions: Record<number, string>;
+}
+
+/**
+ * Parses a standalone Answer Key and/or Solution file or pasted text (handles
+ * pure answer keys like "1-B, 2-A,C, 3-5", pure numbered solutions, or combined
+ * "Answer Key + Hints & Solutions" documents).
+ */
+export function parseAnswerAndSolutionBundle(rawText: string): AnswerAndSolutionBundle {
+  const normalized = normalizeMathText(rawText);
+  if (!normalized) return { answers: {}, solutions: {} };
+
+  const { bodyText: afterKey, answerEntries: tableAnswers } = extractAnswerKeySection(normalized);
+  const { solutions: secSolutions, answerEntries: secAnswers } = extractSolutionsSection(afterKey);
+
+  // If the whole file is solutions / answer pairs without a header, parse directly!
+  let directAnswers: Record<number, AnswerKeyEntry> = {};
+  let directSolutions: Record<number, string> = {};
+  if (
+    Object.keys(tableAnswers).length === 0 &&
+    Object.keys(secSolutions).length === 0 &&
+    Object.keys(secAnswers).length === 0
+  ) {
+    const parsedSol = parseSolutionItemsBlock(normalized);
+    directSolutions = { ...parsedSol.solutions };
+    // Keep only non-empty solution items that look like actual explanations (not just bare answer letters)
+    for (const [k, v] of Object.entries(directSolutions)) {
+      if (v.length < 4 || /^[\(\[]?[A-D1-4क-घ,\s]{1,6}[\)\]]?$/i.test(v)) {
+        delete directSolutions[Number(k)];
+      }
+    }
+    directAnswers = { ...parsedSol.answerEntries };
+    // Only fall back to loose Answer-Key pair scanning when text does NOT look like prose solutions
+    // (otherwise words like "2: Both..." or "Q3. Ans:" get misread as options B or A!).
+    if (Object.keys(directSolutions).length === 0) {
+      directAnswers = { ...parseManualAnswerKey(normalized), ...directAnswers };
+    }
+  }
+
+  return {
+    answers: {
+      ...directAnswers,
+      ...secAnswers,
+      ...tableAnswers,
+    },
+    solutions: {
+      ...directSolutions,
+      ...secSolutions,
+    },
+  };
+}
+
+/**
+ * Extracts a question's original Q# from its metadata (e.g. "paper.pdf#Q12" -> 12)
+ * falling back to its 1-based position.
+ */
+export function getDraftQuestionNumber(fileName: string | undefined, fallbackIdx: number): number {
+  if (fileName) {
+    const m = /#Q(\d{1,3})$/i.exec(fileName.trim()) || /\bQ(\d{1,3})\b/i.exec(fileName);
+    if (m) {
+      const n = Number(m[1]);
+      if (n >= 1 && n <= 250) return n;
+    }
+  }
+  return fallbackIdx + 1;
 }
 
 /**
  * Public helper to extract rich Answer Key entries (single, multi, numeric) from any document text.
  */
 export function extractAnswerKeyEntries(rawText: string): Record<number, AnswerKeyEntry> {
-  return extractAnswerKeySection(normalizeMathText(rawText)).answerEntries;
+  return parseAnswerAndSolutionBundle(rawText).answers;
 }
 
 /**
@@ -978,7 +1165,17 @@ export function splitBulkQuestionText(
   if (roughCut > 0) normalized = normalized.slice(0, roughCut).trim();
 
   // Pull off any Answer Key table at the end (supports single, multi, & numeric answers!)
-  const { bodyText, answerEntries } = extractAnswerKeySection(normalized);
+  const { bodyText: afterKey, answerEntries } = extractAnswerKeySection(normalized);
+  // Also pull off any trailing Hints & Solutions / Detailed Solutions / हल section!
+  const {
+    bodyText,
+    solutions: trailingSolutions,
+    answerEntries: solutionAnswerEntries,
+  } = extractSolutionsSection(afterKey);
+  const mergedAnswerEntries: Record<number, AnswerKeyEntry> = {
+    ...solutionAnswerEntries,
+    ...answerEntries,
+  };
   normalized = bodyText;
 
   // Insert newline before inline Q2. / Q.3 / Que. 4 / Question 4: markers if PDF flattened lines
@@ -1121,9 +1318,15 @@ export function splitBulkQuestionText(
     });
 
     // Apply trailing Answer Key entry (handles single, MULTIPLE_CHOICE, INTEGER & NUMERICAL!)
-    const entry = answerEntries[qNum];
+    const entry = mergedAnswerEntries[qNum];
     if (entry) {
       parsed = applyAnswerKeyEntry(parsed, entry);
+    }
+
+    // Attach trailing Solution / Explanation if matched for this Q#
+    const sol = trailingSolutions[qNum];
+    if (sol && (!parsed.solutionText || sol.length > parsed.solutionText.length)) {
+      parsed.solutionText = sol;
     }
 
     return {

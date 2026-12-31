@@ -49,7 +49,7 @@ async function extractWithGeminiMultimodal(
       `  "medium": "ENGLISH" | "HINDI",`,
       `  "options": [{"label":"A","text":"...","isCorrect":false},{"label":"B","text":"...","isCorrect":false},{"label":"C","text":"...","isCorrect":false},{"label":"D","text":"...","isCorrect":false}],`,
       `  "numericalAnswer": null,`,
-      `  "solutionText": "brief solution if visible or clearly solvable, else empty string"`,
+      `  "solutionText": "verbatim solution ONLY if visibly printed on this sheet (with LaTeX in $...$), else empty string"`,
       `}`,
       `Default medium if unclear: ${defaultMedium}.`,
     ].join("\n");
