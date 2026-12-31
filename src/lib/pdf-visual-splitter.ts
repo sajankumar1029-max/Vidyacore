@@ -122,7 +122,8 @@ function isStopMarkerLine(text: string): boolean {
   return (
     /^(?:answer\s*key|answers?\s*key|उत्तर\s*माला|उत्तरमाला)\b/i.test(t) ||
     /^(?:space\s+for\s+rough\s+work|rough\s+work|रफ\s+कार्य)\b/i.test(t) ||
-    /^(?:end\s+of\s+paper|paper\s+ends|all\s+the\s+best|best\s+of\s+luck)\b/i.test(t)
+    /^(?:end\s+of\s+paper|paper\s+ends|all\s+the\s+best|best\s+of\s+luck)\b/i.test(t) ||
+    /\b(?:marks\s+vs\.?\s*rank|rank\s+range|past\s+\d+\s+years?\s+trend|dream\s+big|aim\s+high|download\s+(?:our\s+)?app|scan\s+(?:the\s+)?qr|scholarship\s+test|admission\s+open|enroll\s+now|subscribe\s+(?:to\s+)?(?:our|youtube)|join\s+(?:our\s+)?telegram)\b/i.test(t)
   );
 }
 
@@ -292,7 +293,7 @@ function trimCropBounds(
     }
   }
 
-  const pad = 12;
+  const pad = 16;
   const sx = Math.max(0, rx + minX - pad);
   const sy = Math.max(0, ry + minY - pad);
   const sw = Math.min(canvasW - sx, maxX - minX + 1 + pad * 2);

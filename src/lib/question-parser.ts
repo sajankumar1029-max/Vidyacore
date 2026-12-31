@@ -142,7 +142,10 @@ const PDF_MATH_GLYPH_MAP: Array<[RegExp, string]> = [
  * LaTeX ($...$), and real mathematical Unicode symbols.
  */
 export function normalizeMathText(input: string): string {
-  let out = String(input || "").replace(/\r\n?/g, "\n");
+  let out = String(input || "")
+    .replace(/\r\n?/g, "\n")
+    // Decode literal escaped "\n" from AI/JSON strings without touching LaTeX commands (\nu, \neq, \nabla, \not, \neg, etc.)
+    .replace(/\\n(?![a-zA-Z])/g, "\n");
   for (const [re, rep] of PDF_MATH_GLYPH_MAP) {
     out = out.replace(re, rep);
   }
@@ -189,7 +192,7 @@ export function normalizeDevanagariDigits(input: string): string {
 }
 
 const NOISE_LINE_RE =
-  /\b(academy|institute|coaching|tutorials|public\s+school|vidyalaya|vidyacore|allen(?:\s+career)?|aakash|resonance|fiitjee|motion\s+(?:education|classes|academy|iit|foundation)|physics\s+wallah|bansal\s+classes|narayana|chaitanya|gurukul|career\s+point|pvt\.?\s*ltd|regd\.?|estd\.?|all\s+rights\s+reserved|copyright|www\.|https?:\/\/|\.com\b|\.in\b|\.org\b|email\s*:|e-mail|toll\s*free|mob(?:ile)?\s*:|ph(?:one)?\s*:|contact\s*:|max(?:imum)?\.?\s*marks|total\s+marks|time\s*allowed|duration\s*:|time\s*:\s*\d|date\s*:|roll\s*no|student(?:'s)?\s*name|name\s+of\s+(?:the\s+)?(?:student|candidate|institute)|enrol?l?ment\s*no|batch\s*:|paper\s*code|test\s*code|booklet\s*(?:code|no|series)|question\s+paper\s+code|general\s+instructions|important\s+instructions|read\s+the\s+following\s+instructions|all\s+questions\s+are\s+compulsory|do\s+not\s+open|use\s+(?:only\s+)?blue|mark\s+your\s+response|space\s+for\s+rough\s+work|rough\s+work|minor\s+test|major\s+test|part\s+test|full\s+syllabus\s+test|all\s+india\s+test\s+series|mock\s+test|practice\s+paper|test\s+series|session\s*:?\s*20\d{2}|attempt\s+all|marking\s+scheme|each\s+question\s+carries|no\s+negative\s+marking|negative\s+marking\s+for|page\s+\d+(?:\s*(?:of|\/)\s*\d+)?)\b|©|रफ\s*कार्य|सामान्य\s*निर्देश|महत्वपूर्ण\s*निर्देश|सभी\s*प्रश्न\s*अनिवार्य|समय\s*:|पूर्णांक\s*:|दिनांक\s*:|अनुक्रमांक|विद्यार्थी\s*का\s*नाम/i;
+  /\b(academy|institute|coaching|tutorials|public\s+school|vidyalaya|vidyacore|allen(?:\s+career)?|aakash|resonance|fiitjee|motion\s+(?:education|classes|academy|iit|foundation)|physics\s+wallah|bansal\s+classes|narayana|chaitanya|gurukul|career\s+point|pvt\.?\s*ltd|regd\.?|estd\.?|all\s+rights\s+reserved|copyright|www\.|https?:\/\/|\.com\b|\.in\b|\.org\b|email\s*:|e-mail|toll\s*free|mob(?:ile)?\s*:|ph(?:one)?\s*:|contact\s*:|max(?:imum)?\.?\s*marks|total\s+marks|time\s*allowed|duration\s*:|time\s*:\s*\d|date\s*:|roll\s*no|student(?:'s)?\s*name|name\s+of\s+(?:the\s+)?(?:student|candidate|institute)|enrol?l?ment\s*no|batch\s*:|paper\s*code|test\s*code|booklet\s*(?:code|no|series)|question\s+paper\s+code|general\s+instructions|important\s+instructions|read\s+the\s+following\s+instructions|all\s+questions\s+are\s+compulsory|do\s+not\s+open|use\s+(?:only\s+)?blue|mark\s+your\s+response|space\s+for\s+rough\s+work|rough\s+work|minor\s+test|major\s+test|part\s+test|full\s+syllabus\s+test|all\s+india\s+test\s+series|mock\s+test|practice\s+paper|test\s+series|session\s*:?\s*20\d{2}|attempt\s+all|marking\s+scheme|each\s+question\s+carries|no\s+negative\s+marking|negative\s+marking\s+for|page\s+\d+(?:\s*(?:of|\/)\s*\d+)?|marks\s+vs\.?\s*rank|rank\s+range|past\s+\d+\s+years?\s+trend|dream\s+big|aim\s+high|download\s+(?:our\s+)?app|scan\s+(?:the\s+)?qr|follow\s+us\s+on|subscribe\s+now|scholarship\s+test|admission\s+open|enroll\s+now|join\s+(?:our\s+)?telegram|whatsapp\s+us|t\.me\/)\b|©|रफ\s*कार्य|सामान्य\s*निर्देश|महत्वपूर्ण\s*निर्देश|सभी\s*प्रश्न\s*अनिवार्य|समय\s*:|पूर्णांक\s*:|दिनांक\s*:|अनुक्रमांक|विद्यार्थी\s*का\s*नाम/i;
 
 const PHONE_LIKE_RE = /(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\b0\d{2,4}-\d{6,8}\b/;
 

@@ -11,6 +11,8 @@ import {
   Trash2,
   CheckCircle2,
   Wand2,
+  Crop,
+  X,
 } from "lucide-react";
 import { Badge, Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
@@ -18,7 +20,7 @@ import { QuestionAttachment } from "./QuestionAttachment";
 import { MathText } from "./MathText";
 import { sortQuestionsForExam } from "@/lib/question-parser";
 import { attachOriginalPdfRef } from "@/lib/pdfjs-client";
-import { cropDiagramFromImageUrl } from "@/lib/diagram-cropper";
+import { cropDiagramFromImageUrl, cropExactBoxFromImageUrl } from "@/lib/diagram-cropper";
 import {
   PrintedPdfPaperBuilder,
   PrintedQuestionRow,
@@ -29,6 +31,7 @@ export interface ScreenshotDraftItem {
   imageUrl?: string;
   sourceCropUrl?: string;
   diagramOnlyUrl?: string;
+  diagramBox?: [number, number, number, number] | null;
   fileName?: string;
   prompt: string;
   type: string;
@@ -255,6 +258,62 @@ export function ScreenshotQuestionUploader({
   const [transcribingAll, setTranscribingAll] = useState(false);
   const [expandedEditors, setExpandedEditors] = useState<Record<number, boolean>>({});
   const [showRefCropIds, setShowRefCropIds] = useState<Record<number, boolean>>({});
+  const [cropModal, setCropModal] = useState<{
+    idx: number;
+    box: [number, number, number, number];
+    saving: boolean;
+  } | null>(null);
+
+  const openCropModal = (idx: number) => {
+    const d = drafts[idx];
+    if (!d || !(d.sourceCropUrl || d.imageUrl)) return;
+    const initBox: [number, number, number, number] =
+      d.diagramBox && d.diagramBox.length === 4
+        ? [
+            Math.max(0, Math.min(900, Math.round(d.diagramBox[0]))),
+            Math.max(0, Math.min(900, Math.round(d.diagramBox[1]))),
+            Math.max(100, Math.min(1000, Math.round(d.diagramBox[2]))),
+            Math.max(100, Math.min(1000, Math.round(d.diagramBox[3]))),
+          ]
+        : [200, 50, 820, 950];
+    setCropModal({ idx, box: initBox, saving: false });
+  };
+
+  const applyManualCrop = async () => {
+    if (!cropModal) return;
+    const d = drafts[cropModal.idx];
+    const src = (d?.sourceCropUrl || d?.imageUrl || "").split("?")[0];
+    if (!d || !src) {
+      setCropModal(null);
+      return;
+    }
+    setCropModal((prev) => (prev ? { ...prev, saving: true } : null));
+    setError(null);
+    try {
+      const blob = await cropExactBoxFromImageUrl(src, cropModal.box);
+      if (!blob) {
+        setError(t("Could not crop diagram from this image.", "इस छवि से चित्र क्रॉप नहीं हो सका।"));
+        setCropModal((prev) => (prev ? { ...prev, saving: false } : null));
+        return;
+      }
+      const uploadedUrl = await uploadCroppedImage(
+        blob,
+        "png",
+        `diagram_manual_${Date.now()}_${Math.floor(Math.random() * 1000)}`
+      );
+      updateDraft(cropModal.idx, {
+        hasDiagram: true,
+        diagramOnlyUrl: uploadedUrl,
+        diagramBox: cropModal.box,
+        imageUrl: uploadedUrl,
+      });
+      setCropModal(null);
+      setInfo(t("Diagram crop updated!", "चित्र क्रॉप अपडेट हो गया!"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save cropped diagram.");
+      setCropModal((prev) => (prev ? { ...prev, saving: false } : null));
+    }
+  };
 
   const revokePreviewUrls = () => {
     for (const u of previewUrlsRef.current) {
@@ -422,12 +481,16 @@ export function ScreenshotQuestionUploader({
             : isNum
             ? item.numericalAnswer
             : null,
-        hasDiagram,
+        hasDiagram: Boolean(hasDiagram && (diagramOnlyUrl || (Array.isArray(data.diagramBox) && data.diagramBox.length === 4))),
         hasMath: true,
         sourceCropUrl: sourceUrl,
         diagramOnlyUrl,
-        // If question has a cropped diagram, show ONLY the diagram; if no diagram, show clean typed LaTeX only!
-        imageUrl: hasDiagram ? diagramOnlyUrl || sourceUrl : undefined,
+        diagramBox:
+          hasDiagram && Array.isArray(data.diagramBox) && data.diagramBox.length === 4
+            ? (data.diagramBox as [number, number, number, number])
+            : null,
+        // Show ONLY the cropped diagram; never attach an uncropped promo-filled page silently!
+        imageUrl: hasDiagram ? diagramOnlyUrl || undefined : undefined,
         ocrEngine: "GEMINI_VISION_OCR",
       },
     };
@@ -1624,6 +1687,15 @@ export function ScreenshotQuestionUploader({
                                   : t("Compare PDF", "PDF से मिलान")}
                               </button>
                             )}
+                            {d.sourceCropUrl && !d.imageUrl && (
+                              <button
+                                type="button"
+                                onClick={() => openCropModal(idx)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-semibold text-[#1E3A8A] hover:bg-blue-100"
+                              >
+                                <Crop className="h-3 w-3" /> {t("+ Crop Diagram", "+ चित्र क्रॉप")}
+                              </button>
+                            )}
                             {d.sourceCropUrl && (
                               <button
                                 type="button"
@@ -1655,9 +1727,36 @@ export function ScreenshotQuestionUploader({
                         {/* Attached Diagram Only (when question actually contains a figure/graph/circuit) */}
                         {d.hasDiagram && d.imageUrl && (
                           <div className="rounded-xl border border-blue-200/70 bg-white p-2.5 dark:border-blue-900/50 dark:bg-slate-900">
-                            <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
-                              {t("Diagram / Figure", "आकृति / चित्र")}
-                            </span>
+                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-blue-300">
+                                {t("Diagram / Figure", "आकृति / चित्र")}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {d.sourceCropUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCropModal(idx)}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1E3A8A] hover:bg-blue-100"
+                                  >
+                                    <Crop className="h-3 w-3" /> {t("Adjust Crop", "क्रॉप सुधारें")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateDraft(idx, {
+                                      hasDiagram: false,
+                                      imageUrl: undefined,
+                                      diagramOnlyUrl: undefined,
+                                      diagramBox: null,
+                                    })
+                                  }
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700 hover:bg-red-100"
+                                >
+                                  <Trash2 className="h-3 w-3" /> {t("Remove", "हटाएँ")}
+                                </button>
+                              </div>
+                            </div>
                             <QuestionAttachment url={d.imageUrl} alt={`Diagram Q${idx + 1}`} />
                           </div>
                         )}
@@ -1983,6 +2082,209 @@ export function ScreenshotQuestionUploader({
         </div>
       )}
       </>
+      )}
+
+      {/* Manual 4-Edge Diagram Crop Modal (iPad-friendly sliders over original PDF question crop) */}
+      {cropModal && drafts[cropModal.idx] && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          onClick={() => !cropModal.saving && setCropModal(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--fg)]">
+                  <Crop className="h-4 w-4 text-[#1E3A8A]" />
+                  {t(
+                    `Adjust Diagram Crop · Q${cropModal.idx + 1}`,
+                    `चित्र क्रॉप सुधारें · प्रश्न ${cropModal.idx + 1}`
+                  )}
+                </h3>
+                <p className="text-[11px] text-[var(--fg-muted)]">
+                  {t(
+                    "Slide Top / Bottom / Left / Right so only the exact figure or diagram stays inside the blue box.",
+                    "ऊपर / नीचे / बाएँ / दाएँ स्लाइडर से केवल आवश्यक आकृति को नीले बॉक्स में रखें।"
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={cropModal.saving}
+                onClick={() => setCropModal(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              {/* Live image preview with shaded excluded area */}
+              <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-xl border border-slate-300 bg-white">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={(drafts[cropModal.idx].sourceCropUrl || drafts[cropModal.idx].imageUrl || "").split("?")[0]}
+                  alt={`Crop source Q${cropModal.idx + 1}`}
+                  className="block max-h-[45vh] w-auto select-none"
+                  draggable={false}
+                />
+                {/* Shaded masks outside the crop box */}
+                <div
+                  className="pointer-events-none absolute inset-x-0 top-0 bg-slate-900/55"
+                  style={{ height: `${cropModal.box[0] / 10}%` }}
+                />
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 bg-slate-900/55"
+                  style={{ height: `${(1000 - cropModal.box[2]) / 10}%` }}
+                />
+                <div
+                  className="pointer-events-none absolute left-0 bg-slate-900/55"
+                  style={{
+                    top: `${cropModal.box[0] / 10}%`,
+                    height: `${(cropModal.box[2] - cropModal.box[0]) / 10}%`,
+                    width: `${cropModal.box[1] / 10}%`,
+                  }}
+                />
+                <div
+                  className="pointer-events-none absolute right-0 bg-slate-900/55"
+                  style={{
+                    top: `${cropModal.box[0] / 10}%`,
+                    height: `${(cropModal.box[2] - cropModal.box[0]) / 10}%`,
+                    width: `${(1000 - cropModal.box[3]) / 10}%`,
+                  }}
+                />
+                {/* Highlighted blue selection frame */}
+                <div
+                  className="pointer-events-none absolute border-2 border-[#1E3A8A] shadow-[0_0_0_1px_white]"
+                  style={{
+                    top: `${cropModal.box[0] / 10}%`,
+                    left: `${cropModal.box[1] / 10}%`,
+                    height: `${(cropModal.box[2] - cropModal.box[0]) / 10}%`,
+                    width: `${(cropModal.box[3] - cropModal.box[1]) / 10}%`,
+                  }}
+                />
+              </div>
+
+              {/* 4 iPad-friendly range sliders */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block text-[11px] font-semibold text-[var(--fg)]">
+                  <span className="mb-1 flex justify-between">
+                    <span>{t("Top Edge", "ऊपरी किनारा")}</span>
+                    <span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[0] / 10)}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, cropModal.box[2] - 40)}
+                    value={cropModal.box[0]}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setCropModal((p) => (p ? { ...p, box: [val, p.box[1], p.box[2], p.box[3]] } : null));
+                    }}
+                    className="w-full accent-[#1E3A8A]"
+                  />
+                </label>
+
+                <label className="block text-[11px] font-semibold text-[var(--fg)]">
+                  <span className="mb-1 flex justify-between">
+                    <span>{t("Bottom Edge", "निचला किनारा")}</span>
+                    <span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[2] / 10)}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={Math.min(1000, cropModal.box[0] + 40)}
+                    max={1000}
+                    value={cropModal.box[2]}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setCropModal((p) => (p ? { ...p, box: [p.box[0], p.box[1], val, p.box[3]] } : null));
+                    }}
+                    className="w-full accent-[#1E3A8A]"
+                  />
+                </label>
+
+                <label className="block text-[11px] font-semibold text-[var(--fg)]">
+                  <span className="mb-1 flex justify-between">
+                    <span>{t("Left Edge", "बायाँ किनारा")}</span>
+                    <span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[1] / 10)}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, cropModal.box[3] - 40)}
+                    value={cropModal.box[1]}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setCropModal((p) => (p ? { ...p, box: [p.box[0], val, p.box[2], p.box[3]] } : null));
+                    }}
+                    className="w-full accent-[#1E3A8A]"
+                  />
+                </label>
+
+                <label className="block text-[11px] font-semibold text-[var(--fg)]">
+                  <span className="mb-1 flex justify-between">
+                    <span>{t("Right Edge", "दायाँ किनारा")}</span>
+                    <span className="font-mono text-[var(--fg-muted)]">{Math.round(cropModal.box[3] / 10)}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={Math.min(1000, cropModal.box[1] + 40)}
+                    max={1000}
+                    value={cropModal.box[3]}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setCropModal((p) => (p ? { ...p, box: [p.box[0], p.box[1], p.box[2], val] } : null));
+                    }}
+                    className="w-full accent-[#1E3A8A]"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-muted)]/40 px-5 py-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={cropModal.saving}
+                onClick={() => {
+                  updateDraft(cropModal.idx, {
+                    hasDiagram: false,
+                    imageUrl: undefined,
+                    diagramOnlyUrl: undefined,
+                    diagramBox: null,
+                  });
+                  setCropModal(null);
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                {t("Remove Diagram Completely", "चित्र पूरी तरह हटाएँ")}
+              </Button>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={cropModal.saving}
+                  onClick={() => setCropModal(null)}
+                >
+                  {t("Cancel", "रद्द करें")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  loading={cropModal.saving}
+                  onClick={applyManualCrop}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {t("Apply Crop", "क्रॉप लागू करें")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
