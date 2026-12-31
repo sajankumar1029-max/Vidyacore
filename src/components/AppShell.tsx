@@ -31,7 +31,6 @@ import {
   Languages,
   CalendarClock,
   Camera,
-  Upload,
   Layers,
   UserCog,
   Smartphone,
@@ -170,10 +169,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
-  const [avatarUploading, setAvatarUploading] = useState(false);
-  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const loadNotifs = useCallback(async () => {
     try {
@@ -293,14 +288,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         loadNotifs={loadNotifs}
         markAllRead={markAllRead}
         handleLogout={handleLogout}
-        avatarFile={avatarFile}
-        setAvatarFile={setAvatarFile}
-        avatarPreview={avatarPreview}
-        setAvatarPreview={setAvatarPreview}
-        avatarUploading={avatarUploading}
-        setAvatarUploading={setAvatarUploading}
-        avatarError={avatarError}
-        setAvatarError={setAvatarError}
       >
         {children}
       </AppShellInner>
@@ -327,14 +314,6 @@ function AppShellInner({
   loadNotifs,
   markAllRead,
   handleLogout,
-  avatarFile,
-  setAvatarFile,
-  avatarPreview,
-  setAvatarPreview,
-  avatarUploading,
-  setAvatarUploading,
-  avatarError,
-  setAvatarError,
   children,
 }: {
   user: SessionUser;
@@ -355,14 +334,6 @@ function AppShellInner({
   loadNotifs: () => void;
   markAllRead: () => void;
   handleLogout: () => void;
-  avatarFile: File | null;
-  setAvatarFile: (f: File | null) => void;
-  avatarPreview: string | null;
-  setAvatarPreview: (s: string | null) => void;
-  avatarUploading: boolean;
-  setAvatarUploading: (v: boolean) => void;
-  avatarError: string | null;
-  setAvatarError: (s: string | null) => void;
   children: React.ReactNode;
 }) {
   const { lang, lockedByMedium, toggleLang, t } = useLang();
@@ -713,117 +684,6 @@ function AppShellInner({
           onLogout={handleLogout}
         />
       )}
-
-      {/* Mandatory Profile Picture Gate for Teachers & Students (after contact verification) */}
-      {verifiedFromServer &&
-        user.emailVerified &&
-        user.phoneVerified &&
-        (user.role === "STUDENT" || user.role === "TEACHER") &&
-        !user.avatarUrl && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#1E3A8A] dark:bg-blue-950/60 dark:text-blue-300">
-                  <Camera className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="font-display text-lg font-bold text-[var(--fg)]">
-                    {t("Profile Photo Required", "प्रोफ़ाइल फ़ोटो अनिवार्य है")}
-                  </h2>
-                  <p className="text-xs text-[var(--fg-muted)]">
-                    {user.role === "TEACHER"
-                      ? t("Mandatory for all teachers", "सभी शिक्षकों के लिए अनिवार्य")
-                      : t("Mandatory for all enrolled students", "सभी नामांकित विद्यार्थियों के लिए अनिवार्य")}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-5 flex flex-col items-center">
-                {avatarPreview ? (
-                  <img
-                    src={avatarPreview}
-                    alt="Preview"
-                    className="h-32 w-32 rounded-2xl border-2 border-[#1E3A8A] object-cover shadow-md"
-                  />
-                ) : (
-                  <div className="flex h-32 w-32 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface-muted)]/60 text-[var(--fg-muted)]">
-                    <Upload className="h-7 w-7" />
-                    <span className="mt-1.5 text-[11px] font-medium">JPG / PNG / WEBP</span>
-                  </div>
-                )}
-
-                <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2 text-xs font-semibold text-[var(--fg)] hover:bg-slate-200 dark:hover:bg-slate-700">
-                  <Camera className="h-4 w-4" />
-                  <span>
-                    {avatarFile
-                      ? t("Change Photo", "फ़ोटो बदलें")
-                      : t("Choose or Capture Photo", "फ़ोटो चुनें या खींचें")}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    capture="user"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] || null;
-                      setAvatarFile(f);
-                      setAvatarError(null);
-                      if (f) {
-                        const url = URL.createObjectURL(f);
-                        setAvatarPreview(url);
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-
-              {avatarError && (
-                <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                  {avatarError}
-                </p>
-              )}
-
-              <div className="mt-5 flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="h-10 cursor-pointer rounded-xl border border-[var(--border)] px-4 text-xs font-semibold text-[var(--fg-muted)] hover:bg-[var(--surface-muted)]"
-                >
-                  {t("Sign Out", "लॉग आउट")}
-                </button>
-                <button
-                  type="button"
-                  disabled={!avatarFile || avatarUploading}
-                  onClick={async () => {
-                    if (!avatarFile) return;
-                    setAvatarUploading(true);
-                    setAvatarError(null);
-                    try {
-                      const fd = new FormData();
-                      fd.append("file", avatarFile);
-                      const res = await fetch("/api/profile/avatar", { method: "POST", body: fd });
-                      const d = await res.json();
-                      if (!res.ok) {
-                        setAvatarError(d.error || t("Upload failed. Please try another photo.", "अपलोड विफल। कृपया दूसरी फ़ोटो चुनें।"));
-                        return;
-                      }
-                      const nextUser = { ...user, avatarUrl: d.avatarUrl };
-                      setUser(nextUser);
-                      try { sessionStorage.setItem("vc_user_cache", JSON.stringify(nextUser)); } catch {}
-                    } catch {
-                      setAvatarError(t("Network error while uploading photo.", "फ़ोटो अपलोड करते समय नेटवर्क त्रुटि।"));
-                    } finally {
-                      setAvatarUploading(false);
-                    }
-                  }}
-                  className="h-10 flex-1 cursor-pointer rounded-xl bg-[#1E3A8A] px-4 text-sm font-semibold text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {avatarUploading ? t("Uploading…", "अपलोड हो रहा है…") : t("Save Photo & Continue", "फ़ोटो सहेजें और आगे बढ़ें")}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
     </div>
   );
 }
