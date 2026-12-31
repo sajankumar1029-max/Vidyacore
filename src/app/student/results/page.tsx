@@ -69,6 +69,8 @@ function ResultsInner() {
       };
     };
     comparison: { batchAverage: number; topperScore: number; participants: number };
+    solutionsReleased?: boolean;
+    releaseAtLabel?: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -202,7 +204,11 @@ function ResultsInner() {
         <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
           {pendingList.map((pr) => (
             <div key={pr.attemptId}>
-              {t("Submitted:", "जमा:")} <strong>{pr.testTitle}</strong> — {t(`result publishes automatically after ${pr.releaseAtLabel}.`, `परिणाम ${pr.releaseAtLabel} के बाद स्वतः प्रकाशित होगा।`)}
+              <strong>{pr.testTitle}</strong> —{" "}
+              {t(
+                `your result is available now. Answer key & detailed solutions unlock automatically after ${pr.releaseAtLabel}.`,
+                `आपका परिणाम तुरंत उपलब्ध है। उत्तर-कुंजी और विस्तृत हल ${pr.releaseAtLabel} के बाद स्वतः खुलेंगे।`
+              )}
             </div>
           ))}
         </div>
@@ -249,9 +255,33 @@ function ResultsInner() {
         </Card>
       </div>
 
-      {/* Step-by-step solutions */}
+      {/* Step-by-step solutions (strictly locked until exam end time) */}
       <Card className="mt-6 p-5">
-        <h2 className="mb-4 text-base font-bold">{t("Question-wise Review & Solutions", "प्रश्न-वार समीक्षा एवं विस्तृत हल")}</h2>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold">{t("Question-wise Review & Solutions", "प्रश्न-वार समीक्षा एवं विस्तृत हल")}</h2>
+          {detail.solutionsReleased === false && (
+            <Badge variant="amber">
+              <Clock className="h-3 w-3" />{" "}
+              {t(`Unlocks after ${detail.releaseAtLabel || "exam ends"}`, `${detail.releaseAtLabel || "परीक्षा समाप्त होने"} के बाद खुलेगा`)}
+            </Badge>
+          )}
+        </div>
+        {detail.solutionsReleased === false ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-6 text-center dark:border-amber-900 dark:bg-amber-950/25">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+              <Clock className="h-5 w-5" />
+            </div>
+            <p className="mt-3 text-sm font-bold text-amber-950 dark:text-amber-100">
+              {t("Answer Key & Solutions Locked Until Exam Ends", "परीक्षा समाप्त होने तक उत्तर-कुंजी व हल लॉक हैं")}
+            </p>
+            <p className="mx-auto mt-1 max-w-lg text-xs leading-relaxed text-amber-900/80 dark:text-amber-200/80">
+              {t(
+                `Your score, accuracy, and ranking are displayed immediately above. To keep the exam fair for all students, correct answers and step-by-step solutions will unlock automatically after ${detail.releaseAtLabel || "the exam time is over"}.`,
+                `आपका स्कोर, सटीकता और रैंक ऊपर तुरंत दिखा दिया गया है। परीक्षा की निष्पक्षता बनाए रखने के लिए सही उत्तर और विस्तृत हल ${detail.releaseAtLabel || "परीक्षा समय समाप्त होने"} के बाद स्वतः खुलेंगे।`
+              )}
+            </p>
+          </div>
+        ) : (
         <div className="space-y-4">
           {detail.attempt.test.sections.flatMap((sec) => sec.questions).map((tq, idx) => {
             const q = tq.question;
@@ -310,6 +340,7 @@ function ResultsInner() {
             );
           })}
         </div>
+        )}
       </Card>
     </>
   );

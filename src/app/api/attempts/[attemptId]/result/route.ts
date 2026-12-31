@@ -46,23 +46,12 @@ export async function GET(
 
   const releaseAt = getResultReleaseAt(meta.test);
   const released = isTestResultReleased(meta.test);
+  const isStaff = user.role !== "STUDENT" && user.role !== "PARENT";
+  const solutionsReleased = isStaff || released;
 
   // Lazily auto-publish & notify parents ONCE when exam end time has passed
   if (released && !meta.test.resultsPublished) {
     await publishDueTestResults(meta.test.id);
-  }
-
-  if (!released && (user.role === "STUDENT" || user.role === "PARENT")) {
-    return NextResponse.json({
-      pending: true,
-      resultPublished: false,
-      attemptId: meta.id,
-      testTitle: meta.test.title,
-      submittedAt: meta.submittedAt,
-      releaseAt: releaseAt?.toISOString() ?? null,
-      releaseAtLabel: formatResultDateTime(releaseAt),
-      message: `Exam submitted! Results will be published automatically after ${formatResultDateTime(releaseAt)}.`,
-    });
   }
 
   const attempt = await prisma.testAttempt.findUnique({
@@ -104,11 +93,44 @@ export async function GET(
     allScores.length > 0 ? Math.round((allScores.reduce((a, b) => a + b, 0) / allScores.length) * 10) / 10 : 0;
   const topperScore = allScores.length > 0 ? Math.max(...allScores) : 0;
 
+  // Server-side anti-leak: strip answer keys, per-question correctness, and solutions
+  // until the exam end time has passed for students and parents.
+  const sanitizedAttempt = solutionsReleased
+    ? attempt
+    : {
+        ...attempt,
+        answers: attempt.answers.map((a) => ({
+          ...a,
+          isCorrect: null,
+          marksAwarded: null,
+        })),
+        test: {
+          ...attempt.test,
+          sections: attempt.test.sections.map((sec) => ({
+            ...sec,
+            questions: sec.questions.map((tq) => ({
+              ...tq,
+              question: {
+                ...tq.question,
+                numericalAnswer: null,
+                solution: null,
+                options: tq.question.options.map((o) => ({
+                  ...o,
+                  isCorrect: false,
+                })),
+              },
+            })),
+          })),
+        },
+      };
+
   return NextResponse.json({
     pending: false,
-    resultPublished: released,
+    resultPublished: true,
+    solutionsReleased,
     releaseAt: releaseAt?.toISOString() ?? null,
-    attempt,
+    releaseAtLabel: formatResultDateTime(releaseAt),
+    attempt: sanitizedAttempt,
     comparison: {
       batchAverage,
       topperScore,

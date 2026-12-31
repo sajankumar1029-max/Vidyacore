@@ -78,26 +78,40 @@ export async function POST(
       await publishDueTestResults(attempt.test.id);
       return NextResponse.json({
         resultPublished: true,
+        solutionsReleased: true,
         releaseAt: releaseAt?.toISOString() ?? null,
+        releaseAtLabel: formatResultDateTime(releaseAt),
         result,
       });
     }
 
-    // Exam is still running — send neutral confirmation ONLY (no marks/rank leaked!)
+    // Exam is still running: student gets their RESULT immediately,
+    // while answers & detailed solutions unlock after the exam time is over.
     const whenText = formatResultDateTime(releaseAt);
     await sendNotification({
       userId: user.id,
-      type: "TEST_ANNOUNCED",
-      title: `Exam Submitted: ${attempt.test.title}`,
-      message: `Your answers are saved. Result will be published automatically after ${whenText}.`,
+      type: "TEST_RESULT",
+      title: `Result Ready: ${attempt.test.title}`,
+      message: `Score: ${result.totalMarks}/${result.maxMarks} (${result.percentage}%). Answer key & solutions will unlock after ${whenText}.`,
       linkUrl: `/student/results?attemptId=${attemptId}`,
+    });
+
+    return NextResponse.json({
+      resultPublished: true,
+      solutionsReleased: false,
+      pendingSolutions: true,
+      releaseAt: releaseAt?.toISOString() ?? null,
+      releaseAtLabel: whenText,
+      result,
+      message: `Result is ready! Answer key and detailed solutions will be unlocked automatically after ${whenText}.`,
     });
   }
 
   return NextResponse.json({
     resultPublished: false,
+    solutionsReleased: false,
     pending: true,
     releaseAt: releaseAt?.toISOString() ?? null,
-    message: `Exam submitted! Your result will be published automatically after ${formatResultDateTime(releaseAt)}.`,
+    message: `Exam submitted! Your responses are saved.`,
   });
 }

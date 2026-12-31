@@ -64,7 +64,9 @@ export async function GET() {
     },
     orderBy: { evaluatedAt: "asc" },
   });
-  const results = allResults.filter((r) => isTestResultReleased(r.test));
+  // Students receive their RESULT immediately after submitting an exam;
+  // answers & step-by-step solutions unlock automatically after exam end time.
+  const results = allResults;
   const pendingResults = allResults
     .filter((r) => !isTestResultReleased(r.test))
     .map((r) => {
