@@ -19,6 +19,7 @@ import {
   getPdfRenderScale,
   loadPdfDocument,
 } from "./pdfjs-client";
+import { cleanCanvasBackground } from "./diagram-cropper";
 
 /** Fast text peek of pages 1-2 (no canvas rendering) to auto-detect Answer Key / Solution PDFs. */
 export async function peekPdfHeaderText(file: File): Promise<string> {
@@ -311,7 +312,17 @@ function trimCropBounds(
   const data = ctx.getImageData(rx, ry, rw, rh).data;
   const isInk = (x: number, y: number) => {
     const i = (y * rw + x) * 4;
-    return data[i + 3] > 25 && (data[i] < 242 || data[i + 1] < 242 || data[i + 2] < 242);
+    if (data[i + 3] <= 25) return false;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    // Ignore bright faint pastel/gray watermarks when finding real question margins
+    if (lum >= 200 && minC >= 145) return false;
+    if (lum >= 182 && maxC - minC < 12) return false;
+    return lum < 200 || (maxC - minC >= 40 && minC < 130);
   };
 
   let minY = 0;
@@ -393,13 +404,14 @@ function canvasSliceToBlob(
   const out = document.createElement("canvas");
   out.width = sw;
   out.height = sh;
-  const octx = out.getContext("2d");
+  const octx = out.getContext("2d", { willReadFrequently: true });
   if (!octx) {
     return Promise.reject(new Error("Canvas context unavailable"));
   }
   octx.fillStyle = "#FFFFFF";
   octx.fillRect(0, 0, sw, sh);
   octx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  cleanCanvasBackground(octx, sw, sh);
   return canvasToCrispBlob(out);
 }
 

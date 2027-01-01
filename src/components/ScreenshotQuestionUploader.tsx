@@ -30,7 +30,11 @@ import {
   sortQuestionsForExam,
 } from "@/lib/question-parser";
 import { attachOriginalPdfRef } from "@/lib/pdfjs-client";
-import { cropDiagramFromImageUrl, cropExactBoxFromImageUrl } from "@/lib/diagram-cropper";
+import {
+  cropDiagramFromImageUrl,
+  cropExactBoxFromImageUrl,
+  stripTextBandsFromImageUrl,
+} from "@/lib/diagram-cropper";
 import {
   PrintedPdfPaperBuilder,
   PrintedQuestionRow,
@@ -286,9 +290,11 @@ export function ScreenshotQuestionUploader({
   const [expandedEditors, setExpandedEditors] = useState<Record<number, boolean>>({});
   const [showRefCropIds, setShowRefCropIds] = useState<Record<number, boolean>>({});
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [cleaningDiagramIds, setCleaningDiagramIds] = useState<Record<number, boolean>>({});
   const [cropModal, setCropModal] = useState<{
     idx: number;
     box: [number, number, number, number];
+    cleanBg: boolean;
     saving: boolean;
   } | null>(null);
 
@@ -304,7 +310,42 @@ export function ScreenshotQuestionUploader({
             Math.max(100, Math.min(1000, Math.round(d.diagramBox[3]))),
           ]
         : [200, 50, 820, 950];
-    setCropModal({ idx, box: initBox, saving: false });
+    setCropModal({ idx, box: initBox, cleanBg: true, saving: false });
+  };
+
+  const handleCleanDiagram = async (idx: number) => {
+    const d = drafts[idx];
+    const src = (d?.imageUrl || d?.diagramOnlyUrl || "").split("?")[0];
+    if (!d || !src) return;
+    setCleaningDiagramIds((p) => ({ ...p, [idx]: true }));
+    setError(null);
+    try {
+      const blob = await stripTextBandsFromImageUrl(src, true);
+      if (!blob) {
+        setError(t("Could not clean background for this diagram.", "इस चित्र का बैकग्राउंड साफ नहीं हो सका।"));
+        return;
+      }
+      const uploadedUrl = await uploadCroppedImage(
+        blob,
+        "png",
+        `diagram_clean_${Date.now()}_${Math.floor(Math.random() * 1000)}`
+      );
+      updateDraft(idx, {
+        hasDiagram: true,
+        diagramOnlyUrl: uploadedUrl,
+        imageUrl: uploadedUrl,
+      });
+      setInfo(
+        t(
+          `Q${idx + 1}: Removed watermark background & stray top/bottom text!`,
+          `Q${idx + 1}: वॉटरमार्क बैकग्राउंड और ऊपर/नीचे का अतिरिक्त टेक्स्ट हटाया गया!`
+        )
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to clean diagram.");
+    } finally {
+      setCleaningDiagramIds((p) => ({ ...p, [idx]: false }));
+    }
   };
 
   const applyManualCrop = async () => {
@@ -318,7 +359,7 @@ export function ScreenshotQuestionUploader({
     setCropModal((prev) => (prev ? { ...prev, saving: true } : null));
     setError(null);
     try {
-      const blob = await cropExactBoxFromImageUrl(src, cropModal.box);
+      const blob = await cropExactBoxFromImageUrl(src, cropModal.box, cropModal.cleanBg);
       if (!blob) {
         setError(t("Could not crop diagram from this image.", "इस छवि से चित्र क्रॉप नहीं हो सका।"));
         setCropModal((prev) => (prev ? { ...prev, saving: false } : null));
@@ -2469,6 +2510,18 @@ export function ScreenshotQuestionUploader({
                                 {t("Diagram / Figure", "आकृति / चित्र")}
                               </span>
                               <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(cleaningDiagramIds[idx])}
+                                  onClick={() => void handleCleanDiagram(idx)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                                  title={t("Remove background watermark & stray top/bottom text", "वॉटरमार्क बैकग्राउंड और ऊपर/नीचे का टेक्स्ट हटाएँ")}
+                                >
+                                  <Wand2 className="h-3 w-3" />{" "}
+                                  {cleaningDiagramIds[idx]
+                                    ? t("Cleaning…", "साफ़ हो रहा है…")
+                                    : t("Clean BG", "बैकग्राउंड हटाएँ")}
+                                </button>
                                 {d.sourceCropUrl && (
                                   <button
                                     type="button"
@@ -3037,6 +3090,21 @@ export function ScreenshotQuestionUploader({
                   />
                 </label>
               </div>
+
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/20 dark:text-emerald-200">
+                <input
+                  type="checkbox"
+                  checked={cropModal.cleanBg}
+                  onChange={(e) =>
+                    setCropModal((p) => (p ? { ...p, cleanBg: e.target.checked } : null))
+                  }
+                  className="h-4 w-4 accent-emerald-600"
+                />
+                {t(
+                  "Remove background watermark / tinted logo automatically (pure white background)",
+                  "वॉटरमार्क बैकग्राउंड / रंगीन लोगो स्वतः हटाएँ (साफ़ सफ़ेद बैकग्राउंड)"
+                )}
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-muted)]/40 px-5 py-3">
