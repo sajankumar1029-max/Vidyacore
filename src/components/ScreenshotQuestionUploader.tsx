@@ -1022,7 +1022,18 @@ export function ScreenshotQuestionUploader({
         );
         try {
           const solFd = new FormData();
-          for (const sf of detectedSolutionFiles) solFd.append("files", sf);
+          const { extractFullPdfTextColumnAware } = await import("@/lib/pdf-visual-splitter");
+          const extractedSolParts: string[] = [];
+          for (const sf of detectedSolutionFiles) {
+            solFd.append("files", sf);
+            if (sf.type === "application/pdf" || sf.name.toLowerCase().endsWith(".pdf")) {
+              const colTxt = await extractFullPdfTextColumnAware(sf);
+              if (colTxt.trim()) extractedSolParts.push(colTxt.trim());
+            }
+          }
+          if (extractedSolParts.length > 0) {
+            solFd.append("text", extractedSolParts.join("\n\n"));
+          }
           const solRes = await fetch("/api/questions/parse-solutions", {
             method: "POST",
             body: solFd,
@@ -1389,8 +1400,17 @@ export function ScreenshotQuestionUploader({
     );
     try {
       const fd = new FormData();
-      arr.forEach((f) => fd.append("files", f));
-      if (solText.trim()) fd.append("text", solText.trim());
+      const { extractFullPdfTextColumnAware } = await import("@/lib/pdf-visual-splitter");
+      const textParts: string[] = [];
+      if (solText.trim()) textParts.push(solText.trim());
+      for (const f of arr) {
+        fd.append("files", f);
+        if (f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
+          const colTxt = await extractFullPdfTextColumnAware(f);
+          if (colTxt.trim()) textParts.push(colTxt.trim());
+        }
+      }
+      if (textParts.length > 0) fd.append("text", textParts.join("\n\n"));
       const res = await fetch("/api/questions/parse-solutions", {
         method: "POST",
         body: fd,

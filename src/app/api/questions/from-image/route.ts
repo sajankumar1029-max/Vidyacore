@@ -114,7 +114,8 @@ async function extractPdfTextServerless(buffer: Buffer): Promise<string> {
   try {
     const { extractText, getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(new Uint8Array(buffer));
-    const { text } = await extractText(pdf, { mergePages: true });
+    const { text } = await extractText(pdf, { mergePages: false });
+    if (Array.isArray(text)) return text.join("\n\n");
     return typeof text === "string" ? text : String(text || "");
   } catch (err) {
     console.warn("unpdf extraction warning:", err);

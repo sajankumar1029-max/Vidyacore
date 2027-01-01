@@ -111,7 +111,8 @@ async function extractPdfText(buffer: Buffer): Promise<string> {
   try {
     const { extractText, getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(new Uint8Array(buffer));
-    const { text } = await extractText(pdf, { mergePages: true });
+    const { text } = await extractText(pdf, { mergePages: false });
+    if (Array.isArray(text)) return text.join("\n\n");
     return typeof text === "string" ? text : String(text || "");
   } catch {
     return "";
@@ -184,16 +185,23 @@ export async function POST(req: NextRequest) {
 
       // PDF Answer Key / Solution booklet
       if (ext === ".pdf" || file.type === "application/pdf") {
-        // Try fast text extraction first
+        const preExtractedCount =
+          Object.keys(answers).length + Object.keys(solutions).length;
+        // If browser column-aware pdfjs already extracted rich answers & solutions, keep them immediately!
+        if (preExtractedCount >= 3 && Object.keys(solutions).length >= 1) {
+          engines.push("COLUMN_PDF_PARSER");
+          continue;
+        }
+        // Try server text extraction preserving page breaks
         const pdfText = await extractPdfText(buf);
         const textBundle = pdfText ? parseAnswerAndSolutionBundle(pdfText) : { answers: {}, solutions: {} };
-        const textCount = Object.keys(textBundle.answers).length + Object.keys(textBundle.solutions).length;
+        const textSolCount = Object.keys(textBundle.solutions).length;
+        const textTotal = Object.keys(textBundle.answers).length + textSolCount;
 
-        // If scanned PDF OR very few entries extracted OR math looks sparse, also try Gemini Vision AI
-        if (process.env.GEMINI_API_KEY && (textCount < 2 || buf.length < 4 * 1024 * 1024)) {
+        // Use Gemini Vision AI only when scanned / image-only / very few solutions found
+        if (process.env.GEMINI_API_KEY && (textTotal < 2 || (textSolCount === 0 && buf.length < 3 * 1024 * 1024))) {
           const aiRes = await extractSolutionsWithGemini(buf, "application/pdf");
           if (aiRes) {
-            // Text parser provides base; Gemini Vision cleanly upgrades math LaTeX & answers!
             Object.assign(answers, textBundle.answers, aiRes.answers);
             Object.assign(solutions, textBundle.solutions, aiRes.solutions);
             engines.push("GEMINI_PDF_AI");

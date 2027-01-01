@@ -899,6 +899,26 @@ function extractAnswerKeySection(rawText: string): {
 }
 
 /**
+ * Returns true if a line looks like a standard MCQ / Assertion-Reason / Statement option
+ * choice (e.g. "2. Both (A) and (R) are true but (R) is NOT the correct explanation of (A).")
+ * so splitters NEVER turn options into separate fake question cards.
+ */
+export function isOptionChoiceLine(rawLine: string): boolean {
+  const t = normalizeDevanagariDigits(String(rawLine || "").trim())
+    .replace(/^(?:[\(\[]?[1-4A-Da-dक-घ][\)\].:\-]\s+)/, "")
+    .trim();
+  if (!t) return false;
+  return (
+    /^(?:both\s*(?:\(?\s*[aA]\s*\)?|assertion)|assertion\s*\(?\s*[aA]\s*\)?\s+is|reason\s*\(?\s*[rR]\s*\)?\s+is|\(?\s*[aA]\s*\)?\s+is\s+(?:true|false|correct|incorrect)|both\s+statement\s*[\-\s]*(?:i|1)\s+and|statement\s*[\-\s]*(?:i|1)\s+is\s+(?:true|false|correct|incorrect)|both\s+\(?[1-4a-d]\)?\s+and\s+\(?[1-4a-d]\)?|neither\s+\(?[1-4a-d]\)?\s+nor|none\s+of\s+(?:the\s+above|these)|all\s+of\s+(?:the\s+above|these)|only\s+(?:statement\s*)?(?:i|ii|1|2|\([a-d]\))\s*(?:is|are|\b))/i.test(
+      t
+    ) ||
+    /^(?:\(?\s*[aA]\s*\)?\s*(?:और|तथा)\s*\(?\s*[rR]\s*\)?\s*दोनों|\(?\s*[aA]\s*\)?\s*(?:सत्य|असत्य|सही|गलत)\s*है|कथन\s*(?:I|II|1|2)\s*(?:और|तथा|सत्य|असत्य|सही|गलत)|उपर्युक्त\s*में\s*से\s*(?:कोई\s*नहीं|सभी))/i.test(
+      t
+    )
+  );
+}
+
+/**
  * Splits a block of numbered Solutions / Hints & Solutions into per-question
  * `solutionText` and optional inline answer entries (e.g. "1. (B) Since F=ma...").
  */
@@ -908,27 +928,40 @@ function parseSolutionItemsBlock(block: string): {
 } {
   const solutions: Record<number, string> = {};
   const answerEntries: Record<number, AnswerKeyEntry> = {};
-  const normalized = normalizeDevanagariDigits(block).trim();
+  let normalized = normalizeDevanagariDigits(block).trim();
   if (!normalized) return { solutions, answerEntries };
 
-  const startRe =
-    /(?:^|\n)\s*(?:(?:Q(?:ue(?:s|stion)?)?|Sol(?:ution)?|Ans(?:wer)?|प्रश्न|प्र|हल)\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|(\d{1,3})\s*[\).:\-]\s+)/gi;
+  // Re-insert line breaks when PDF text extraction collapsed inline markers onto one line
+  // e.g. "...= 5 m/s. Sol. 2: ..." or "...= 6 N. Q2. (C) ..." or "...(A). 2. (C) ..."
+  normalized = normalized
+    .replace(/([\.?!\)\]])\s+((?:Sol(?:ution)?|Hint|Explanation|Q(?:ue(?:s|stion)?)?|Ans(?:wer)?)\s*\.?\s*\d{1,3}\s*[\).:\-])/gi, "$1\n$2")
+    .replace(/([\.?!\)\]])\s+(\d{1,3}\s*[\).:\-]\s*(?:Ans(?:wer)?\s*\.?\s*)?[\(\[]\s*[A-Da-d1-4क-घ](?:\s*[,;&]\s*[A-Da-d1-4क-घ]){0,3}\s*[\)\]])/gi, "$1\n$2")
+    .replace(/([^\n])\s+(Sol(?:ution)?\s*\.?\s*\d{1,3}\s*[\).:\-])/gi, "$1\n$2");
 
-  const matches: Array<{ qNum: number; index: number; end: number }> = [];
+  const startRe =
+    /(?:^|\n)\s*(?:(?:Q(?:ue(?:s|stion)?)?|Sol(?:ution)?|Hint|Explanation|Ans(?:wer)?|प्रश्न|प्र|हल|व्याख्या)\.?\s*(\d{1,3})\s*(?:[\).:\-]\s*|\s+)|(\d{1,3})\s*[\).:\-]\s*(?=[A-Za-z\(\[$\u0900-\u097F\-]))/gi;
+
+  const matches: Array<{ qNum: number; index: number; end: number; isExplicit: boolean }> = [];
   let sm: RegExpExecArray | null;
   while ((sm = startRe.exec(normalized)) !== null) {
     const qNum = Number(sm[1] || sm[2]);
+    const isExplicit = Boolean(sm[1]);
     if (qNum >= 1 && qNum <= 250) {
-      matches.push({ qNum, index: sm.index, end: sm.index + sm[0].length });
+      matches.push({ qNum, index: sm.index, end: sm.index + sm[0].length, isExplicit });
     }
   }
 
-  // Require monotonically sensible grouping: ignore numbers that look like step bullets inside a solution
+  // Require monotonically sensible grouping: ignore numbered step bullets inside a solution
   const filtered: typeof matches = [];
   for (let i = 0; i < matches.length; i++) {
     const cur = matches[i];
     const prev = filtered[filtered.length - 1];
-    if (!prev || cur.qNum >= prev.qNum || (cur.qNum === 1 && prev.qNum > 5)) {
+    if (
+      !prev ||
+      cur.qNum > prev.qNum ||
+      (cur.isExplicit && cur.qNum >= prev.qNum) ||
+      (cur.qNum === 1 && prev.qNum > 5)
+    ) {
       filtered.push(cur);
     }
   }
@@ -937,9 +970,10 @@ function parseSolutionItemsBlock(block: string): {
     const cur = filtered[i];
     const nextStart = i < filtered.length - 1 ? filtered[i + 1].index : normalized.length;
     let content = normalized.slice(cur.end, nextStart).trim();
-    // Strip leading "(B)" / "Ans: (B)" / "[A, C]" / "Sol:" inside the solution item
+
+    // Strip leading "Ans. (B)" / "(2)" / "[A, C]" / "Ans: 5" (even across newlines!)
     const leadAnsRe =
-      /^(?:(?:ans(?:wer)?|key|correct|उत्तर)\s*[:=\-]?\s*)?[\(\[]\s*([A-Da-dकखगघ](?:\s*[,;&]\s*[A-Da-dकखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*[\)\]]\s*(?:[\.:\-]\s*)?/i;
+      /^(?:(?:ans(?:wer)?|key|correct|उत्तर)\s*\.?\s*[:=\-]?\s*)?[\(\[]\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*[\)\]]\s*(?:[\.:\-]\s*|\n\s*)?/i;
     const lam = leadAnsRe.exec(content);
     if (lam) {
       const parsedEntry = parseAnswerTokenValue(lam[1]);
@@ -949,7 +983,7 @@ function parseSolutionItemsBlock(block: string): {
       content = content.slice(lam[0].length).trim();
     } else {
       const leadInlineAnsRe =
-        /^(?:ans(?:wer)?|उत्तर)\s*[:=\-]\s*([A-Da-dकखगघ](?:\s*[,;&]\s*[A-Da-dकखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*(?:[\.;\n]\s*|$)/i;
+        /^(?:ans(?:wer)?|उत्तर)\s*\.?\s*[:=\-]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*(?:[\.;\n]\s*|$)/i;
       const liam = leadInlineAnsRe.exec(content);
       if (liam) {
         const parsedEntry = parseAnswerTokenValue(liam[1]);
@@ -957,9 +991,10 @@ function parseSolutionItemsBlock(block: string): {
         content = content.slice(liam[0].length).trim();
       }
     }
-    // Strip leading "Sol:" / "Solution:" / "हल:" prefix after extracting answer
+
+    // Strip leading "Sol." / "Sol:" / "Solution:" / "Hint:" / "हल:" prefix (also if followed by newline)
     content = content
-      .replace(/^(?:sol(?:ution)?|explanation|hint|हल|व्याख्या)\s*[:=\-]\s*/i, "")
+      .replace(/^(?:sol(?:ution)?|explanation|hint|हल|व्याख्या)\s*\.?\s*[:=\-]?\s*/i, "")
       .split("\n")
       .filter((ln) => !isNoiseLine(ln))
       .join("\n")
@@ -977,7 +1012,7 @@ function parseSolutionItemsBlock(block: string): {
 
 /**
  * Extracts a trailing "Hints & Solutions" / "Solutions" / "Explanations" / "हल" section
- * from a combined Question + Solution paper.
+ * from a combined Question + Solution paper (even when PDF text collapsed the header newline!).
  */
 function extractSolutionsSection(rawText: string): {
   bodyText: string;
@@ -985,7 +1020,7 @@ function extractSolutionsSection(rawText: string): {
   answerEntries: Record<number, AnswerKeyEntry>;
 } {
   const solHeaderRe =
-    /(?:^|\n)\s*(?:hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:answer\s*key|answers)|solutions?|explanations?|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल|हल)\s*[:\-]?\s*\n([\s\S]{6,})$/i;
+    /(?:^|\n)\s*(?:hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answer\s*key|answers)|solutions?|explanations?|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल|हल)\s*[:\-]?\s*(?:\n|\s+)([\s\S]{6,})$/i;
   const m = solHeaderRe.exec(rawText);
   if (!m) return { bodyText: rawText, solutions: {}, answerEntries: {} };
 
@@ -1341,7 +1376,8 @@ export function splitBulkQuestionText(
         current !== null &&
         qNum >= 1 &&
         qNum <= 4 &&
-        (hasInlineOpt2 ||
+        (isOptionChoiceLine(t) ||
+          hasInlineOpt2 ||
           hasInlineOpt3 ||
           (/^\s*\d\s*[\).\]]/.test(normLine) &&
             current.qNum !== null &&

@@ -5,6 +5,7 @@ import {
   detectSectionQuestionType,
   detectSectionSubject,
   isNoiseLine,
+  isOptionChoiceLine,
   isSectionHeaderLine,
   normalizeDevanagariDigits,
   normalizeMathText,
@@ -38,6 +39,59 @@ export async function peekPdfHeaderText(file: File): Promise<string> {
         if (txt) parts.push(txt);
       }
       return parts.join("\n\n").slice(0, 6000);
+    } finally {
+      await destroy();
+    }
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Extracts full text across all pages (up to 35) of an Answer Key / Solutions PDF
+ * using coordinate-aware line grouping & 2-column detection (NO canvas rendering, super fast!).
+ */
+export async function extractFullPdfTextColumnAware(file: File): Promise<string> {
+  try {
+    const ab = await file.arrayBuffer();
+    const { pdfjs, doc, destroy } = await loadPdfDocument(new Uint8Array(ab));
+    try {
+      const pageTexts: string[] = [];
+      const limit = Math.min(doc.numPages, 35);
+      for (let p = 1; p <= limit; p++) {
+        const page = await doc.getPage(p);
+        const vp = page.getViewport({ scale: 1.5 });
+        const tc = await page.getTextContent();
+        const boxes: TextBox[] = [];
+        for (const item of tc.items as Array<{
+          str?: string;
+          transform?: number[];
+          width?: number;
+          height?: number;
+        }>) {
+          if (!item.str || !item.transform) continue;
+          const tx = pdfjs.Util.transform(vp.transform, item.transform);
+          const h = Math.max(6, Math.hypot(tx[2], tx[3]) || (item.height || 10) * 1.5);
+          const x = tx[4];
+          const baselineY = tx[5];
+          const y = baselineY - h * 0.88;
+          const w = Math.max(1, (item.width || item.str.length * 4) * 1.5);
+          boxes.push({ str: item.str, x, y, w, h, baselineY });
+        }
+        if (boxes.length === 0) continue;
+        const colSplitX = detectTwoColumnSplit(boxes, vp.width, vp.height);
+        const cols = colSplitX
+          ? [
+              boxes.filter((b) => b.x + b.w * 0.5 < colSplitX),
+              boxes.filter((b) => b.x + b.w * 0.5 >= colSplitX),
+            ]
+          : [boxes];
+        const colTexts = cols
+          .map((c) => groupIntoLines(c).map((ln) => ln.text).join("\n").trim())
+          .filter(Boolean);
+        if (colTexts.length > 0) pageTexts.push(colTexts.join("\n"));
+      }
+      return pageTexts.join("\n\n");
     } finally {
       await destroy();
     }
@@ -644,27 +698,38 @@ export async function extractVisualPdfQuestions(
         const afterNum = normText.slice(m[0].length).trim();
         if (afterNum.length < 2 && li + 1 >= contentLines.length) continue;
 
-        // Avoid splitting inside numeric option runs ("1. Carbon 2. Silicon..." or "1) ... 2) ... 3) ... 4) ...")
+        // Avoid splitting inside numeric option runs ("1. Carbon 2. Silicon...", "2. Both (A) and (R) are true...", "(3) (A) is true...")
         const looksPrefixed = /^(?:Q|प्र|प्रश्न|Que)/i.test(ln.text.trim());
+        if (!looksPrefixed && isOptionChoiceLine(normText)) {
+          continue;
+        }
         const looksBareNumOption = !looksPrefixed && /^\d{1,2}\s*[\).\]]/.test(normText) && qNum >= 1 && qNum <= 4;
         const hasInlineOpt2 = !looksPrefixed && /\s2\s*[\).\]]/.test(normText);
         const prevAnchor = anchors[anchors.length - 1];
         const refNum = prevAnchor ? prevAnchor.qNum : lastQNum;
-        if (looksBareNumOption && prevAnchor && hasInlineOpt2) {
+        if (looksBareNumOption && (prevAnchor || refNum > 0) && hasInlineOpt2) {
           continue;
         }
         if (looksBareNumOption && prevAnchor && qNum <= prevAnchor.qNum && qNum !== 1 && !sawSectionReset) {
           continue;
         }
-        // Also guard against "1) 5 m/s" or "1. 5 m/s" immediately following a question stem
-        if (looksBareNumOption && prevAnchor && qNum === 1 && li - prevAnchor.lineIdx <= 4 && !sawSectionReset) {
-          const nextLineNorm = normalizeDevanagariDigits((contentLines[li + 1]?.text || "").trim());
-          if (/^2\s*[\).\]]/.test(nextLineNorm)) continue;
+        // Guard against "1) 5 m/s" or "1. Both (A) and (R)..." following a question stem (up to 14 lines for Assertion-Reason!)
+        if (looksBareNumOption && prevAnchor && qNum === 1 && li - prevAnchor.lineIdx <= 14 && !sawSectionReset) {
+          const next1 = normalizeDevanagariDigits((contentLines[li + 1]?.text || "").trim());
+          const next2 = normalizeDevanagariDigits((contentLines[li + 2]?.text || "").trim());
+          if (
+            /^2\s*[\).\]]/.test(next1) ||
+            /^2\s*[\).\]]/.test(next2) ||
+            isOptionChoiceLine(next1) ||
+            isOptionChoiceLine(normText)
+          ) {
+            continue;
+          }
         }
 
         if (!looksPrefixed && refNum > 0) {
-          // Allow restarting at Q1 on a new section / fresh page / after a section banner
-          const allowRestart = qNum === 1 && (li === 0 || !prevAnchor || sawSectionReset || li > 1);
+          // Only allow restarting at Q1 after a section header reset OR at the start of a fresh document/section — NEVER mid-question!
+          const allowRestart = qNum === 1 && (sawSectionReset || (!prevAnchor && lastQNum === 0));
           if (qNum <= refNum && !allowRestart) continue;
           // Reject absurd jumps like jumping from Q2 to Q99 on a random figure label
           if (qNum > refNum + 25) continue;
