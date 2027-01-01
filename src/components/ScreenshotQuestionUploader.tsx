@@ -151,10 +151,18 @@ export function ScreenshotQuestionUploader({
   const [ocrHint, setOcrHint] = useState<string | null>(null);
   const [activeField, setActiveField] = useState<{ idx: number; kind: "prompt" | "option" | "solution"; label?: string } | null>(null);
   const solFileRef = useRef<HTMLInputElement | null>(null);
+  const topSolFileRef = useRef<HTMLInputElement | null>(null);
+  const [solDragging, setSolDragging] = useState(false);
   const [solPanelOpen, setSolPanelOpen] = useState(false);
   const [solText, setSolText] = useState("");
   const [solBusy, setSolBusy] = useState(false);
   const [solAutoArrange, setSolAutoArrange] = useState(true);
+  const [stagedSolBundle, setStagedSolBundle] = useState<{
+    answers: Record<string, AnswerKeyEntry>;
+    solutions: Record<string, string>;
+    fileNames: string[];
+    engine?: string;
+  } | null>(null);
   const [expandedSolutions, setExpandedSolutions] = useState<Record<number, boolean>>({});
   const [rangeFrom, setRangeFrom] = useState("1");
   const [rangeTo, setRangeTo] = useState("");
@@ -1086,6 +1094,52 @@ export function ScreenshotQuestionUploader({
         }
       }
 
+      // Also apply any Answer Key / Solutions already staged in Step 2 (uploaded BEFORE the Question Paper!)
+      let stagedMatchedNote = "";
+      if (stagedSolBundle) {
+        const sAns = stagedSolBundle.answers;
+        const sSol = stagedSolBundle.solutions;
+        let sAnsCnt = 0;
+        let sSolCnt = 0;
+        for (let i = 0; i < collected.length; i++) {
+          const cur = collected[i];
+          const qNum = getDraftQuestionNumber(cur.fileName, i);
+          const fallbackNum = i + 1;
+          const entry = sAns[qNum] ?? sAns[String(qNum)] ?? sAns[fallbackNum] ?? sAns[String(fallbackNum)];
+          const solTxt = sSol[qNum] ?? sSol[String(qNum)] ?? sSol[fallbackNum] ?? sSol[String(fallbackNum)];
+          if (entry) {
+            const updated = applyAnswerKeyEntry(
+              {
+                prompt: cur.prompt,
+                type: (cur.type || "SINGLE_CHOICE") as Parameters<typeof applyAnswerKeyEntry>[0]["type"],
+                difficulty: (cur.difficulty || "MEDIUM") as Parameters<typeof applyAnswerKeyEntry>[0]["difficulty"],
+                subjectHint: cur.subjectName || "General",
+                medium: cur.medium,
+                options: cur.options,
+                numericalAnswer: cur.numericalAnswer,
+                solutionText: cur.solutionText,
+              },
+              entry
+            );
+            collected[i] = {
+              ...cur,
+              type: updated.type,
+              options: updated.options,
+              numericalAnswer: updated.numericalAnswer,
+            };
+            sAnsCnt++;
+          }
+          if (solTxt && solTxt.trim()) {
+            collected[i] = { ...collected[i], solutionText: solTxt.trim() };
+            sSolCnt++;
+            autoSolMatched++;
+          }
+        }
+        if (sAnsCnt > 0 || sSolCnt > 0) {
+          stagedMatchedNote = ` · Applied Step 2 Key/Solutions (${sAnsCnt} answer(s) & ${sSolCnt} solution(s))!`;
+        }
+      }
+
       const cSingle = collected.filter((c) => c.type === "SINGLE_CHOICE").length;
       const cMulti = collected.filter((c) => c.type === "MULTIPLE_CHOICE").length;
       const cInt = collected.filter((c) => c.type === "INTEGER").length;
@@ -1109,9 +1163,9 @@ export function ScreenshotQuestionUploader({
         setExpandedSolutions((prev) => ({ ...prev, ...expPatch }));
       }
       const solMatchedSuffix =
-        detectedSolutionFiles.length > 0
+        (detectedSolutionFiles.length > 0
           ? ` · Auto-detected "${autoSolNoteNames}" as Solutions (matched ${autoAnsMatched} answer(s) & ${autoSolMatched} solution(s))!`
-          : "";
+          : "") + stagedMatchedNote;
 
       if (pdfFiles.length > 0 && collected.some((c) => c.ocrEngine === "PDF_VISUAL_CROP")) {
         const cropCount = collected.filter((c) => c.ocrEngine === "PDF_VISUAL_CROP").length;
@@ -1375,11 +1429,32 @@ export function ScreenshotQuestionUploader({
         setError(String(data.error || "Could not parse solutions."));
         return;
       }
-      applySolutionBundle(
-        (data.answers as Record<string, AnswerKeyEntry>) || {},
-        (data.solutions as Record<string, string>) || {},
-        String(data.engine || "")
-      );
+      const parsedAnswers = (data.answers as Record<string, AnswerKeyEntry>) || {};
+      const parsedSolutions = (data.solutions as Record<string, string>) || {};
+      const ansCnt = Object.keys(parsedAnswers).length;
+      const solCnt = Object.keys(parsedSolutions).length;
+      const eng = String(data.engine || "");
+      setStagedSolBundle({
+        answers: parsedAnswers,
+        solutions: parsedSolutions,
+        fileNames: ["Pasted text"],
+        engine: eng,
+      });
+      if (drafts.length > 0) {
+        applySolutionBundle(parsedAnswers, parsedSolutions, eng);
+      } else {
+        setSolPanelOpen(false);
+        if (ansCnt === 0 && solCnt === 0) {
+          setError(t("No numbered answers or solutions detected in pasted text.", "पेस्ट किए गए टेक्स्ट में कोई क्रमांकित उत्तर या हल नहीं मिला।"));
+        } else {
+          setInfo(
+            t(
+              `Saved ${ansCnt} answer(s) & ${solCnt} solution(s) in Step 2! Now upload your Question Paper in Step 1 and they will attach automatically.`,
+              `चरण 2 में ${ansCnt} उत्तर व ${solCnt} हल तैयार हैं! अब चरण 1 में प्रश्न-पत्र अपलोड करें — वे अपने आप जुड़ जाएंगे।`
+            )
+          );
+        }
+      }
     } catch {
       setError(t("Network error while matching solutions.", "हल मिलान के दौरान नेटवर्क त्रुटि।"));
     } finally {
@@ -1394,8 +1469,8 @@ export function ScreenshotQuestionUploader({
     setError(null);
     setInfo(
       t(
-        `Reading & matching Answer Key / Solutions from ${arr.length} file(s)…`,
-        `${arr.length} फ़ाइल से उत्तर-कुंजी और हल पढ़ा व जोड़ा जा रहा है…`
+        `Reading Answer Key / Solutions from ${arr.length} file(s)…`,
+        `${arr.length} फ़ाइल से उत्तर-कुंजी और हल पढ़ा जा रहा है…`
       )
     );
     try {
@@ -1420,16 +1495,41 @@ export function ScreenshotQuestionUploader({
         setError(String(data.error || "Could not parse solution file."));
         return;
       }
-      applySolutionBundle(
-        (data.answers as Record<string, AnswerKeyEntry>) || {},
-        (data.solutions as Record<string, string>) || {},
-        String(data.engine || "")
-      );
+      const parsedAnswers = (data.answers as Record<string, AnswerKeyEntry>) || {};
+      const parsedSolutions = (data.solutions as Record<string, string>) || {};
+      const ansCnt = Object.keys(parsedAnswers).length;
+      const solCnt = Object.keys(parsedSolutions).length;
+      const eng = String(data.engine || "");
+      const fileNames = arr.map((f) => f.name);
+      setStagedSolBundle({
+        answers: parsedAnswers,
+        solutions: parsedSolutions,
+        fileNames,
+        engine: eng,
+      });
+      if (drafts.length > 0) {
+        applySolutionBundle(parsedAnswers, parsedSolutions, eng);
+      } else if (ansCnt === 0 && solCnt === 0) {
+        setError(
+          t(
+            `Could not detect numbered answers or solutions in "${fileNames.join(", ")}". Try another PDF/image or paste text directly.`,
+            `"${fileNames.join(", ")}" में कोई क्रमांकित उत्तर या हल नहीं मिला। कृपया दूसरी फ़ाइल चुनें या सीधे टेक्स्ट पेस्ट करें।`
+          )
+        );
+      } else {
+        setInfo(
+          t(
+            `Ready! Loaded ${ansCnt} answer(s) & ${solCnt} solution(s) from "${fileNames.join(", ")}". Now upload your Question Paper in Step 1 and everything will match automatically!`,
+            `तैयार! "${fileNames.join(", ")}" से ${ansCnt} उत्तर व ${solCnt} हल लोड हो गए। अब चरण 1 में प्रश्न-पत्र अपलोड करें — सब अपने आप जुड़ जाएगा!`
+          )
+        );
+      }
     } catch {
       setError(t("Network error while uploading solution file.", "हल फ़ाइल अपलोड करते समय नेटवर्क त्रुटि।"));
     } finally {
       setSolBusy(false);
       if (solFileRef.current) solFileRef.current.value = "";
+      if (topSolFileRef.current) topSolFileRef.current.value = "";
     }
   };
 
@@ -1518,6 +1618,7 @@ export function ScreenshotQuestionUploader({
         );
       });
       setDrafts([]);
+      setStagedSolBundle(null);
       setSaveProgress(null);
     } catch (e) {
       setError(
@@ -1569,121 +1670,284 @@ export function ScreenshotQuestionUploader({
         />
       ) : (
       <>
-      {/* Universal Dropzone / Camera / Paste Area */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          uploadFiles(Array.from(e.dataTransfer.files || []));
-        }}
-        className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
-          dragging
-            ? "border-[#1E3A8A] bg-blue-50/70 dark:bg-blue-950/30"
-            : "border-[var(--border)] bg-[var(--surface-muted)]/35"
-        }`}
-      >
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#1E3A8A] dark:bg-blue-950/60 dark:text-blue-300">
-          <FileUp className="h-5 w-5" />
-        </div>
-        <p className="mt-2.5 text-sm font-bold text-[var(--fg)]">
-          {uploading
-            ? uploadStatus || t("Extracting & auto-arranging questions…", "प्रश्न निकाले और व्यवस्थित किए जा रहे हैं…")
-            : t(
-                "Upload Photo, Screenshot, PDF, Word (.docx), Excel/CSV, PPT or any file",
-                "फ़ोटो, स्क्रीनशॉट, PDF, Word (.docx), Excel/CSV, PPT या कोई भी फ़ाइल अपलोड करें"
-              )}
-        </p>
-        <p className="mt-1 text-xs text-[var(--fg-muted)]">
-          {t(
-            "Automatically separates every question with its own A/B/C/D options (or value box for Integer/Numerical) — ready to mark answers and build a test paper.",
-            "हर प्रश्न और उसके विकल्प (A/B/C/D) स्वतः अलग किए जाते हैं और पूर्णांक/संख्यात्मक प्रश्नों के लिए मान लिखने का बॉक्स मिलता है।"
-          )}
-        </p>
-
-        {/* PDF Mode Switch — Separate Each Question default (keeps crisp lossless math + options under every Q!) */}
-        <div className="mt-3 inline-flex flex-wrap justify-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
-          <button
-            type="button"
-            onClick={() => setPdfMode("visual")}
-            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
-              pdfMode === "visual"
-                ? "bg-[#1E3A8A] text-white"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
-          >
-            {t("Separate Each Question (Crop + Options)", "हर प्रश्न अलग करें (क्रॉप + विकल्प)")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setPdfMode("exact")}
-            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
-              pdfMode === "exact"
-                ? "bg-[#1E3A8A] text-white"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
-          >
-            {t("Full Printed Pages", "पूरे मूल पृष्ठ")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setPdfMode("text")}
-            className={`cursor-pointer rounded-lg px-3 py-1 transition-colors ${
-              pdfMode === "text"
-                ? "bg-[#1E3A8A] text-white"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
-          >
-            {t("Extract Text Only", "केवल टेक्स्ट निकालें")}
-          </button>
-        </div>
-        {pdfMode === "text" && (
-          <p className="mt-2 max-w-xl rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+      {/* Dedicated 2-Section Uploader: (1) Question Paper  |  (2) Answer Key & Solutions / Hints */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* SECTION 1: QUESTION PAPER */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            uploadFiles(Array.from(e.dataTransfer.files || []));
+          }}
+          className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center transition-colors lg:col-span-7 ${
+            dragging
+              ? "border-[#1E3A8A] bg-blue-50/70 dark:bg-blue-950/30"
+              : "border-[var(--border)] bg-[var(--surface-muted)]/35"
+          }`}
+        >
+          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#1E3A8A]/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:bg-blue-950 dark:text-blue-300">
+            {t("Step 1 · Question Paper", "चरण 1 · प्रश्न-पत्र")}
+          </span>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#1E3A8A] dark:bg-blue-950/60 dark:text-blue-300">
+            <FileUp className="h-5 w-5" />
+          </div>
+          <p className="mt-2 text-sm font-bold text-[var(--fg)]">
+            {uploading
+              ? uploadStatus || t("Extracting & auto-arranging questions…", "प्रश्न निकाले और व्यवस्थित किए जा रहे हैं…")
+              : t(
+                  "Upload Question Paper (PDF, Photo, Word, Excel)",
+                  "प्रश्न-पत्र अपलोड करें (PDF, फ़ोटो, Word, Excel)"
+                )}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
             {t(
-              "Note: Text-only mode drops diagrams and may distort formulas/matrices. For Maths, Physics, Chemistry & Hindi papers, use “Separate Each Question (Crop + Options)”.",
-              "नोट: केवल टेक्स्ट मोड में चित्र हट जाते हैं और गणितीय सूत्र बिगड़ सकते हैं। गणित/विज्ञान/हिंदी प्रश्न-पत्रों के लिए 'हर प्रश्न अलग करें (क्रॉप + विकल्प)' चुनें।"
+              "Separates every question with A/B/C/D options (or value box for Integer/Numerical).",
+              "हर प्रश्न और उसके विकल्प (A/B/C/D) स्वतः अलग किए जाते हैं।"
             )}
           </p>
-        )}
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            disabled={uploading}
-            onClick={() => fileRef.current?.click()}
-          >
-            <FileText className="h-4 w-4" /> {t("Choose Files (Photo / PDF / Word / Any)", "फ़ाइल चुनें (फ़ोटो / PDF / Word / अन्य)")}
-          </Button>
-          <label className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--surface-muted)]">
-            <Camera className="h-4 w-4" /> {t("Take Photo", "कैमरा से फ़ोटो लें")}
+
+          {/* PDF Mode Switch */}
+          <div className="mt-3 inline-flex flex-wrap justify-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setPdfMode("visual")}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 transition-colors ${
+                pdfMode === "visual"
+                  ? "bg-[#1E3A8A] text-white"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              {t("Separate Each Q", "हर प्रश्न अलग करें")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPdfMode("exact")}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 transition-colors ${
+                pdfMode === "exact"
+                  ? "bg-[#1E3A8A] text-white"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              {t("Full Printed Pages", "पूरे मूल पृष्ठ")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPdfMode("text")}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 transition-colors ${
+                pdfMode === "text"
+                  ? "bg-[#1E3A8A] text-white"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              {t("Text Only", "केवल टेक्स्ट")}
+            </button>
+          </div>
+          {pdfMode === "text" && (
+            <p className="mt-2 max-w-md rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[10px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+              {t(
+                "Note: Text-only mode drops diagrams. For Maths, Physics, Chemistry & Hindi, use “Separate Each Q”.",
+                "नोट: केवल टेक्स्ट मोड में चित्र हट जाते हैं। गणित/विज्ञान/हिंदी के लिए 'हर प्रश्न अलग करें' चुनें।"
+              )}
+            </p>
+          )}
+          <div className="mt-3.5 flex flex-wrap justify-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+            >
+              <FileText className="h-4 w-4" /> {t("Upload Question Paper", "प्रश्न-पत्र चुनें")}
+            </Button>
+            <label className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--surface-muted)]">
+              <Camera className="h-4 w-4" /> {t("Take Photo", "कैमरा")}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) uploadFiles(Array.from(e.target.files));
+                  e.target.value = "";
+                }}
+              />
+            </label>
             <input
+              ref={fileRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
-              capture="environment"
+              multiple
+              accept={ACCEPT_ALL_FILES}
               className="hidden"
               onChange={(e) => {
                 if (e.target.files) uploadFiles(Array.from(e.target.files));
                 e.target.value = "";
               }}
             />
-          </label>
-          <input
-            ref={fileRef}
-            type="file"
-            multiple
-            accept={ACCEPT_ALL_FILES}
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files) uploadFiles(Array.from(e.target.files));
-              e.target.value = "";
-            }}
-          />
+          </div>
+        </div>
+
+        {/* SECTION 2: DEDICATED ANSWER KEY & SOLUTIONS / HINTS */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setSolDragging(true);
+          }}
+          onDragLeave={() => setSolDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setSolDragging(false);
+            if (e.dataTransfer.files?.length) {
+              void handleUploadSolutionFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center transition-colors lg:col-span-5 ${
+            solDragging
+              ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/35"
+              : stagedSolBundle
+              ? "border-emerald-400 bg-emerald-50/40 dark:border-emerald-800 dark:bg-emerald-950/20"
+              : "border-indigo-300/80 bg-indigo-50/25 dark:border-indigo-900/70 dark:bg-indigo-950/15"
+          }`}
+        >
+          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+            {t("Step 2 · Optional", "चरण 2 · वैकल्पिक")}
+          </span>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+            <BookOpenCheck className="h-5 w-5" />
+          </div>
+          <p className="mt-2 text-sm font-bold text-[var(--fg)]">
+            {solBusy
+              ? t("Reading Answer Key & Solutions…", "उत्तर-कुंजी और हल पढ़ा जा रहा है…")
+              : t("Answer Key, Solutions & Hints", "उत्तर-कुंजी, हल व संकेत")}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
+            {t(
+              "Upload separately here — NEVER mixed as questions. Works before OR after uploading the Question Paper.",
+              "यहाँ अलग से अपलोड करें — प्रश्न-पत्र में कभी मिक्स नहीं होगा। पहले या बाद में कभी भी अपलोड करें।"
+            )}
+          </p>
+
+          {stagedSolBundle && (
+            <div className="mt-2.5 w-full rounded-xl border border-emerald-200 bg-white/90 px-3 py-2 text-[11px] font-semibold text-emerald-800 dark:border-emerald-900 dark:bg-slate-900/70 dark:text-emerald-200">
+              <p className="flex items-center justify-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                {t(
+                  `Ready: ${Object.keys(stagedSolBundle.answers).length} Answer(s) · ${Object.keys(stagedSolBundle.solutions).length} Solution(s)`,
+                  `तैयार: ${Object.keys(stagedSolBundle.answers).length} उत्तर · ${Object.keys(stagedSolBundle.solutions).length} हल`
+                )}
+              </p>
+              {stagedSolBundle.fileNames.length > 0 && (
+                <p className="mt-0.5 truncate text-[10px] font-normal text-[var(--fg-muted)]">
+                  {stagedSolBundle.fileNames.join(", ")}
+                </p>
+              )}
+              <div className="mt-1.5 flex justify-center gap-1.5">
+                {drafts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applySolutionBundle(
+                        stagedSolBundle.answers,
+                        stagedSolBundle.solutions,
+                        stagedSolBundle.engine
+                      )
+                    }
+                    className="cursor-pointer rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700"
+                  >
+                    {t("Re-Apply to Questions", "प्रश्नों पर पुनः लागू करें")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setStagedSolBundle(null)}
+                  className="cursor-pointer rounded-md border border-slate-300 px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                >
+                  {t("Clear", "हटाएँ")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="mt-3.5 flex flex-wrap justify-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              loading={solBusy}
+              onClick={() => topSolFileRef.current?.click()}
+              className="bg-indigo-700 text-white hover:bg-indigo-800"
+            >
+              <FileUp className="h-4 w-4" />
+              {t("Upload Answer Key / Solutions", "उत्तर-कुंजी / हल फ़ाइल चुनें")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setSolPanelOpen((v) => !v)}
+            >
+              {t("Paste Text", "टेक्स्ट पेस्ट करें")}
+            </Button>
+            <input
+              ref={topSolFileRef}
+              type="file"
+              multiple
+              accept={ACCEPT_ALL_FILES}
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handleUploadSolutionFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </div>
         </div>
       </div>
+
+      {/* Inline Paste Solution Panel when opened before questions are uploaded */}
+      {solPanelOpen && drafts.length === 0 && (
+        <div className="space-y-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
+              {t("Paste Answer Key or Hints & Solutions", "उत्तर-कुंजी या हल व संकेत पेस्ट करें")}
+            </p>
+            <button
+              type="button"
+              onClick={() => setSolPanelOpen(false)}
+              className="cursor-pointer rounded-lg p-1 text-indigo-700 hover:bg-indigo-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <Textarea
+            rows={4}
+            value={solText}
+            onChange={(e) => setSolText(e.target.value)}
+            placeholder={t(
+              "Paste like:\n1. (B) Using F = ma, a = 5 m/s²\n2. (A, C) Both statements are correct\n3. 13",
+              "यहाँ पेस्ट करें, जैसे:\n1. (B) F = ma से, a = 5 m/s²\n2. (A, C) दोनों कथन सही हैं\n3. 13"
+            )}
+            className="bg-[var(--surface)] font-mono text-xs"
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setSolPanelOpen(false)}>
+              {t("Close", "बंद करें")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              loading={solBusy}
+              disabled={!solText.trim()}
+              onClick={handleMatchSolutionText}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {t("Stage Key & Solutions", "उत्तर-कुंजी व हल तैयार रखें")}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {info && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
