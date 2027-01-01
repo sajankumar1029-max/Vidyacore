@@ -137,6 +137,10 @@ export function ScreenshotQuestionUploader({
   const { t } = useLang();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [drafts, setDrafts] = useState<ScreenshotDraftItem[]>([]);
+  const draftsRef = useRef<ScreenshotDraftItem[]>([]);
+  useEffect(() => {
+    draftsRef.current = drafts;
+  }, [drafts]);
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [pdfMode, setPdfMode] = useState<"visual" | "exact" | "text">("visual");
@@ -580,6 +584,52 @@ export function ScreenshotQuestionUploader({
     };
   };
 
+  const mergeTranscribedPreservingAnswers = (
+    latest: ScreenshotDraftItem,
+    fresh: ScreenshotDraftItem
+  ): ScreenshotDraftItem => {
+    const latestHasCorrect = latest.options.some((o) => o.isCorrect);
+    const freshHasCorrect = fresh.options.some((o) => o.isCorrect);
+    const latestHasSol = Boolean(latest.solutionText && latest.solutionText.trim());
+    const freshHasSol = Boolean(fresh.solutionText && fresh.solutionText.trim());
+
+    const isLatestNum = latest.type === "INTEGER" || latest.type === "NUMERICAL";
+    const latestHasNumAns =
+      isLatestNum &&
+      latest.numericalAnswer !== null &&
+      latest.numericalAnswer !== undefined &&
+      Number.isFinite(latest.numericalAnswer);
+
+    // If Step 2 or the teacher already marked an answer on `latest`, NEVER let an older AI snapshot wipe it!
+    const nextType = latestHasNumAns
+      ? latest.type
+      : latestHasCorrect && (fresh.type === "INTEGER" || fresh.type === "NUMERICAL")
+      ? latest.type
+      : fresh.type;
+    const isNextNum = nextType === "INTEGER" || nextType === "NUMERICAL";
+    const nextOptions = isNextNum
+      ? []
+      : !freshHasCorrect && latestHasCorrect
+      ? (fresh.options.length > 0 ? fresh.options : latest.options).map((o) => {
+          const prevOpt = latest.options.find((lo) => lo.label === o.label);
+          return { ...o, isCorrect: Boolean(prevOpt?.isCorrect) };
+        })
+      : fresh.options;
+
+    return {
+      ...fresh,
+      type: nextType,
+      options: nextOptions,
+      numericalAnswer:
+        isNextNum
+          ? latestHasNumAns
+            ? latest.numericalAnswer
+            : fresh.numericalAnswer
+          : null,
+      solutionText: latestHasSol ? latest.solutionText : freshHasSol ? fresh.solutionText : "",
+    };
+  };
+
   const handleTranscribeSingle = async (idx: number) => {
     const target = drafts[idx];
     if (!target || !(target.sourceCropUrl || target.imageUrl)) return;
@@ -591,7 +641,11 @@ export function ScreenshotQuestionUploader({
         setError(result.error);
         return;
       }
-      setDrafts((prev) => prev.map((d, i) => (i === idx ? result.item : d)));
+      setDrafts((prev) =>
+        prev.map((d, i) =>
+          i === idx ? mergeTranscribedPreservingAnswers(d, result.item) : d
+        )
+      );
       setInfo(
         result.item.hasDiagram
           ? t(
@@ -635,7 +689,7 @@ export function ScreenshotQuestionUploader({
             setTranscribingIds((p) => ({ ...p, [i]: true }));
             try {
               const r = await transcribeOneItem(drafts[i]);
-              return { i, r };
+              return { i, fileName: drafts[i]?.fileName, r };
             } finally {
               setTranscribingIds((p) => ({ ...p, [i]: false }));
             }
@@ -649,9 +703,14 @@ export function ScreenshotQuestionUploader({
         }
         setDrafts((prev) => {
           const copy = [...prev];
-          for (const { i, r } of results) {
-            if (!r.error && copy[i]) {
-              copy[i] = r.item;
+          for (const { i, fileName, r } of results) {
+            if (r.error) continue;
+            const matchIdx =
+              fileName && copy[i]?.fileName !== fileName
+                ? copy.findIndex((c) => c.fileName === fileName)
+                : i;
+            if (matchIdx >= 0 && copy[matchIdx]) {
+              copy[matchIdx] = mergeTranscribedPreservingAnswers(copy[matchIdx], r.item);
               if (r.item.hasDiagram) diagCount++;
             }
           }
@@ -1248,7 +1307,7 @@ export function ScreenshotQuestionUploader({
                   setTranscribingIds((p) => ({ ...p, [globalIdx]: true }));
                   try {
                     const r = await transcribeOneItem(item);
-                    return { globalIdx, r };
+                    return { globalIdx, fileName: item.fileName, r };
                   } finally {
                     setTranscribingIds((p) => ({ ...p, [globalIdx]: false }));
                   }
@@ -1263,9 +1322,14 @@ export function ScreenshotQuestionUploader({
 
               setDrafts((prev) => {
                 const copy = [...prev];
-                for (const { globalIdx, r } of results) {
-                  if (!r.error && copy[globalIdx]) {
-                    copy[globalIdx] = r.item;
+                for (const { globalIdx, fileName, r } of results) {
+                  if (r.error) continue;
+                  const matchIdx =
+                    fileName && copy[globalIdx]?.fileName !== fileName
+                      ? copy.findIndex((c) => c.fileName === fileName)
+                      : globalIdx;
+                  if (matchIdx >= 0 && copy[matchIdx]) {
+                    copy[matchIdx] = mergeTranscribedPreservingAnswers(copy[matchIdx], r.item);
                   }
                 }
                 return copy;
@@ -1377,16 +1441,20 @@ export function ScreenshotQuestionUploader({
     solutions: Record<string | number, string>,
     engineLabel?: string
   ) => {
+    const currentDrafts = draftsRef.current;
     let ansMatched = 0;
     let solMatched = 0;
-    const expandedNext: Record<number, boolean> = {};
 
-    setDrafts((prev) => {
-      const updated = prev.map((d, idx) => {
+    const applyToList = (list: ScreenshotDraftItem[]) => {
+      let localAns = 0;
+      let localSol = 0;
+      const updated = list.map((d, idx) => {
         const qNum = getDraftQuestionNumber(d.fileName, idx);
         const fallbackNum = idx + 1;
-        const ansEntry = answers[qNum] ?? answers[String(qNum)] ?? answers[fallbackNum] ?? answers[String(fallbackNum)];
-        const solRaw = solutions[qNum] ?? solutions[String(qNum)] ?? solutions[fallbackNum] ?? solutions[String(fallbackNum)];
+        const ansEntry =
+          answers[qNum] ?? answers[String(qNum)] ?? answers[fallbackNum] ?? answers[String(fallbackNum)];
+        const solRaw =
+          solutions[qNum] ?? solutions[String(qNum)] ?? solutions[fallbackNum] ?? solutions[String(fallbackNum)];
 
         let next = d;
         if (ansEntry) {
@@ -1409,21 +1477,28 @@ export function ScreenshotQuestionUploader({
             options: applied.options,
             numericalAnswer: applied.numericalAnswer,
           };
-          ansMatched++;
+          localAns++;
         }
         if (solRaw && solRaw.trim()) {
           next = { ...next, solutionText: solRaw.trim() };
-          solMatched++;
+          localSol++;
         }
         return next;
       });
+      const finalList = solAutoArrange && !transcribingAll ? sortQuestionsForExam(updated) : updated;
+      return { finalList, localAns, localSol };
+    };
 
-      const finalList = solAutoArrange ? sortQuestionsForExam(updated) : updated;
-      finalList.forEach((d, i) => {
-        if (d.solutionText && d.solutionText.trim()) expandedNext[i] = true;
-      });
-      return finalList;
+    const preview = applyToList(currentDrafts);
+    ansMatched = preview.localAns;
+    solMatched = preview.localSol;
+
+    const expandedNext: Record<number, boolean> = {};
+    preview.finalList.forEach((d, i) => {
+      if (d.solutionText && d.solutionText.trim()) expandedNext[i] = true;
     });
+
+    setDrafts((prev) => applyToList(prev).finalList);
 
     if (solMatched > 0) {
       setExpandedSolutions((prev) => ({ ...prev, ...expandedNext }));
@@ -1440,11 +1515,11 @@ export function ScreenshotQuestionUploader({
       setError(null);
       setInfo(
         t(
-          `Perfectly matched ${ansMatched} answer(s) & ${solMatched} solution(s)${
-            solAutoArrange ? " and rearranged by Subject → Type → Difficulty" : ""
+          `Matched ${ansMatched} answer(s) & ${solMatched} solution(s)${
+            solAutoArrange && !transcribingAll ? " and rearranged by Subject → Type → Difficulty" : ""
           }${engineLabel ? ` (${engineLabel})` : ""}!`,
           `${ansMatched} उत्तर और ${solMatched} हल सफलतापूर्वक जोड़े गए${
-            solAutoArrange ? " और विषय/प्रकार अनुसार क्रमबद्ध किए गए" : ""
+            solAutoArrange && !transcribingAll ? " और विषय/प्रकार अनुसार क्रमबद्ध किए गए" : ""
           }!`
         )
       );
@@ -1481,7 +1556,7 @@ export function ScreenshotQuestionUploader({
         fileNames: ["Pasted text"],
         engine: eng,
       });
-      if (drafts.length > 0) {
+      if (draftsRef.current.length > 0) {
         applySolutionBundle(parsedAnswers, parsedSolutions, eng);
       } else {
         setSolPanelOpen(false);
@@ -1490,7 +1565,7 @@ export function ScreenshotQuestionUploader({
         } else {
           setInfo(
             t(
-              `Saved ${ansCnt} answer(s) & ${solCnt} solution(s) in Step 2! Now upload your Question Paper in Step 1 and they will attach automatically.`,
+              `Saved ${ansCnt} answer(s) & ${solCnt} solution(s) in Step 2! Upload your Question Paper in Step 1 to attach them automatically.`,
               `चरण 2 में ${ansCnt} उत्तर व ${solCnt} हल तैयार हैं! अब चरण 1 में प्रश्न-पत्र अपलोड करें — वे अपने आप जुड़ जाएंगे।`
             )
           );
@@ -1548,7 +1623,7 @@ export function ScreenshotQuestionUploader({
         fileNames,
         engine: eng,
       });
-      if (drafts.length > 0) {
+      if (draftsRef.current.length > 0) {
         applySolutionBundle(parsedAnswers, parsedSolutions, eng);
       } else if (ansCnt === 0 && solCnt === 0) {
         setError(
@@ -1685,6 +1760,7 @@ export function ScreenshotQuestionUploader({
           defaultSubjectId={defaultSubjectId}
           defaultMedium={resolvedDefaultMedium}
           saveLabel={saveLabel}
+          initialSolutionBundle={stagedSolBundle}
           onReset={() => {
             revokePreviewUrls();
             setPrintedPdf(null);
@@ -1695,6 +1771,7 @@ export function ScreenshotQuestionUploader({
             await onSave(items);
             revokePreviewUrls();
             setPrintedPdf(null);
+            setStagedSolBundle(null);
           }}
           onSeparateQuestions={
             lastPdfFileRef.current
@@ -1732,7 +1809,9 @@ export function ScreenshotQuestionUploader({
           }`}
         >
           <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#1E3A8A]/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:bg-blue-950 dark:text-blue-300">
-            {t("Step 1 · Question Paper", "चरण 1 · प्रश्न-पत्र")}
+            {drafts.length > 0
+              ? t("Step 1 · Question Paper Loaded ✓", "चरण 1 · प्रश्न-पत्र अपलोड हो गया ✓")
+              : t("Step 1 · Question Paper", "चरण 1 · प्रश्न-पत्र")}
           </span>
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#1E3A8A] dark:bg-blue-950/60 dark:text-blue-300">
             <FileUp className="h-5 w-5" />
@@ -1842,20 +1921,30 @@ export function ScreenshotQuestionUploader({
           onDrop={(e) => {
             e.preventDefault();
             setSolDragging(false);
-            if (e.dataTransfer.files?.length) {
+            if (!uploading && e.dataTransfer.files?.length) {
               void handleUploadSolutionFiles(e.dataTransfer.files);
             }
           }}
-          className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center transition-colors lg:col-span-5 ${
+          className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center transition-all lg:col-span-5 ${
             solDragging
               ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/35"
               : stagedSolBundle
               ? "border-emerald-400 bg-emerald-50/40 dark:border-emerald-800 dark:bg-emerald-950/20"
+              : drafts.length > 0
+              ? "border-indigo-500 bg-indigo-50/60 ring-2 ring-indigo-300/60 dark:border-indigo-600 dark:bg-indigo-950/30"
               : "border-indigo-300/80 bg-indigo-50/25 dark:border-indigo-900/70 dark:bg-indigo-950/15"
           }`}
         >
-          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
-            {t("Step 2 · Optional", "चरण 2 · वैकल्पिक")}
+          <span
+            className={`mb-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+              drafts.length > 0
+                ? "bg-indigo-600 text-white"
+                : "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
+            }`}
+          >
+            {drafts.length > 0
+              ? t("Step 2 · Ready — Upload Now", "चरण 2 · अभी अपलोड करें")
+              : t("Step 2 · Optional", "चरण 2 · वैकल्पिक")}
           </span>
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
             <BookOpenCheck className="h-5 w-5" />
@@ -1866,10 +1955,15 @@ export function ScreenshotQuestionUploader({
               : t("Answer Key, Solutions & Hints", "उत्तर-कुंजी, हल व संकेत")}
           </p>
           <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
-            {t(
-              "Upload separately here — NEVER mixed as questions. Works before OR after uploading the Question Paper.",
-              "यहाँ अलग से अपलोड करें — प्रश्न-पत्र में कभी मिक्स नहीं होगा। पहले या बाद में कभी भी अपलोड करें।"
-            )}
+            {drafts.length > 0
+              ? t(
+                  `Ready to attach answers & solutions to your ${drafts.length} uploaded question(s) — NEVER mixed as questions.`,
+                  `आपके ${drafts.length} प्रश्नों में उत्तर और हल जोड़ने के लिए तैयार — प्रश्न-पत्र में मिक्स नहीं होगा।`
+                )
+              : t(
+                  "Upload separately here after Step 1 (or beforehand) — NEVER mixed as questions.",
+                  "चरण 1 के बाद (या पहले) यहाँ अलग से अपलोड करें — प्रश्न-पत्र में कभी मिक्स नहीं होगा।"
+                )}
           </p>
 
           {stagedSolBundle && (
@@ -2083,7 +2177,8 @@ export function ScreenshotQuestionUploader({
                   accept={ACCEPT_ALL_FILES}
                   className="hidden"
                   onChange={(e) => {
-                    if (e.target.files) handleUploadSolutionFiles(e.target.files);
+                    if (e.target.files) void handleUploadSolutionFiles(e.target.files);
+                    e.target.value = "";
                   }}
                 />
                 <Button
@@ -2602,6 +2697,26 @@ export function ScreenshotQuestionUploader({
                                 </span>
                               </button>
                             ))}
+                          </div>
+                        )}
+
+                        {/* Show matched Solution / Explanation directly in textbook view */}
+                        {d.solutionText && d.solutionText.trim() && (
+                          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 px-3 py-2 text-xs leading-relaxed text-indigo-950 dark:border-indigo-900/50 dark:bg-indigo-950/20 dark:text-indigo-100">
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-indigo-800 dark:text-indigo-300">
+                                <BookOpenCheck className="h-3.5 w-3.5" />
+                                {t("Solution / Explanation", "हल / व्याख्या")}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedEditors((p) => ({ ...p, [idx]: true }))}
+                                className="cursor-pointer text-[10px] font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
+                              >
+                                {t("Edit", "संपादित करें")}
+                              </button>
+                            </div>
+                            <MathText text={d.solutionText} />
                           </div>
                         )}
                       </>

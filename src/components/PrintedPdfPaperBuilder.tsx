@@ -13,9 +13,13 @@ import {
   Sparkles,
   ExternalLink,
   Image as ImageIcon,
+  BookOpenCheck,
+  FileUp,
+  X,
 } from "lucide-react";
-import { Button, Input, Select } from "./ui";
+import { Button, Input, Select, Textarea } from "./ui";
 import { useLang } from "./LanguageContext";
+import { AnswerKeyEntry } from "@/lib/question-parser";
 import type { ScreenshotDraftItem } from "./ScreenshotQuestionUploader";
 
 export interface UploadedPdfPage {
@@ -32,6 +36,7 @@ export interface PrintedQuestionRow {
   selectedOptions: string[];
   numericalAnswer: string;
   subjectId: string;
+  solutionText?: string;
 }
 
 interface SubjectOpt {
@@ -42,6 +47,56 @@ interface SubjectOpt {
 
 const OPTION_LABELS = ["A", "B", "C", "D"] as const;
 
+function applyPrintedAnswerKey(
+  currentRows: PrintedQuestionRow[],
+  answers: Record<string | number, AnswerKeyEntry>,
+  solutions: Record<string | number, string>
+): { rows: PrintedQuestionRow[]; ansMatched: number; solMatched: number } {
+  let ansMatched = 0;
+  let solMatched = 0;
+  const nextRows = currentRows.map((r, idx) => {
+    const qNo = r.qNum || idx + 1;
+    const ans =
+      answers[qNo] ?? answers[String(qNo)] ?? answers[idx + 1] ?? answers[String(idx + 1)];
+    const sol =
+      solutions[qNo] ?? solutions[String(qNo)] ?? solutions[idx + 1] ?? solutions[String(idx + 1)];
+    let updated = r;
+    if (ans) {
+      if (ans.kind === "number" && typeof ans.value === "number" && Number.isFinite(ans.value)) {
+        updated = {
+          ...updated,
+          type: ans.isInteger && Number.isInteger(ans.value) ? "INTEGER" : "NUMERICAL",
+          selectedOptions: [],
+          numericalAnswer: String(ans.value),
+        };
+        ansMatched++;
+      } else if (ans.kind === "multi" && ans.labels?.length) {
+        updated = {
+          ...updated,
+          type: "MULTIPLE_CHOICE",
+          selectedOptions: [...ans.labels].sort(),
+          numericalAnswer: "",
+        };
+        ansMatched++;
+      } else if (ans.kind === "single" && ans.labels?.length) {
+        updated = {
+          ...updated,
+          type: "SINGLE_CHOICE",
+          selectedOptions: [ans.labels[0]],
+          numericalAnswer: "",
+        };
+        ansMatched++;
+      }
+    }
+    if (sol && sol.trim()) {
+      updated = { ...updated, solutionText: sol.trim() };
+      solMatched++;
+    }
+    return updated;
+  });
+  return { rows: nextRows, ansMatched, solMatched };
+}
+
 export function PrintedPdfPaperBuilder({
   fileName,
   pages,
@@ -51,6 +106,7 @@ export function PrintedPdfPaperBuilder({
   defaultMedium,
   saveLabel,
   originalPdfUrl,
+  initialSolutionBundle,
   onSave,
   onReset,
   onSeparateQuestions,
@@ -63,12 +119,26 @@ export function PrintedPdfPaperBuilder({
   defaultMedium: "ENGLISH" | "HINDI";
   saveLabel?: string;
   originalPdfUrl?: string | null;
+  initialSolutionBundle?: {
+    answers: Record<string, AnswerKeyEntry>;
+    solutions: Record<string, string>;
+    fileNames: string[];
+  } | null;
   onSave: (items: ScreenshotDraftItem[]) => Promise<void>;
   onReset: () => void;
   onSeparateQuestions?: () => void;
 }) {
   const { t } = useLang();
-  const [rows, setRows] = useState<PrintedQuestionRow[]>(initialRows);
+  const [rows, setRows] = useState<PrintedQuestionRow[]>(() => {
+    if (initialSolutionBundle) {
+      return applyPrintedAnswerKey(
+        initialRows,
+        initialSolutionBundle.answers,
+        initialSolutionBundle.solutions
+      ).rows;
+    }
+    return initialRows;
+  });
   const [activePage, setActivePage] = useState<number>(pages[0]?.pageNumber || 1);
   const [activeQIdx, setActiveQIdx] = useState<number>(0);
   const [zoom, setZoom] = useState<number>(100);
@@ -78,6 +148,100 @@ export function PrintedPdfPaperBuilder({
   const [rangeType, setRangeType] = useState<PrintedQuestionRow["type"]>("SINGLE_CHOICE");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [solMsg, setSolMsg] = useState<string | null>(null);
+  const [solBusy, setSolBusy] = useState(false);
+  const [solPasteOpen, setSolPasteOpen] = useState(false);
+  const [solPasteText, setSolPasteText] = useState("");
+  const solInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const handlePrintedSolutionFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setSolBusy(true);
+    setErr(null);
+    setSolMsg(null);
+    try {
+      const fd = new FormData();
+      const { extractFullPdfTextColumnAware } = await import("@/lib/pdf-visual-splitter");
+      const textParts: string[] = [];
+      for (const f of arr) {
+        fd.append("files", f);
+        if (f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
+          const colTxt = await extractFullPdfTextColumnAware(f);
+          if (colTxt.trim()) textParts.push(colTxt.trim());
+        }
+      }
+      if (textParts.length > 0) fd.append("text", textParts.join("\n\n"));
+      const res = await fetch("/api/questions/parse-solutions", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        setErr(String(data.error || "Failed to read Answer Key / Solutions."));
+        return;
+      }
+      const answers = (data.answers as Record<string, AnswerKeyEntry>) || {};
+      const solutions = (data.solutions as Record<string, string>) || {};
+      const result = applyPrintedAnswerKey(rows, answers, solutions);
+      setRows(result.rows);
+      if (result.ansMatched === 0 && result.solMatched === 0) {
+        setErr(
+          t(
+            "No matching question numbers found in this Answer Key / Solutions file.",
+            "इस उत्तर-कुंजी / हल फ़ाइल में कोई मेल खाने वाला प्रश्न क्रमांक नहीं मिला।"
+          )
+        );
+      } else {
+        setSolMsg(
+          t(
+            `Matched ${result.ansMatched} answer(s) & ${result.solMatched} solution(s) from "${arr.map((f) => f.name).join(", ")}"!`,
+            `"${arr.map((f) => f.name).join(", ")}" से ${result.ansMatched} उत्तर और ${result.solMatched} हल जोड़े गए!`
+          )
+        );
+      }
+    } catch {
+      setErr(t("Network error while reading solution file.", "हल फ़ाइल पढ़ते समय नेटवर्क त्रुटि।"));
+    } finally {
+      setSolBusy(false);
+      if (solInputRef.current) solInputRef.current.value = "";
+    }
+  };
+
+  const handlePrintedSolutionPaste = async () => {
+    if (!solPasteText.trim()) return;
+    setSolBusy(true);
+    setErr(null);
+    setSolMsg(null);
+    try {
+      const res = await fetch("/api/questions/parse-solutions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: solPasteText }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErr(String(data.error || "Failed to parse solutions."));
+        return;
+      }
+      const answers = (data.answers as Record<string, AnswerKeyEntry>) || {};
+      const solutions = (data.solutions as Record<string, string>) || {};
+      const result = applyPrintedAnswerKey(rows, answers, solutions);
+      setRows(result.rows);
+      if (result.ansMatched === 0 && result.solMatched === 0) {
+        setErr(t("No matching question numbers found in pasted text.", "पेस्ट किए गए टेक्स्ट में कोई मेल खाने वाला क्रमांक नहीं मिला।"));
+      } else {
+        setSolMsg(
+          t(
+            `Matched ${result.ansMatched} answer(s) & ${result.solMatched} solution(s)!`,
+            `${result.ansMatched} उत्तर और ${result.solMatched} हल जोड़े गए!`
+          )
+        );
+        setSolPasteOpen(false);
+      }
+    } catch {
+      setErr(t("Network error while matching solutions.", "हल मिलान में नेटवर्क त्रुटि।"));
+    } finally {
+      setSolBusy(false);
+    }
+  };
 
   const fallbackSubject =
     subjects.find((s) => s.id === defaultSubjectId) || subjects[0];
@@ -224,7 +388,7 @@ export function PrintedPdfPaperBuilder({
               isCorrect: r.selectedOptions.includes(label),
             })),
         numericalAnswer: isNum && hasNumVal ? Number(r.numericalAnswer) : null,
-        solutionText: "",
+        solutionText: r.solutionText || "",
         ocrEngine: "PDF_EXACT_PRINTED",
         hasDiagram: true,
         hasMath: true,
@@ -244,6 +408,8 @@ export function PrintedPdfPaperBuilder({
       setSaving(false);
     }
   };
+
+  const solAttachedCount = rows.filter((r) => Boolean(r.solutionText && r.solutionText.trim())).length;
 
   return (
     <div className="space-y-4">
@@ -276,6 +442,111 @@ export function PrintedPdfPaperBuilder({
           </button>
         </div>
       </div>
+
+      {/* Step 2 · Upload Answer Key, Solutions & Hints (unlocked after Question Paper!) */}
+      <div className="rounded-2xl border-2 border-dashed border-indigo-300 bg-indigo-50/40 px-4 py-3 dark:border-indigo-800 dark:bg-indigo-950/20">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+              <BookOpenCheck className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <p className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                <span className="rounded-full bg-indigo-200/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-900 dark:bg-indigo-900 dark:text-indigo-100">
+                  {t("Step 2 · Optional", "चरण 2 · वैकल्पिक")}
+                </span>
+                {t("Upload Answer Key, Solutions & Hints", "उत्तर-कुंजी, हल व संकेत अपलोड करें")}
+                {solAttachedCount > 0 && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    {t(`${solAttachedCount}/${rows.length} Solutions`, `${solAttachedCount}/${rows.length} हल`)}
+                  </span>
+                )}
+              </p>
+              <p className="text-[11px] text-indigo-900/75 dark:text-indigo-200/75">
+                {t(
+                  "Auto-fills Single / Multiple / Integer answers & attaches step-by-step solutions to every Q#.",
+                  "हर प्रश्न के सही उत्तर और चरण-दर-चरण हल स्वतः जुड़ जाएंगे।"
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={solInputRef}
+              type="file"
+              multiple
+              accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.docx,.doc,.xlsx,.xls,.csv,.txt,.md,.json,image/*,application/pdf"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handlePrintedSolutionFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <Button
+              type="button"
+              size="sm"
+              loading={solBusy}
+              onClick={() => solInputRef.current?.click()}
+              className="bg-indigo-700 text-white hover:bg-indigo-800"
+            >
+              <FileUp className="h-3.5 w-3.5" />
+              {t("Upload Key / Solutions", "उत्तर-कुंजी / हल चुनें")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setSolPasteOpen((v) => !v)}
+            >
+              {t("Paste Text", "टेक्स्ट पेस्ट करें")}
+            </Button>
+          </div>
+        </div>
+        {solPasteOpen && (
+          <div className="mt-3 space-y-2 border-t border-indigo-200/80 pt-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-indigo-900 dark:text-indigo-200">
+                {t("Paste Answer Key or Hints & Solutions", "उत्तर-कुंजी या हल पेस्ट करें")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSolPasteOpen(false)}
+                className="cursor-pointer rounded p-0.5 text-indigo-700 hover:bg-indigo-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <Textarea
+              rows={3}
+              value={solPasteText}
+              onChange={(e) => setSolPasteText(e.target.value)}
+              placeholder={t("1. (B) Using F=ma...\n2. (A, C) Both true\n3. 12", "1. (B) F=ma से...\n2. (A, C) दोनों सही\n3. 12")}
+              className="bg-[var(--surface)] font-mono text-xs"
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setSolPasteOpen(false)}>
+                {t("Close", "बंद करें")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                loading={solBusy}
+                disabled={!solPasteText.trim()}
+                onClick={handlePrintedSolutionPaste}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {t("Match Answers & Solutions", "उत्तर व हल जोड़ें")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {solMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {solMsg}
+        </div>
+      )}
 
       {err && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
