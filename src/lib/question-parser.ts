@@ -215,6 +215,7 @@ export function isNoiseLine(line: string): boolean {
   if (!t) return true;
   if (/^[\-_=\*\•\.·\s\|/\\]+$/.test(t)) return true;
   if (/^\d{1,3}\s*\/\s*\d{1,3}$/.test(t)) return true;
+  if (/\bpage\.?\s*no\.?\s*\d+/i.test(t) && t.length < 100) return true;
   if (PHONE_LIKE_RE.test(t) && t.length < 110) return true;
   // Never discard lines that clearly start a numbered question
   if (/^(?:Q(?:ue(?:s|stion)?)?\.?\s*\d|प्रश्न\s*\.?\s*\d|प्र\.?\s*\d|\d{1,3}\s*[\).])/i.test(normalizeDevanagariDigits(t))) {
@@ -1053,7 +1054,7 @@ function extractSolutionsSection(rawText: string): {
   answerEntries: Record<number, AnswerKeyEntry>;
 } {
   const solHeaderRe =
-    /(?:^|\n)\s*(?:hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answer\s*key|answers)|solutions?|explanations?|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल|हल)\s*[:\-]?\s*(?:\n|\s+)([\s\S]{6,})$/i;
+    /(?:^|\n)\s*(?:hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answer\s*key|answers)|solutions?(?!\s*(?:of|to|for|exist|are|is|in|satisfy|lies?|can|set|curve|equation)\b)|explanations?|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल|हल)\s*[:\-]?\s*(?:\n|\s+)([\s\S]{6,})$/i;
   const m = solHeaderRe.exec(rawText);
   if (!m) return { bodyText: rawText, solutions: {}, answerEntries: {} };
 
@@ -1078,15 +1079,36 @@ export interface AnswerAndSolutionBundle {
  * Parses a standalone Answer Key and/or Solution file or pasted text (handles
  * pure answer keys like "1-B, 2-A,C, 3-5", pure numbered solutions, or combined
  * "Answer Key + Hints & Solutions" documents).
+ *
+ * Pass `{ requireExplicitSection: true }` when scanning a Question Paper so
+ * the paper's own questions are NEVER copied into `solutions` or misread as answers!
  */
-export function parseAnswerAndSolutionBundle(rawText: string): AnswerAndSolutionBundle {
+export function parseAnswerAndSolutionBundle(
+  rawText: string,
+  opts?: { requireExplicitSection?: boolean }
+): AnswerAndSolutionBundle {
   const normalized = normalizeMathText(rawText);
   if (!normalized) return { answers: {}, solutions: {} };
 
   const { bodyText: afterKey, answerEntries: tableAnswers } = extractAnswerKeySection(normalized);
   const { solutions: secSolutions, answerEntries: secAnswers } = extractSolutionsSection(afterKey);
 
-  // If the whole file is solutions / answer pairs without a header, parse directly!
+  // When scanning a Question Paper for optional trailing Key/Solutions, NEVER fall back
+  // to treating the whole Question Paper itself as solutions!
+  if (opts?.requireExplicitSection) {
+    return {
+      answers: {
+        ...secAnswers,
+        ...tableAnswers,
+      },
+      solutions: {
+        ...secSolutions,
+      },
+    };
+  }
+
+  // If the whole file is solutions / answer pairs without a header, parse directly —
+  // BUT NEVER turn a plain Question Paper (no KEY/SOL/Ans markers, MCQ options present) into fake solutions!
   let directAnswers: Record<number, AnswerKeyEntry> = {};
   let directSolutions: Record<number, string> = {};
   if (
@@ -1094,15 +1116,31 @@ export function parseAnswerAndSolutionBundle(rawText: string): AnswerAndSolution
     Object.keys(secSolutions).length === 0 &&
     Object.keys(secAnswers).length === 0
   ) {
+    const hasExplicitSolOrKeyCue =
+      /(?:^|\n|\s)(?:sol(?:ution)?|key|ans(?:wer)?|hint|explanation|हल|व्याख्या)\s*\.?\s*[:=\-]/i.test(
+        normalized
+      ) ||
+      /(?:^|\n)\s*\d{1,3}\s*[\.\):]\s*\((?:[A-Da-d](?:\s*,\s*[A-Da-d]){0,3}|-?\d+(?:\.\d+)?)\)\s+[A-Za-z$\u0900-\u097F]/m.test(
+        normalized
+      ) ||
+      isSolutionOrKeyDocumentText(normalized);
+    if (!hasExplicitSolOrKeyCue) {
+      return { answers: {}, solutions: {} };
+    }
     const parsedSol = parseSolutionItemsBlock(normalized);
     directSolutions = { ...parsedSol.solutions };
-    // Keep only non-empty solution items that look like actual explanations (not just bare answer letters)
+    directAnswers = { ...parsedSol.answerEntries };
+    // Keep only non-empty solution items that look like actual explanations
+    // (NOT bare answer letters AND NOT un-solved MCQ question blocks with "1)... 2)... 3)... 4)...")
     for (const [k, v] of Object.entries(directSolutions)) {
-      if (v.length < 4 || /^[\(\[]?[A-D1-4क-घ,\s]{1,6}[\)\]]?$/i.test(v)) {
-        delete directSolutions[Number(k)];
+      const qNum = Number(k);
+      const looksLikeUnparsedMcq =
+        /(?:^|\s)1\)\s*[\s\S]{0,80}2\)\s*[\s\S]{0,80}3\)\s*[\s\S]{0,80}4\)/.test(v) &&
+        !directAnswers[qNum];
+      if (v.length < 4 || /^[\(\[]?[A-D1-4क-घ,\s]{1,6}[\)\]]?$/i.test(v) || looksLikeUnparsedMcq) {
+        delete directSolutions[qNum];
       }
     }
-    directAnswers = { ...parsedSol.answerEntries };
     // Only fall back to loose Answer-Key pair scanning when text does NOT look like prose solutions
     // (otherwise words like "2: Both..." or "Q3. Ans:" get misread as options B or A!).
     if (Object.keys(directSolutions).length === 0) {
@@ -1175,34 +1213,37 @@ export function isSolutionOrKeyDocumentText(sampleText: string): boolean {
       head
     );
 
-  // Count genuine MCQ option groups "(A)...(B)...(C)" (rejecting answer-key runs like "5. (A) 6. (D) 7. (B)")
+  // Count genuine MCQ option groups: "(A)...(B)...(C)" OR Narayana-style "1)...2)...3)" (rejecting answer keys)
   const optionGroupMatches =
     full.match(/(?<!\d\.\s*)\([A1क]\)\s*(?!\d+[\.\)])[^\n]{1,60}(?:\n|\s)+(?<!\d\.\s*)\([B2ख]\)\s*(?!\d+[\.\)])[^\n]{1,60}(?:\n|\s)+(?<!\d\.\s*)\([C3ग]\)/gi) || [];
+  const numOptGroupMatches =
+    full.match(/(?:^|\n|\s)1\)\s*[^\n]{1,60}(?:\n|\s)+2\)\s*[^\n]{1,60}(?:\n|\s)+3\)/g) || [];
+  const totalOptGroups = optionGroupMatches.length + numOptGroupMatches.length;
   const questionMarkCount = (full.match(/\?/g) || []).length;
 
   // Count strong solution markers & answer key pairs
   const solMarkerMatches =
-    full.match(/(?:^|\n)\s*(?:sol(?:ution)?|ans(?:wer)?|hint|explanation|हल|व्याख्या)\s*\.?\s*(?:\d{1,3})?\s*[:=\-]/gi) || [];
+    full.match(/(?:^|\n)\s*(?:sol(?:ution)?|ans(?:wer)?|key|hint|explanation|हल|व्याख्या)\s*\.?\s*(?:\d{1,3})?\s*[:=\-]/gi) || [];
   const compactForKeys = full.replace(/\(\s*([A-Da-d])\s*,\s*([A-Da-d](?:\s*,\s*[A-Da-d])*)\s*\)/g, (m) =>
     m.replace(/\s+/g, "")
   );
   const keyPairMatches =
     compactForKeys.match(/\b\d{1,3}\s*[\.\-\):]\s*[\(\[]?(?:[A-Da-d](?:[,;&][A-Da-d]){0,3}|-?\d+(?:\.\d+)?)[\)\]]?(?=\s|$|\n)/g) || [];
   const solAnsLeadMatches =
-    full.match(/(?:^|\n)\s*\d{1,3}\s*[\.\):]\s*\([A-Da-d1-4क-घ,\s]{1,8}\)\s+[A-Za-z$\u0900-\u097F]/gi) || [];
+    full.match(/(?:^|\n)\s*\d{1,3}\s*[\.\):]\s*\([A-Da-d0-9क-घ,\.\s-]{1,8}\)\s+[A-Za-z$\u0900-\u097F]/gi) || [];
 
   // If the top explicitly says "HINTS & SOLUTIONS" / "ANSWER KEY" AND it isn't mostly MCQ question blocks:
-  if (hasTopSolHeader && optionGroupMatches.length <= 1) return true;
+  if (hasTopSolHeader && (totalOptGroups <= 1 || solMarkerMatches.length >= 2)) return true;
 
   // Pure Answer Key sheet (many "1. (B)  2. (C)  3. (A,D)  4. 5" pairs, almost no ? or MCQ option groups)
-  if (keyPairMatches.length >= 5 && optionGroupMatches.length === 0 && questionMarkCount <= 1) {
+  if (keyPairMatches.length >= 5 && totalOptGroups === 0 && questionMarkCount <= 1) {
     return true;
   }
 
-  // Solution booklet without header (lots of "Sol.", "Ans:", or "1. (B) Since..." with very few MCQ option rows)
+  // Solution booklet without header (lots of "Sol.", "Ans:", "KEY:", or "1. (B) Since..." with very few MCQ option rows)
   if (
     (solMarkerMatches.length >= 3 || solAnsLeadMatches.length >= 3) &&
-    optionGroupMatches.length <= 1
+    totalOptGroups <= 1
   ) {
     return true;
   }

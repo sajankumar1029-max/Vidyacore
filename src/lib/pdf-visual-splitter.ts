@@ -965,8 +965,10 @@ export async function extractVisualPdfQuestions(
     await destroy();
   }
 
-  // Extract trailing Answer Key + Hints & Solutions across entire PDF and apply to matched questions!
-  const bundle = parseAnswerAndSolutionBundle(fullDocTextParts.join("\n\n"));
+  // Extract ONLY an explicit trailing Answer Key / Hints & Solutions section (NEVER copy questions into solutions!)
+  const bundle = parseAnswerAndSolutionBundle(fullDocTextParts.join("\n\n"), {
+    requireExplicitSection: true,
+  });
   if (Object.keys(bundle.answers).length > 0 || Object.keys(bundle.solutions).length > 0) {
     for (let i = 0; i < allDrafts.length; i++) {
       const qNum = allDrafts[i].questionNumber;
