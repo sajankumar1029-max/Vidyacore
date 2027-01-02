@@ -2346,9 +2346,42 @@ export function ScreenshotQuestionUploader({
                         `उत्तर-कुंजी अभी वैकल्पिक है (${drafts.length - missingQs.length}/${drafts.length} पूर्ण) — आप अभी सहेज सकते हैं और उत्तर बाद में भी चिह्नित कर सकते हैं।`
                       )}
                 </span>
-                <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
-                  {t(`Solutions: ${solCount}/${drafts.length}`, `हल: ${solCount}/${drafts.length}`)}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(() => {
+                    const nums = Array.from(
+                      new Set(
+                        drafts
+                          .map((d) => {
+                            const m = /#Q(\d{1,3})$/i.exec((d.fileName || "").trim());
+                            return m ? Number(m[1]) : 0;
+                          })
+                          .filter((n) => n >= 1 && n <= 200)
+                      )
+                    ).sort((a, b) => a - b);
+                    if (nums.length >= 5) {
+                      const numSet = new Set(nums);
+                      const maxN = nums[nums.length - 1];
+                      const missing: number[] = [];
+                      for (let k = nums[0]; k <= maxN; k++) {
+                        if (!numSet.has(k)) missing.push(k);
+                      }
+                      if (missing.length > 0 && missing.length <= 12) {
+                        return (
+                          <span className="rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700 dark:bg-red-950 dark:text-red-300">
+                            {t(
+                              `Missing: Q${missing.join(", Q")}`,
+                              `छूटा प्रश्न: Q${missing.join(", Q")}`
+                            )}
+                          </span>
+                        );
+                      }
+                    }
+                    return null;
+                  })()}
+                  <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+                    {t(`Solutions: ${solCount}/${drafts.length}`, `हल: ${solCount}/${drafts.length}`)}
+                  </span>
+                </div>
               </div>
             );
           })()}

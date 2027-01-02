@@ -267,9 +267,11 @@ function groupIntoLines(items: TextBox[], explicitTol?: number): TextLine[] {
 
 function isStopMarkerLine(text: string): boolean {
   const t = text.trim();
+  // Never treat a numbered question line (e.g. "36. Rough work..." or "42. Solutions of...") as a stop marker
+  if (Q_START_RE.test(normalizeDevanagariDigits(t))) return false;
   return (
-    /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?|explanations?|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\b/i.test(t) ||
-    /^(?:space\s+for\s+rough\s+work|rough\s+work|रफ\s+कार्य)\b/i.test(t) ||
+    /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?(?!\s*(?:of|to|for|exist|are|is|in|a\b|b\b|with|and|having|containing|at\b|prepared|mixed|behav|obey|show|satisfy|lies?|can|set|curve|equation)\b)|explanations?(?!\s*(?:of|for|is|are|in)\b)|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\s*[:\-]?(?:\s|$)/i.test(t) ||
+    /^(?:space\s+for\s+rough\s+work|rough\s+work|रफ\s+कार्य)\s*[:\-]?$/i.test(t) ||
     /^(?:end\s+of\s+paper|paper\s+ends|all\s+the\s+best|best\s+of\s+luck)\b/i.test(t) ||
     /\b(?:marks\s+vs\.?\s*rank|rank\s+range|past\s+\d+\s+years?\s+trend|dream\s+big|aim\s+high|download\s+(?:our\s+)?app|scan\s+(?:the\s+)?qr|scholarship\s+test|admission\s+open|enroll\s+now|subscribe\s+(?:to\s+)?(?:our|youtube)|join\s+(?:our\s+)?telegram)\b/i.test(t)
   );
@@ -278,6 +280,10 @@ function isStopMarkerLine(text: string): boolean {
 function isPageFooterOrHeader(line: TextLine, pageHeight: number, pageNum: number): boolean {
   const t = line.text.trim();
   if (!t) return true;
+  const normT = normalizeDevanagariDigits(t.replace(/[\u200B-\u200D\uFEFF]/g, ""));
+  // NEVER drop a real numbered question line sitting near a tight top/bottom margin!
+  if (Q_START_RE.test(normT)) return false;
+
   const relTop = line.y / pageHeight;
   const relBot = line.bottomY / pageHeight;
 
@@ -289,7 +295,7 @@ function isPageFooterOrHeader(line: TextLine, pageHeight: number, pageNum: numbe
   }
 
   // Page 1 top institute banner / metadata band
-  if (pageNum === 1 && relTop < 0.16 && (isNoiseLine(t) || !Q_START_RE.test(t))) {
+  if (pageNum === 1 && relTop < 0.16 && (isNoiseLine(t) || !Q_START_RE.test(normT))) {
     // Keep only if it actually starts a question
     if (isNoiseLine(t) || isSectionHeaderLine(t)) return true;
   }
@@ -648,7 +654,9 @@ export async function extractVisualPdfQuestions(
     const topSolBanner = fullPageLines.find(
       (fl) =>
         fl.y < canvas.height * 0.2 &&
-        /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?|explanations?|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\b/i.test(
+        fl.text.trim().length <= 60 &&
+        !fl.text.includes("?") &&
+        /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?(?!\s*(?:of|to|for|exist|are|is|in|a\b|b\b|with|and|having|containing|at\b|prepared|mixed|behav|obey|show|satisfy|lies?|can|set|curve|equation)\b)|explanations?(?!\s*(?:of|for|is|are|in)\b)|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\s*[:\-]?(?:\s|$)/i.test(
           fl.text.trim()
         )
     );
@@ -678,7 +686,7 @@ export async function extractVisualPdfQuestions(
 
     for (const col of columns) {
       const colLines = groupIntoLines(col.boxes);
-      const safeBottomLimit = canvas.height * 0.945;
+      const safeBottomLimit = canvas.height * 0.962;
 
       // Find Answer Key / Solutions / Rough Work cutoff line in this column
       let cutoffY = safeBottomLimit;
@@ -687,7 +695,9 @@ export async function extractVisualPdfQuestions(
           cutoffY = Math.min(cutoffY, ln.y - 4);
           if (
             allDrafts.length > 0 &&
-            /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?|explanations?|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\b/i.test(
+            ln.text.trim().length <= 60 &&
+            !ln.text.includes("?") &&
+            /^(?:answer\s*key|answers?\s*key|hints?\s*(?:&|and)\s*solutions?|detailed\s+solutions?|solutions?\s*(?:&|and)\s*(?:hints?|answers?|answer\s*key)|solutions?(?!\s*(?:of|to|for|exist|are|is|in|a\b|b\b|with|and|having|containing|at\b|prepared|mixed|behav|obey|show|satisfy|lies?|can|set|curve|equation)\b)|explanations?(?!\s*(?:of|for|is|are|in)\b)|उत्तर\s*माला|उत्तरमाला|हल\s*(?:एवं|व)\s*व्याख्या|व्याख्यात्मक\s*हल)\s*[:\-]?(?:\s|$)/i.test(
               ln.text.trim()
             )
           ) {
@@ -761,30 +771,35 @@ export async function extractVisualPdfQuestions(
       for (let li = 0; li < contentLines.length; li++) {
         if (lineMeta[li]?.afterSectionHeader) sawSectionReset = true;
         const ln = contentLines[li];
-        const normText = normalizeDevanagariDigits(ln.text.trim());
+        const normText = normalizeDevanagariDigits(ln.text.replace(/[\u200B-\u200D\uFEFF]/g, "").trim());
         const m = Q_START_RE.exec(normText);
         if (!m) continue;
 
         const qNum = Number(m[1] || m[2] || m[3] || m[4]);
         if (!qNum || qNum < 1 || qNum > 200) continue;
 
-        // Must start near the column left edge (prevents splitting on centered/indented equations)
-        const nearLeft = ln.x <= leftMargin + Math.max(65, (col.x1 - col.x0) * 0.14);
+        const prevAnchor = anchors[anchors.length - 1];
+        const refNum = prevAnchor ? prevAnchor.qNum : lastQNum;
+        const isExactNextQ = refNum > 0 && qNum === refNum + 1;
+
+        // Must start near the column left edge (relax slightly if it's the EXACT next sequential Q#!)
+        const allowedIndent = isExactNextQ
+          ? Math.max(120, (col.x1 - col.x0) * 0.35)
+          : Math.max(65, (col.x1 - col.x0) * 0.14);
+        const nearLeft = ln.x <= leftMargin + allowedIndent;
         if (!nearLeft) continue;
 
         // Skip plain numbers followed by units/decimals or standalone numbers ("1. 2. 3.")
         const afterNum = normText.slice(m[0].length).trim();
-        if (afterNum.length < 2 && li + 1 >= contentLines.length) continue;
+        if (!isExactNextQ && afterNum.length < 2 && li + 1 >= contentLines.length) continue;
 
         // Avoid splitting inside numeric option runs ("1. Carbon 2. Silicon...", "2. Both (A) and (R) are true...", "(3) (A) is true...")
         const looksPrefixed = /^(?:Q|प्र|प्रश्न|Que)/i.test(ln.text.trim());
-        if (!looksPrefixed && isOptionChoiceLine(normText)) {
+        if (!looksPrefixed && !isExactNextQ && isOptionChoiceLine(normText)) {
           continue;
         }
         const looksBareNumOption = !looksPrefixed && /^\d{1,2}\s*[\).\]]/.test(normText) && qNum >= 1 && qNum <= 4;
         const hasInlineOpt2 = !looksPrefixed && /\s2\s*[\).\]]/.test(normText);
-        const prevAnchor = anchors[anchors.length - 1];
-        const refNum = prevAnchor ? prevAnchor.qNum : lastQNum;
         if (looksBareNumOption && (prevAnchor || refNum > 0) && hasInlineOpt2) {
           continue;
         }
@@ -896,12 +911,12 @@ export async function extractVisualPdfQuestions(
         const qLines = contentLines.slice(a.lineIdx, endLineIdx);
         const rawBlock = qLines.map((l) => l.text).join("\n").trim();
 
-        // Skip any bogus block that is purely institute noise
-        if (!rawBlock || rawBlock.length < 5) continue;
+        // Keep image-only questions like "39." + chemical structure diagram! Only skip truly empty blocks.
+        if (!rawBlock || rawBlock.length < 2) continue;
 
         const qBottomLimit = nextAnchor
           ? Math.max(a.topY + 24, nextAnchor.topY - 6)
-          : Math.min(cutoffY, canvas.height * 0.945);
+          : Math.min(cutoffY, canvas.height * 0.962);
 
         const qBoxes = qLines.flatMap((l) => l.items);
         const bounds = trimCropBounds(
@@ -915,7 +930,7 @@ export async function extractVisualPdfQuestions(
         );
 
         // Skip tiny stray slivers (e.g. page numbers)
-        if (bounds.sh < 28 || bounds.sw < 60) continue;
+        if (bounds.sh < 24 || bounds.sw < 50) continue;
 
         const hasDiagram =
           detectDiagramInk(ctx, bounds.sx, bounds.sy, bounds.sw, bounds.sh, qBoxes) ||
