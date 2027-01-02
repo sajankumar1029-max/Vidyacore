@@ -291,6 +291,13 @@ export function ScreenshotQuestionUploader({
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [transcribingIds, setTranscribingIds] = useState<Record<number, boolean>>({});
   const [transcribingAll, setTranscribingAll] = useState(false);
+  const cancelTypingRef = useRef(false);
+  const [typingProgress, setTypingProgress] = useState<{
+    done: number;
+    total: number;
+    retrying: number;
+    failed: number;
+  } | null>(null);
   const [expandedEditors, setExpandedEditors] = useState<Record<number, boolean>>({});
   const [showRefCropIds, setShowRefCropIds] = useState<Record<number, boolean>>({});
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -662,84 +669,177 @@ export function ScreenshotQuestionUploader({
     }
   };
 
-  const handleTranscribeAll = async () => {
-    const indices = drafts
-      .map((d, i) => ((d.sourceCropUrl || d.imageUrl) && d.ocrEngine !== "GEMINI_VISION_OCR" ? i : -1))
-      .filter((i) => i >= 0);
-    if (indices.length === 0) return;
+  const runAiTypingQueue = async (
+    targets: Array<{ item: ScreenshotDraftItem; globalIdx: number }>,
+    opts?: { statusPrefix?: (p: { done: number; total: number; retrying: number; failed: number }) => string }
+  ): Promise<{
+    done: number;
+    total: number;
+    diagCount: number;
+    failed: number;
+    cancelled: boolean;
+    notConfigured?: string;
+    firstErr: string;
+  }> => {
+    const total = targets.length;
+    if (total === 0) {
+      return { done: 0, total: 0, diagCount: 0, failed: 0, cancelled: false, firstErr: "" };
+    }
 
+    cancelTypingRef.current = false;
     setTranscribingAll(true);
-    setError(null);
-    setOcrHint(null);
     let done = 0;
     let diagCount = 0;
+    let failed = 0;
+    let retrying = 0;
     let firstErr = "";
-    const BATCH = 3;
+    let notConfiguredErr = "";
+    let abortAll = false;
+
+    const pushStatus = () => {
+      setTypingProgress({ done, total, retrying, failed });
+      const msg = opts?.statusPrefix
+        ? opts.statusPrefix({ done, total, retrying, failed })
+        : t(
+            `AI typing whole paper: ${done}/${total} done${retrying > 0 ? ` · ${retrying} retrying` : ""}${failed > 0 ? ` · ${failed} skipped` : ""}…`,
+            `AI पूरा प्रश्न-पत्र टाइप कर रहा है: ${done}/${total} पूर्ण${retrying > 0 ? ` · ${retrying} पुनः प्रयास` : ""}…`
+          );
+      setInfo(msg);
+      if (opts?.statusPrefix) setUploadStatus(msg);
+    };
+
+    const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const MAX_ATTEMPTS = 3;
+    const CONCURRENCY = Math.min(4, total);
+
     try {
-      for (let s = 0; s < indices.length; s += BATCH) {
-        const batchIdx = indices.slice(s, s + BATCH);
-        setInfo(
-          t(
-            `Typing equations & separating diagrams (${done}/${indices.length})…`,
-            `समीकरण टाइप और चित्र अलग किए जा रहे हैं (${done}/${indices.length})…`
-          )
-        );
-        const results = await Promise.all(
-          batchIdx.map(async (i) => {
-            setTranscribingIds((p) => ({ ...p, [i]: true }));
-            try {
-              const r = await transcribeOneItem(drafts[i]);
-              return { i, fileName: drafts[i]?.fileName, r };
-            } finally {
-              setTranscribingIds((p) => ({ ...p, [i]: false }));
-            }
-          })
-        );
-        const unconfigured = results.find((x) => x.r.notConfigured);
-        if (unconfigured) {
-          setInfo(null);
-          setError(unconfigured.r.error || "Vision AI is not configured yet.");
-          return;
+      let pending = [...targets];
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS && pending.length > 0 && !abortAll && !cancelTypingRef.current; attempt++) {
+        if (attempt > 1) {
+          retrying = pending.length;
+          pushStatus();
+          await sleepMs(attempt === 2 ? 1_400 : 2_800);
         }
-        setDrafts((prev) => {
-          const copy = [...prev];
-          for (const { i, fileName, r } of results) {
-            if (r.error) continue;
-            const matchIdx =
-              fileName && copy[i]?.fileName !== fileName
-                ? copy.findIndex((c) => c.fileName === fileName)
-                : i;
-            if (matchIdx >= 0 && copy[matchIdx]) {
-              copy[matchIdx] = mergeTranscribedPreservingAnswers(copy[matchIdx], r.item);
+
+        const nextRetry: typeof targets = [];
+        let cursor = 0;
+
+        const worker = async () => {
+          while (!abortAll && !cancelTypingRef.current) {
+            const mySlot = cursor++;
+            if (mySlot >= pending.length) return;
+            const { item, globalIdx } = pending[mySlot];
+            const liveIdx =
+              item.fileName && draftsRef.current[globalIdx]?.fileName !== item.fileName
+                ? draftsRef.current.findIndex((c) => c.fileName === item.fileName)
+                : globalIdx;
+            const uiIdx = liveIdx >= 0 ? liveIdx : globalIdx;
+
+            setTranscribingIds((p) => ({ ...p, [uiIdx]: true }));
+            try {
+              const r = await transcribeOneItem(item);
+              if (r.notConfigured) {
+                notConfiguredErr = r.error || "Vision AI is not configured yet.";
+                abortAll = true;
+                return;
+              }
+              if (r.error) {
+                if (!firstErr) firstErr = r.error;
+                if (attempt < MAX_ATTEMPTS) {
+                  nextRetry.push({ item, globalIdx });
+                } else {
+                  failed++;
+                }
+                continue;
+              }
+
+              setDrafts((prev) => {
+                const copy = [...prev];
+                const matchIdx =
+                  item.fileName && copy[globalIdx]?.fileName !== item.fileName
+                    ? copy.findIndex((c) => c.fileName === item.fileName)
+                    : globalIdx;
+                if (matchIdx >= 0 && copy[matchIdx]) {
+                  copy[matchIdx] = mergeTranscribedPreservingAnswers(copy[matchIdx], r.item);
+                }
+                return copy;
+              });
+              done++;
               if (r.item.hasDiagram) diagCount++;
+            } finally {
+              setTranscribingIds((p) => ({ ...p, [uiIdx]: false }));
+              pushStatus();
             }
           }
-          return copy;
-        });
-        for (const { r } of results) {
-          if (!r.error) done++;
-          else if (!firstErr) firstErr = r.error;
-        }
+        };
+
+        await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+        pending = nextRetry;
+        retrying = pending.length;
       }
-      if (done > 0) {
+
+      if (cancelTypingRef.current && pending.length > 0) {
+        failed += 0;
+      }
+      return {
+        done,
+        total,
+        diagCount,
+        failed,
+        cancelled: cancelTypingRef.current,
+        notConfigured: notConfiguredErr || undefined,
+        firstErr,
+      };
+    } finally {
+      setTranscribingAll(false);
+      setTypingProgress(null);
+      cancelTypingRef.current = false;
+    }
+  };
+
+  const handleTranscribeAll = async () => {
+    const targets = draftsRef.current
+      .map((item, globalIdx) => ({ item, globalIdx }))
+      .filter(({ item }) => Boolean(item.sourceCropUrl || item.imageUrl) && item.ocrEngine !== "GEMINI_VISION_OCR");
+    if (targets.length === 0) return;
+
+    setError(null);
+    setOcrHint(null);
+    try {
+      const res = await runAiTypingQueue(targets);
+      if (res.notConfigured) {
+        setInfo(null);
+        setError(res.notConfigured);
+        return;
+      }
+      if (res.cancelled) {
         setInfo(
           t(
-            `Typed ${done}/${indices.length} question(s) with LaTeX equations, arranged options & ${diagCount} diagram crop(s)!`,
-            `${done}/${indices.length} प्रश्न LaTeX समीकरण, व्यवस्थित विकल्प और ${diagCount} चित्रों के साथ तैयार!`
+            `Paused after typing ${res.done}/${res.total} question(s). Tap "Type All Equations (AI)" to finish the rest.`,
+            `${res.done}/${res.total} प्रश्न टाइप कर रोक दिया गया। शेष पूर्ण करने के लिए पुनः दबाएँ।`
+          )
+        );
+        return;
+      }
+      if (res.done > 0) {
+        setInfo(
+          t(
+            `Typed ${res.done}/${res.total} question(s) with LaTeX equations, arranged options & ${res.diagCount} diagram crop(s)!`,
+            `${res.done}/${res.total} प्रश्न LaTeX समीकरण, व्यवस्थित विकल्प और ${res.diagCount} चित्रों के साथ तैयार!`
           )
         );
         setOcrHint(
-          firstErr
+          res.failed > 0
             ? t(
-                `Some question(s) needed retry (${firstErr}). Tap "Type Equations (AI)" on any untyped card.`,
-                `कुछ प्रश्नों के लिए पुनः प्रयास करें (${firstErr})।`
+                `${res.failed} question(s) still failed after 3 auto-retries (${res.firstErr}). Tap "Type All Equations (AI)" once more or "Re-Type" on those cards.`,
+                `${res.failed} प्रश्न 3 प्रयासों के बाद भी शेष रहे। कृपया पुनः "सभी समीकरण टाइप करें" दबाएँ।`
               )
             : null
         );
       } else {
         setInfo(null);
         setError(
-          firstErr ||
+          res.firstErr ||
             t(
               "Could not type the remaining questions right now. Please wait a few seconds and try again.",
               "शेष प्रश्न अभी टाइप नहीं हो सके। कृपया कुछ सेकंड प्रतीक्षा करके पुनः प्रयास करें।"
@@ -749,8 +849,6 @@ export function ScreenshotQuestionUploader({
     } catch (err) {
       setInfo(null);
       setError(err instanceof Error ? err.message : "Unexpected error while typing questions.");
-    } finally {
-      setTranscribingAll(false);
     }
   };
 
@@ -1129,64 +1227,50 @@ export function ScreenshotQuestionUploader({
           )
         );
         try {
-          const solFd = new FormData();
-          const { extractFullPdfTextColumnAware } = await import("@/lib/pdf-visual-splitter");
-          const extractedSolParts: string[] = [];
-          for (const sf of detectedSolutionFiles) {
-            solFd.append("files", sf);
-            if (sf.type === "application/pdf" || sf.name.toLowerCase().endsWith(".pdf")) {
-              const colTxt = await extractFullPdfTextColumnAware(sf);
-              if (colTxt.trim()) extractedSolParts.push(colTxt.trim());
+          const { parseSolutionFilesSmart } = await import("@/lib/solution-pdf-client");
+          const solData = await parseSolutionFilesSmart(
+            detectedSolutionFiles,
+            undefined,
+            (label) => setUploadStatus(label)
+          );
+          const ansMap = solData.answers || {};
+          const solMap = solData.solutions || {};
+          for (let i = 0; i < collected.length; i++) {
+            const cur = collected[i];
+            const qNum = getDraftQuestionNumber(cur.fileName, i);
+            const fallbackNum = i + 1;
+            const entry =
+              ansMap[qNum] ?? ansMap[String(qNum)] ?? ansMap[fallbackNum] ?? ansMap[String(fallbackNum)];
+            const solTxt =
+              solMap[qNum] ?? solMap[String(qNum)] ?? solMap[fallbackNum] ?? solMap[String(fallbackNum)];
+            if (entry) {
+              const updated = applyAnswerKeyEntry(
+                {
+                  prompt: cur.prompt,
+                  type: (cur.type || "SINGLE_CHOICE") as Parameters<typeof applyAnswerKeyEntry>[0]["type"],
+                  difficulty: (cur.difficulty || "MEDIUM") as Parameters<typeof applyAnswerKeyEntry>[0]["difficulty"],
+                  subjectHint: cur.subjectName || "General",
+                  medium: cur.medium,
+                  options: cur.options,
+                  numericalAnswer: cur.numericalAnswer,
+                  solutionText: cur.solutionText,
+                },
+                entry
+              );
+              collected[i] = {
+                ...cur,
+                type: updated.type,
+                options: updated.options,
+                numericalAnswer: updated.numericalAnswer,
+              };
+              autoAnsMatched++;
             }
-          }
-          if (extractedSolParts.length > 0) {
-            solFd.append("text", extractedSolParts.join("\n\n"));
-          }
-          const solRes = await fetch("/api/questions/parse-solutions", {
-            method: "POST",
-            body: solFd,
-          });
-          const solData = await safeReadJson(solRes);
-          if (solRes.ok) {
-            const ansMap = (solData.answers as Record<string, AnswerKeyEntry>) || {};
-            const solMap = (solData.solutions as Record<string, string>) || {};
-            for (let i = 0; i < collected.length; i++) {
-              const cur = collected[i];
-              const qNum = getDraftQuestionNumber(cur.fileName, i);
-              const fallbackNum = i + 1;
-              const entry =
-                ansMap[qNum] ?? ansMap[String(qNum)] ?? ansMap[fallbackNum] ?? ansMap[String(fallbackNum)];
-              const solTxt =
-                solMap[qNum] ?? solMap[String(qNum)] ?? solMap[fallbackNum] ?? solMap[String(fallbackNum)];
-              if (entry) {
-                const updated = applyAnswerKeyEntry(
-                  {
-                    prompt: cur.prompt,
-                    type: (cur.type || "SINGLE_CHOICE") as Parameters<typeof applyAnswerKeyEntry>[0]["type"],
-                    difficulty: (cur.difficulty || "MEDIUM") as Parameters<typeof applyAnswerKeyEntry>[0]["difficulty"],
-                    subjectHint: cur.subjectName || "General",
-                    medium: cur.medium,
-                    options: cur.options,
-                    numericalAnswer: cur.numericalAnswer,
-                    solutionText: cur.solutionText,
-                  },
-                  entry
-                );
-                collected[i] = {
-                  ...cur,
-                  type: updated.type,
-                  options: updated.options,
-                  numericalAnswer: updated.numericalAnswer,
-                };
-                autoAnsMatched++;
-              }
-              if (solTxt && solTxt.trim()) {
-                collected[i] = {
-                  ...collected[i],
-                  solutionText: solTxt.trim(),
-                };
-                autoSolMatched++;
-              }
+            if (solTxt && solTxt.trim()) {
+              collected[i] = {
+                ...collected[i],
+                solutionText: solTxt.trim(),
+              };
+              autoSolMatched++;
             }
           }
         } catch (solErr) {
@@ -1284,92 +1368,54 @@ export function ScreenshotQuestionUploader({
         }
 
         if (aiReady) {
-          setTranscribingAll(true);
-          let typedDone = 0;
-          let typedDiagrams = 0;
-          let firstErr = "";
-          const BATCH = 3;
-          try {
-            const targets = collected
-              .map((item, localIdx) => ({ item, globalIdx: existingCount + localIdx }))
-              .filter(({ item }) => item.ocrEngine === "PDF_VISUAL_CROP" && Boolean(item.sourceCropUrl || item.imageUrl));
+          const targets = collected
+            .map((item, localIdx) => ({ item, globalIdx: existingCount + localIdx }))
+            .filter(({ item }) => item.ocrEngine === "PDF_VISUAL_CROP" && Boolean(item.sourceCropUrl || item.imageUrl));
 
-            for (let s = 0; s < targets.length; s += BATCH) {
-              const slice = targets.slice(s, s + BATCH);
-              setUploadStatus(
-                t(
-                  `AI typing exact equations & diagrams (${typedDone}/${targets.length})…`,
-                  `AI द्वारा सटीक समीकरण व चित्र टाइप किए जा रहे हैं (${typedDone}/${targets.length})…`
-                )
-              );
-              const results = await Promise.all(
-                slice.map(async ({ item, globalIdx }) => {
-                  setTranscribingIds((p) => ({ ...p, [globalIdx]: true }));
-                  try {
-                    const r = await transcribeOneItem(item);
-                    return { globalIdx, fileName: item.fileName, r };
-                  } finally {
-                    setTranscribingIds((p) => ({ ...p, [globalIdx]: false }));
-                  }
-                })
-              );
+          // Flip uploading=false right as AI typing starts so Step 2 (Answer Key & Solutions) is immediately usable!
+          setUploading(false);
+          setUploadStatus(null);
+          const qRes = await runAiTypingQueue(targets, {
+            statusPrefix: ({ done, total, retrying, failed }) =>
+              t(
+                `AI typing whole paper: ${done}/${total} done${retrying > 0 ? ` · ${retrying} retrying` : ""}${failed > 0 ? ` · ${failed} skipped` : ""}…`,
+                `AI पूरा प्रश्न-पत्र टाइप कर रहा है: ${done}/${total} पूर्ण${retrying > 0 ? ` · ${retrying} पुनः प्रयास` : ""}…`
+              ),
+          });
 
-              const unconfigured = results.find((x) => x.r.notConfigured);
-              if (unconfigured) {
-                setError(unconfigured.r.error || "Vision AI is not configured yet.");
-                return;
-              }
-
-              setDrafts((prev) => {
-                const copy = [...prev];
-                for (const { globalIdx, fileName, r } of results) {
-                  if (r.error) continue;
-                  const matchIdx =
-                    fileName && copy[globalIdx]?.fileName !== fileName
-                      ? copy.findIndex((c) => c.fileName === fileName)
-                      : globalIdx;
-                  if (matchIdx >= 0 && copy[matchIdx]) {
-                    copy[matchIdx] = mergeTranscribedPreservingAnswers(copy[matchIdx], r.item);
-                  }
-                }
-                return copy;
-              });
-
-              for (const { r } of results) {
-                if (!r.error) {
-                  typedDone++;
-                  if (r.item.hasDiagram) typedDiagrams++;
-                } else if (!firstErr) {
-                  firstErr = r.error;
-                }
-              }
-            }
-
-            if (typedDone > 0) {
-              setInfo(
-                t(
-                  `Auto-typed ${typedDone}/${targets.length} question(s) with exact LaTeX equations, arranged options${typedDiagrams ? ` & ${typedDiagrams} diagram(s)` : ""}. No cropped text screenshots attached!${solMatchedSuffix}`,
-                  `${typedDone}/${targets.length} प्रश्न सटीक LaTeX समीकरण, व्यवस्थित विकल्प${typedDiagrams ? ` और ${typedDiagrams} चित्रों` : ""} के साथ स्वतः टाइप हो गए!${solMatchedSuffix}`
-                )
-              );
-              setOcrHint(
-                firstErr
-                  ? t(
-                      `Some question(s) needed retry (${firstErr}). Tap "Type Equations (AI)" on any untyped card.`,
-                      `कुछ प्रश्नों के लिए पुनः प्रयास करें (${firstErr})।`
-                    )
-                  : null
-              );
-            } else if (firstErr) {
-              setError(
-                t(
-                  `AI typing returned an error: ${firstErr}`,
-                  `AI टाइपिंग त्रुटि: ${firstErr}`
-                )
-              );
-            }
-          } finally {
-            setTranscribingAll(false);
+          if (qRes.notConfigured) {
+            setError(qRes.notConfigured);
+            return;
+          }
+          if (qRes.cancelled) {
+            setInfo(
+              t(
+                `Paused after auto-typing ${qRes.done}/${qRes.total} question(s). Tap "Type All Remaining" to finish anytime.${solMatchedSuffix}`,
+                `${qRes.done}/${qRes.total} प्रश्न टाइप कर रोक दिया गया। शेष कभी भी पूरा करें।${solMatchedSuffix}`
+              )
+            );
+          } else if (qRes.done > 0) {
+            setInfo(
+              t(
+                `Auto-typed ${qRes.done}/${qRes.total} question(s) with exact LaTeX equations, arranged options${qRes.diagCount ? ` & ${qRes.diagCount} diagram(s)` : ""}.${solMatchedSuffix}`,
+                `${qRes.done}/${qRes.total} प्रश्न सटीक LaTeX समीकरण, व्यवस्थित विकल्प${qRes.diagCount ? ` और ${qRes.diagCount} चित्रों` : ""} के साथ स्वतः टाइप हो गए!${solMatchedSuffix}`
+              )
+            );
+            setOcrHint(
+              qRes.failed > 0
+                ? t(
+                    `${qRes.failed} question(s) still failed after 3 auto-retries (${qRes.firstErr}). Tap "Type All Remaining" once more.`,
+                    `${qRes.failed} प्रश्न 3 प्रयासों के बाद भी शेष रहे। कृपया पुनः "Type All Remaining" दबाएँ।`
+                  )
+                : null
+            );
+          } else if (qRes.firstErr) {
+            setError(
+              t(
+                `AI typing returned an error: ${qRes.firstErr}`,
+                `AI टाइपिंग त्रुटि: ${qRes.firstErr}`
+              )
+            );
           }
         } else {
           setInfo(
@@ -1590,32 +1636,17 @@ export function ScreenshotQuestionUploader({
       )
     );
     try {
-      const fd = new FormData();
-      const { extractFullPdfTextColumnAware } = await import("@/lib/pdf-visual-splitter");
-      const textParts: string[] = [];
-      if (solText.trim()) textParts.push(solText.trim());
-      for (const f of arr) {
-        fd.append("files", f);
-        if (f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
-          const colTxt = await extractFullPdfTextColumnAware(f);
-          if (colTxt.trim()) textParts.push(colTxt.trim());
-        }
-      }
-      if (textParts.length > 0) fd.append("text", textParts.join("\n\n"));
-      const res = await fetch("/api/questions/parse-solutions", {
-        method: "POST",
-        body: fd,
-      });
-      const data = await safeReadJson(res);
-      if (!res.ok) {
-        setError(String(data.error || "Could not parse solution file."));
-        return;
-      }
-      const parsedAnswers = (data.answers as Record<string, AnswerKeyEntry>) || {};
-      const parsedSolutions = (data.solutions as Record<string, string>) || {};
+      const { parseSolutionFilesSmart } = await import("@/lib/solution-pdf-client");
+      const data = await parseSolutionFilesSmart(
+        arr,
+        solText.trim() || undefined,
+        (label) => setInfo(label)
+      );
+      const parsedAnswers = data.answers || {};
+      const parsedSolutions = data.solutions || {};
       const ansCnt = Object.keys(parsedAnswers).length;
       const solCnt = Object.keys(parsedSolutions).length;
-      const eng = String(data.engine || "");
+      const eng = data.engine || "";
       const fileNames = arr.map((f) => f.name);
       setStagedSolBundle({
         answers: parsedAnswers,
@@ -1635,13 +1666,17 @@ export function ScreenshotQuestionUploader({
       } else {
         setInfo(
           t(
-            `Ready! Loaded ${ansCnt} answer(s) & ${solCnt} solution(s) from "${fileNames.join(", ")}". Now upload your Question Paper in Step 1 and everything will match automatically!`,
+            `Ready! Loaded ${ansCnt} answer(s) & ${solCnt} solution(s) from "${fileNames.join(", ")}" (${eng}). Now upload your Question Paper in Step 1 and everything will match automatically!`,
             `तैयार! "${fileNames.join(", ")}" से ${ansCnt} उत्तर व ${solCnt} हल लोड हो गए। अब चरण 1 में प्रश्न-पत्र अपलोड करें — सब अपने आप जुड़ जाएगा!`
           )
         );
       }
-    } catch {
-      setError(t("Network error while uploading solution file.", "हल फ़ाइल अपलोड करते समय नेटवर्क त्रुटि।"));
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : t("Network error while uploading solution file.", "हल फ़ाइल अपलोड करते समय नेटवर्क त्रुटि।")
+      );
     } finally {
       setSolBusy(false);
       if (solFileRef.current) solFileRef.current.value = "";
@@ -2111,18 +2146,54 @@ export function ScreenshotQuestionUploader({
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              {drafts.some((d) => d.sourceCropUrl || d.imageUrl) && (
-                <Button
-                  type="button"
-                  size="sm"
-                  loading={transcribingAll}
-                  onClick={handleTranscribeAll}
-                  className="bg-[#1E3A8A] text-white hover:bg-[#172f70]"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {t("Type All Equations (AI)", "सभी समीकरण टाइप करें (AI)")}
-                </Button>
-              )}
+              {(() => {
+                const untypedCount = drafts.filter(
+                  (d) => Boolean(d.sourceCropUrl || d.imageUrl) && d.ocrEngine !== "GEMINI_VISION_OCR"
+                ).length;
+                if (untypedCount === 0 && !transcribingAll) return null;
+                return transcribingAll ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      loading
+                      disabled
+                      className="bg-[#1E3A8A] text-white"
+                    >
+                      {typingProgress
+                        ? t(
+                            `Typing ${typingProgress.done}/${typingProgress.total}${typingProgress.retrying > 0 ? ` · Retry ${typingProgress.retrying}` : ""}…`,
+                            `${typingProgress.done}/${typingProgress.total} टाइप हो रहा है…`
+                          )
+                        : t("Typing Whole Paper…", "पूरा पेपर टाइप हो रहा है…")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        cancelTypingRef.current = true;
+                      }}
+                      className="border-red-300 text-red-700 hover:bg-red-50"
+                    >
+                      {t("Stop", "रोकें")}
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleTranscribeAll}
+                    className="bg-[#1E3A8A] text-white hover:bg-[#172f70]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {t(
+                      `Type All Equations (AI) · ${untypedCount}`,
+                      `सभी समीकरण टाइप करें (${untypedCount})`
+                    )}
+                  </Button>
+                );
+              })()}
               <Button
                 type="button"
                 size="sm"

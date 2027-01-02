@@ -159,30 +159,21 @@ export function PrintedPdfPaperBuilder({
     if (arr.length === 0) return;
     setSolBusy(true);
     setErr(null);
-    setSolMsg(null);
+    setSolMsg(
+      t(
+        `Reading Answer Key & Solutions from ${arr.length} file(s)…`,
+        `${arr.length} फ़ाइल से उत्तर-कुंजी व हल पढ़ा जा रहा है…`
+      )
+    );
     try {
-      const fd = new FormData();
-      const { extractFullPdfTextColumnAware } = await import("@/lib/pdf-visual-splitter");
-      const textParts: string[] = [];
-      for (const f of arr) {
-        fd.append("files", f);
-        if (f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
-          const colTxt = await extractFullPdfTextColumnAware(f);
-          if (colTxt.trim()) textParts.push(colTxt.trim());
-        }
-      }
-      if (textParts.length > 0) fd.append("text", textParts.join("\n\n"));
-      const res = await fetch("/api/questions/parse-solutions", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        setErr(String(data.error || "Failed to read Answer Key / Solutions."));
-        return;
-      }
-      const answers = (data.answers as Record<string, AnswerKeyEntry>) || {};
-      const solutions = (data.solutions as Record<string, string>) || {};
-      const result = applyPrintedAnswerKey(rows, answers, solutions);
+      const { parseSolutionFilesSmart } = await import("@/lib/solution-pdf-client");
+      const parsed = await parseSolutionFilesSmart(arr, undefined, (label) =>
+        setSolMsg(label)
+      );
+      const result = applyPrintedAnswerKey(rows, parsed.answers, parsed.solutions);
       setRows(result.rows);
       if (result.ansMatched === 0 && result.solMatched === 0) {
+        setSolMsg(null);
         setErr(
           t(
             "No matching question numbers found in this Answer Key / Solutions file.",
@@ -192,13 +183,18 @@ export function PrintedPdfPaperBuilder({
       } else {
         setSolMsg(
           t(
-            `Matched ${result.ansMatched} answer(s) & ${result.solMatched} solution(s) from "${arr.map((f) => f.name).join(", ")}"!`,
+            `Matched ${result.ansMatched} answer(s) & ${result.solMatched} solution(s) from "${arr.map((f) => f.name).join(", ")}" (${parsed.engine})!`,
             `"${arr.map((f) => f.name).join(", ")}" से ${result.ansMatched} उत्तर और ${result.solMatched} हल जोड़े गए!`
           )
         );
       }
-    } catch {
-      setErr(t("Network error while reading solution file.", "हल फ़ाइल पढ़ते समय नेटवर्क त्रुटि।"));
+    } catch (e) {
+      setSolMsg(null);
+      setErr(
+        e instanceof Error
+          ? e.message
+          : t("Network error while reading solution file.", "हल फ़ाइल पढ़ते समय नेटवर्क त्रुटि।")
+      );
     } finally {
       setSolBusy(false);
       if (solInputRef.current) solInputRef.current.value = "";

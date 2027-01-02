@@ -971,29 +971,62 @@ function parseSolutionItemsBlock(block: string): {
     const nextStart = i < filtered.length - 1 ? filtered[i + 1].index : normalized.length;
     let content = normalized.slice(cur.end, nextStart).trim();
 
-    // Strip leading "Ans. (B)" / "(2)" / "[A, C]" / "Ans: 5" (even across newlines!)
-    const leadAnsRe =
-      /^(?:(?:ans(?:wer)?|key|correct|उत्तर)\s*\.?\s*[:=\-]?\s*)?[\(\[]\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*[\)\]]\s*(?:[\.:\-]\s*|\n\s*)?/i;
-    const lam = leadAnsRe.exec(content);
-    if (lam) {
-      const parsedEntry = parseAnswerTokenValue(lam[1]);
-      if (parsedEntry) {
-        answerEntries[cur.qNum] = parsedEntry;
-      }
-      content = content.slice(lam[0].length).trim();
+    // 1. Check leading explicit answer right after Q# (e.g. "1. (B) Using F=ma..." or "1. Ans: (2)")
+    //    NEVER match bare option-list runs like "1) 1/2  2) -1/2" or prose starting with "(A) is true".
+    const leadExplicitAnsRe =
+      /^(?:ans(?:wer)?|key|correct(?:\s+option|\s+answer)?|उत्तर)\s*\.?\s*[:=\-]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*[\)\]]?(?=\s|$|[\.;\n])/i;
+    const leadParenAnsRe =
+      /^[\(\[]\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*[\)\]]\s*(?:[\.:\-]\s*|\n\s*|\s+(?=[A-Za-z$\u0900-\u097F]))/i;
+    const leam = leadExplicitAnsRe.exec(content);
+    if (leam) {
+      const parsedEntry = parseAnswerTokenValue(leam[1]);
+      if (parsedEntry) answerEntries[cur.qNum] = parsedEntry;
+      content = content.slice(leam[0].length).trim();
     } else {
-      const leadInlineAnsRe =
-        /^(?:ans(?:wer)?|उत्तर)\s*\.?\s*[:=\-]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*(?:[\.;\n]\s*|$)/i;
-      const liam = leadInlineAnsRe.exec(content);
-      if (liam) {
-        const parsedEntry = parseAnswerTokenValue(liam[1]);
+      const lpam = leadParenAnsRe.exec(content);
+      const afterParen = lpam ? content.slice(lpam[0].length).trim() : "";
+      const looksLikeAssertionOrOption =
+        /^(?:is\s+(?:true|false|correct|incorrect)|and\s*\(?\s*r\s*\)?|both\s+\(?a\)?|\d+\s*[\)\]])/i.test(
+          afterParen
+        );
+      if (lpam && !looksLikeAssertionOrOption) {
+        const parsedEntry = parseAnswerTokenValue(lpam[1]);
         if (parsedEntry) answerEntries[cur.qNum] = parsedEntry;
-        content = content.slice(liam[0].length).trim();
+        content = afterParen;
       }
     }
 
-    // Strip leading "Sol." / "Sol:" / "Solution:" / "Hint:" / "हल:" prefix (also if followed by newline)
+    // 2. Narayana / Allen / Resonance format: repeated question + options, then "KEY: 2" / "Ans: B" / "SOL: ..."
+    const internalSolRe =
+      /(?:^|\n|\s)(?:sol(?:ution)?|explanation|hint|हल|व्याख्या)\s*\.?\s*[:=\-]\s*/i;
+    const internalKeyRe =
+      /(?:^|\n|\s)(?:key|ans(?:wer)?|correct(?:\s+option|\s+answer)?|उत्तर)\s*\.?\s*[:=\-]\s*[\(\[]?\s*([A-Da-d1-4कखगघ](?:\s*[,;&]\s*[A-Da-d1-4कखगघ]){0,3}|[A-Da-d]{2,4}|-?\d+(?:\.\d+)?)\s*[\)\]]?(?=\s|$|[\.,;\n])/i;
+
+    const solMarker = internalSolRe.exec(content);
+    const keyMarker = internalKeyRe.exec(content);
+
+    if (keyMarker && (!solMarker || keyMarker.index <= solMarker.index + 80)) {
+      if (!answerEntries[cur.qNum]) {
+        const parsedEntry = parseAnswerTokenValue(keyMarker[1]);
+        if (parsedEntry) answerEntries[cur.qNum] = parsedEntry;
+      }
+    }
+
+    if (solMarker) {
+      // Drop everything BEFORE "SOL:" / "Sol." (removes repeated question stem & broken 1) 2) 3) 4) options!)
+      content = content.slice(solMarker.index + solMarker[0].length).trim();
+    } else if (keyMarker) {
+      // Remove the KEY line cleanly if no explicit SOL marker exists
+      content = (
+        content.slice(0, keyMarker.index) +
+        "\n" +
+        content.slice(keyMarker.index + keyMarker[0].length)
+      ).trim();
+    }
+
+    // Strip any trailing leaked Assertion-Reason options block belonging to the next question
     content = content
+      .replace(/\n\s*(?:both\s*\(?\s*a\s*\)?\s*and\s*\(?\s*r\s*\)?[\s\S]*)$/i, "")
       .replace(/^(?:sol(?:ution)?|explanation|hint|हल|व्याख्या)\s*\.?\s*[:=\-]?\s*/i, "")
       .split("\n")
       .filter((ln) => !isNoiseLine(ln))

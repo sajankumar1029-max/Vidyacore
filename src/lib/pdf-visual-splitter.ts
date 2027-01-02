@@ -101,6 +101,72 @@ export async function extractFullPdfTextColumnAware(file: File): Promise<string>
   }
 }
 
+/**
+ * Renders each page of an Answer Key / Solutions PDF into a crisp, compact JPEG
+ * (with faint watermark backgrounds cleaned) for fast per-page Gemini Vision AI
+ * LaTeX & Answer Key extraction.
+ */
+export async function renderPdfPagesAsImages(
+  file: File,
+  opts?: {
+    maxPages?: number;
+    targetWidth?: number;
+    onProgress?: (label: string) => void;
+  }
+): Promise<Array<{ pageNumber: number; base64: string; mimeType: "image/jpeg" }>> {
+  const maxPages = opts?.maxPages ?? 35;
+  const targetWidth = opts?.targetWidth ?? 1500;
+  const pages: Array<{ pageNumber: number; base64: string; mimeType: "image/jpeg" }> = [];
+  const ab = await file.arrayBuffer();
+  const { doc, destroy } = await loadPdfDocument(new Uint8Array(ab));
+  const limit = Math.min(doc.numPages, maxPages);
+
+  try {
+    for (let p = 1; p <= limit; p++) {
+      opts?.onProgress?.(`Preparing solution page ${p} of ${limit}…`);
+      const page = await doc.getPage(p);
+      const baseVp = page.getViewport({ scale: 1 });
+      const rawScale = targetWidth / Math.max(1, baseVp.width);
+      const scale = Math.max(1.2, Math.min(2.6, rawScale));
+      const vp = page.getViewport({ scale });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(vp.width);
+      canvas.height = Math.round(vp.height);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) continue;
+
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({
+        canvas,
+        canvasContext: ctx,
+        viewport: vp,
+        intent: "print",
+      }).promise;
+
+      cleanCanvasBackground(ctx, canvas.width, canvas.height);
+
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+      const commaIdx = dataUrl.indexOf(",");
+      if (commaIdx > 0) {
+        pages.push({
+          pageNumber: p,
+          base64: dataUrl.slice(commaIdx + 1),
+          mimeType: "image/jpeg",
+        });
+      }
+
+      // Free memory quickly on iPad Safari
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+  } finally {
+    await destroy();
+  }
+  return pages;
+}
+
 export interface VisualPdfDraft extends ParsedDraftQuestion {
   imageBlob?: Blob;
   imageExt?: "webp" | "png";
