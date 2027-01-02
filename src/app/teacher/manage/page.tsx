@@ -36,6 +36,7 @@ interface QLite {
   chapter?: { name: string; classLabel?: string | null } | null;
   topic?: { name: string; subtopic?: string | null } | null;
   options?: Array<{ id: string; label: string; text: string; isCorrect?: boolean }>;
+  solution?: { solutionText?: string | null } | null;
 }
 interface TestLite {
   id: string;
@@ -253,8 +254,45 @@ export default function TeacherManagePage() {
     }
   };
 
-  const createTest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const formatScheduleWindow = () => {
+    const fmt = (raw: string) => {
+      const d = new Date(raw);
+      return Number.isNaN(d.getTime())
+        ? ""
+        : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+    };
+    const s = tStartAt ? fmt(tStartAt) : "";
+    const e = tEndAt ? fmt(tEndAt) : "";
+    if (!s && !e) return "";
+    return `${s || "—"} → ${e || "—"}`;
+  };
+
+  const openReviewForSchedule = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!tTitle.trim()) {
+      setErr("Enter a Test Title before reviewing & scheduling the CBT exam.");
+      return;
+    }
+    if (!tStartAt || !tEndAt) {
+      setErr("Set both Exam Start Time and Exam End Time before reviewing.");
+      return;
+    }
+    const startMs = new Date(tStartAt).getTime();
+    const endMs = new Date(tEndAt).getTime();
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+      setErr("Exam End Time must be later than Exam Start Time.");
+      return;
+    }
+    if (selectedQs.length === 0) {
+      setErr("Select at least one question to review.");
+      return;
+    }
+    setErr(null);
+    setReviewOpen(true);
+  };
+
+  const createTest = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (selectedQs.length === 0) {
       setErr("Select at least one question from the bank.");
       return;
@@ -491,7 +529,7 @@ export default function TeacherManagePage() {
         </Card>
       ) : (
         <Card className="p-6">
-          <form onSubmit={createTest} className="space-y-4">
+          <form onSubmit={openReviewForSchedule} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <div className="md:col-span-2">
                 <label className="mb-1.5 block text-xs font-semibold">Test Title</label>
@@ -836,23 +874,16 @@ export default function TeacherManagePage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-3">
               <Button
-                type="button"
-                variant="outline"
+                type="submit"
                 disabled={saving || selectedQs.length === 0}
-                onClick={() => {
-                  if (selectedQs.length === 0) {
-                    setErr("Select at least one question to review.");
-                    return;
-                  }
-                  setErr(null);
-                  setReviewOpen(true);
-                }}
               >
-                <Eye className="h-4 w-4" /> Review Before Save ({selectedQs.length})
+                <Eye className="h-4 w-4" /> Review Questions ({selectedQs.length})
               </Button>
-              <Button type="submit" loading={saving}>Save &amp; Schedule CBT Exam</Button>
+              <span className="text-[11px] text-[var(--fg-muted)]">
+                The <strong>Save &amp; Schedule CBT Exam</strong> option appears after you review the questions.
+              </span>
             </div>
           </form>
         </Card>
@@ -921,7 +952,7 @@ export default function TeacherManagePage() {
         open={reviewOpen}
         onClose={() => setReviewOpen(false)}
         title={tTitle.trim() || "Untitled CBT Exam"}
-        subtitle={`${tTrack.replace("_", " ")} · ${tMedium} · ${catalog.batches.find((b) => b.id === tBatch)?.name || "All / Selected Batch"}`}
+        subtitle={`${tTrack.replace("_", " ")} · ${tMedium} · ${catalog.batches.find((b) => b.id === tBatch)?.name || "All / Selected Batch"}${formatScheduleWindow() ? ` · ${formatScheduleWindow()}` : ""}`}
         metaChips={[tCat.replace("_", " "), tPublish ? "Submit / Publish" : "Draft"]}
         durationMinutes={Number(tDur)}
         totalMarks={selectedQs.length * Number(tPos)}
@@ -939,8 +970,9 @@ export default function TeacherManagePage() {
             negativeMarks: Number(tNeg),
             numericalAnswer: q.numericalAnswer,
             options: q.options?.map((o) => ({ label: o.label, text: o.text, isCorrect: o.isCorrect })),
+            solutionText: q.solution?.solutionText || null,
           }))}
-        confirmLabel="Confirm & Save CBT Exam"
+        confirmLabel="Save & Schedule CBT Exam"
         confirmLoading={saving}
         onRemoveQuestion={(qId) => setSelectedQs((prev) => prev.filter((id) => id !== qId))}
         onConfirm={async () => {
@@ -950,8 +982,7 @@ export default function TeacherManagePage() {
             return;
           }
           setReviewOpen(false);
-          const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
-          await createTest(fakeEvent);
+          await createTest();
         }}
         isHindi={tMedium === "HINDI"}
       />
