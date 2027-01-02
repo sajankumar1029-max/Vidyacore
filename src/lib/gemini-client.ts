@@ -10,16 +10,16 @@
 const DEFAULT_MODEL_CHAIN = [
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
   "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
   "gemini-flash-latest",
 ];
 
 // Tracks temporary overload/rate-limit cooldowns per model within a warm serverless instance.
 const modelCooldownUntil = new Map<string, number>();
 
-const PER_MODEL_TIMEOUT_MS = 18_000;
-const TOTAL_BUDGET_MS = 48_000;
+const PER_MODEL_TIMEOUT_MS = 11_000;
+const TOTAL_BUDGET_MS = 28_000;
 
 export function getGeminiModelChain(): string[] {
   const custom = process.env.GEMINI_MODEL?.trim();

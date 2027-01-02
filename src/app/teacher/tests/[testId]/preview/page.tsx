@@ -466,6 +466,11 @@ export default function TeacherCBTPreviewPage() {
                 {t("Full Paper", "पूरा पेपर")}
               </button>
             </div>
+            <Link href={`/teacher/combined-tests?testId=${test.id}`}>
+              <Button type="button" size="sm" variant="outline" className="h-8 text-xs">
+                + {t("Add Missing Q", "छूटा प्रश्न जोड़ें")}
+              </Button>
+            </Link>
             <div className="flex items-center gap-1.5 rounded-xl bg-[#1E3A8A]/10 px-3 py-1.5 font-mono text-sm font-bold tabular-nums text-[#1E3A8A] dark:bg-blue-950 dark:text-blue-300">
               <Clock className="h-4 w-4" />
               {formatDuration(test.durationMinutes * 60)}

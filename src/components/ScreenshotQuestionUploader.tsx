@@ -484,7 +484,7 @@ export function ScreenshotQuestionUploader({
           medium: item.medium || resolvedDefaultMedium,
           examTrack,
         }),
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(32_000),
       });
     } catch (err) {
       const isTimeout =
@@ -709,8 +709,8 @@ export function ScreenshotQuestionUploader({
     };
 
     const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const MAX_ATTEMPTS = 3;
-    const CONCURRENCY = Math.min(4, total);
+    const MAX_ATTEMPTS = 2;
+    const CONCURRENCY = Math.min(8, total);
 
     try {
       let pending = [...targets];
@@ -718,7 +718,7 @@ export function ScreenshotQuestionUploader({
         if (attempt > 1) {
           retrying = pending.length;
           pushStatus();
-          await sleepMs(attempt === 2 ? 1_400 : 2_800);
+          await sleepMs(800);
         }
 
         const nextRetry: typeof targets = [];
@@ -831,7 +831,7 @@ export function ScreenshotQuestionUploader({
         setOcrHint(
           res.failed > 0
             ? t(
-                `${res.failed} question(s) still failed after 3 auto-retries (${res.firstErr}). Tap "Type All Equations (AI)" once more or "Re-Type" on those cards.`,
+                `${res.failed} question(s) still failed after 2 auto-retries (${res.firstErr}). Tap "Type All Equations (AI)" once more or "Re-Type" on those cards.`,
                 `${res.failed} प्रश्न 3 प्रयासों के बाद भी शेष रहे। कृपया पुनः "सभी समीकरण टाइप करें" दबाएँ।`
               )
             : null
@@ -938,7 +938,7 @@ export function ScreenshotQuestionUploader({
         }
 
         const uploadedPages: UploadedPdfPage[] = [];
-        const BATCH = 2;
+        const BATCH = 4;
         for (let i = 0; i < rendered.pages.length; i += BATCH) {
           const slice = rendered.pages.slice(i, i + BATCH);
           setUploadStatus(
@@ -1091,8 +1091,8 @@ export function ScreenshotQuestionUploader({
               continue;
             }
 
-            // Upload cropped question images in parallel batches of 3 (fast & Vercel-safe)
-            const BATCH = 3;
+            // Upload cropped question images in parallel batches of 6 (2x faster & Vercel-safe)
+            const BATCH = 6;
             for (let i = 0; i < result.drafts.length; i += BATCH) {
               const slice = result.drafts.slice(i, i + BATCH);
               setUploadStatus(
@@ -1404,7 +1404,7 @@ export function ScreenshotQuestionUploader({
             setOcrHint(
               qRes.failed > 0
                 ? t(
-                    `${qRes.failed} question(s) still failed after 3 auto-retries (${qRes.firstErr}). Tap "Type All Remaining" once more.`,
+                    `${qRes.failed} question(s) still failed after 2 auto-retries (${qRes.firstErr}). Tap "Type All Remaining" once more.`,
                     `${qRes.failed} प्रश्न 3 प्रयासों के बाद भी शेष रहे। कृपया पुनः "Type All Remaining" दबाएँ।`
                   )
                 : null

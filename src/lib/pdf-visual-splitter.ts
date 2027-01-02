@@ -147,7 +147,7 @@ export async function renderPdfPagesAsImages(
 
       cleanCanvasBackground(ctx, canvas.width, canvas.height);
 
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
       const commaIdx = dataUrl.indexOf(",");
       if (commaIdx > 0) {
         pages.push({

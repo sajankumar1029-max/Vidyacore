@@ -72,7 +72,7 @@ export async function parseSolutionFilesSmart(
       try {
         const pageImgs = await renderPdfPagesAsImages(pdfFile, {
           maxPages: 35,
-          targetWidth: 1500,
+          targetWidth: 1280,
           onProgress,
         });
         if (pageImgs.length === 0) {
@@ -83,7 +83,7 @@ export async function parseSolutionFilesSmart(
         let done = 0;
         let nextIdx = 0;
         const total = pageImgs.length;
-        const CONCURRENCY = Math.min(3, total);
+        const CONCURRENCY = Math.min(6, total);
 
         const worker = async () => {
           while (true) {
@@ -93,7 +93,7 @@ export async function parseSolutionFilesSmart(
             let ok = false;
 
             for (let attempt = 0; attempt < 2 && !ok; attempt++) {
-              if (attempt > 0) await sleep(1_500 * attempt);
+              if (attempt > 0) await sleep(800);
               onProgress?.(
                 `AI reading Answer Key & Solutions (${done}/${total} pages · ${Object.keys(answers).length} keys, ${Object.keys(solutions).length} sols)…`
               );
@@ -106,7 +106,7 @@ export async function parseSolutionFilesSmart(
                     mimeType: pg.mimeType,
                     pageNumber: pg.pageNumber,
                   }),
-                  signal: AbortSignal.timeout(48_000),
+                  signal: AbortSignal.timeout(32_000),
                 });
                 const data = await safeReadJsonLocal(res);
                 if (!res.ok) continue;
